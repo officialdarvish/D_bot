@@ -27,7 +27,11 @@ function environment(reply){
   w.localStorage.setItem('dbot_ui_language','en');w.confirm=()=>false;
   w.fetch=async(url,options)=>{calls.push({url,options});return reply(url,options)};
  }});
- return {dom,document:dom.window.document,calls,errors};
+ const document=dom.window.document;
+ for(const [name,value] of Object.entries({name:'Sanaei fixture',panel_url:'https://panel.example',username:'admin',password:'fixture'})){
+  document.querySelector(`[data-server=${name}]`).value=value;
+ }
+ return {dom,document,calls,errors};
 }
 const response=(json,status=200,type='application/json')=>({ok:status>=200&&status<300,status,type:'basic',headers:{get:()=>type},json:async()=>json});
 const tick=()=>new Promise(resolve=>setTimeout(resolve,20));
@@ -56,7 +60,7 @@ test('setup add requests JSON once and appends the saved server',async()=>{
 test('HTML response shows a clear error and never retries an ambiguous add',async()=>{
  const x=environment(()=>({...response(null,200,'text/html'),json:async()=>{throw new SyntaxError('Unexpected token <')}}));try{
   x.document.getElementById('setupAddServer').click();await tick();
-  assert.match(x.document.getElementById('setupError').textContent,/non-JSON page/);
+  assert.match(x.document.getElementById('setupServerFeedback').textContent,/non-JSON page/);
   assert.equal(x.document.getElementById('setupServerSuccess').hidden,true);
   assert.equal(x.document.querySelectorAll('#setupServers li').length,1);
   assert.equal(x.calls.length,1);assert.deepEqual(x.errors,[]);
@@ -67,7 +71,7 @@ test('expired session/manual redirect is handled before parsing any JSON',async(
  for(const status of [401,303]){
   const x=environment(()=>({...response(null,status),json:async()=>{throw Error('Must not parse')}}));try{
    x.document.getElementById('setupAddServer').click();await tick();
-   assert.match(x.document.getElementById('setupError').textContent,/session expired/);
+   assert.match(x.document.getElementById('setupServerFeedback').textContent,/session expired/);
    assert.equal(x.calls.length,1);assert.deepEqual(x.errors,[]);
   }finally{x.dom.window.close()}
  }
@@ -88,12 +92,13 @@ test('a failed second save clears the previous success message',async()=>{
   const button=x.document.getElementById('setupAddServer');
   button.click();await tick();
   assert.equal(x.document.getElementById('setupServerSuccess').hidden,false);
+  x.document.querySelector('[data-server=password]').value='fixture';
   button.click();await tick();
   const success=x.document.getElementById('setupServerSuccess');
   assert.equal(success.hidden,true);assert.equal(success.textContent,'');
   x.document.getElementById('setupLanguage').click();
   assert.equal(success.textContent,'');
-  assert.equal(x.document.getElementById('setupError').textContent,'Connection failed');
+  assert.equal(x.document.getElementById('setupServerFeedback').textContent,'Connection failed');
   assert.equal(x.document.querySelectorAll('#setupServers li').length,2);
  }finally{x.dom.window.close()}
 });
@@ -147,13 +152,61 @@ test('NX setup saves selected subscription formats without submitting them to ot
   assert.equal(d.querySelector('.setup-nx-formats').hidden,true);
   provider.value='nx';provider.dispatchEvent(new x.dom.window.Event('change'));
   assert.equal(d.querySelector('.setup-nx-formats').hidden,false);
+  d.querySelector('[data-server=api_key]').value='fixture-nx-token';
   d.querySelector('[data-nx-format=clash]').checked=true;
   d.getElementById('setupAddServer').click();await tick();
   assert.equal(x.calls[0].options.body.get('nx_subscription_formats'),'v2ray,clash');
   provider.value='xui';provider.dispatchEvent(new x.dom.window.Event('change'));
   assert.equal(d.querySelector('.setup-nx-formats').hidden,true);
+  d.querySelector('[data-server=password]').value='fixture';
   d.getElementById('setupAddServer').click();await tick();
   assert.equal(x.calls[1].options.body.has('nx_subscription_formats'),false);
+  assert.deepEqual(x.errors,[]);
+ }finally{x.dom.window.close()}
+});
+
+test('switching panels validates only the connection fields each provider uses',async()=>{
+ const x=environment(()=>response({ok:true}));try{
+  const d=x.document;
+  const field=name=>d.querySelector(`[data-server=${name}]`);
+  const changeProvider=value=>{
+   field('server_type').value=value;
+   field('server_type').dispatchEvent(new x.dom.window.Event('change'));
+  };
+  const save=d.getElementById('setupAddServer');
+  const feedback=d.getElementById('setupServerFeedback');
+  changeProvider('rebecca');
+  assert.equal(field('password').value,'');
+  assert.equal(field('password').disabled,true);
+  assert.equal(d.querySelector('.setup-rebecca-formats').hidden,false);
+  save.click();
+  assert.match(feedback.textContent,/API token/);
+  assert.equal(x.calls.length,0);
+  field('api_key').value='rk_fixture';
+  const formats=[...d.querySelectorAll('[data-rebecca-format]')];
+  formats.forEach(input=>input.checked=false);
+  save.click();
+  assert.match(feedback.textContent,/at least one subscription format/);
+  assert.equal(x.calls.length,0);
+  formats[0].checked=true;
+  save.click();await tick();
+  const rebecca=x.calls[0].options.body;
+  assert.equal(rebecca.get('rebecca_subscription_formats'),formats[0].dataset.rebeccaFormat);
+  assert.equal(rebecca.has('password'),false);
+  assert.equal(rebecca.has('rebecca_default_service_id'),false);
+  changeProvider('pasarguard');
+  assert.equal(field('api_key').value,'');
+  assert.equal(field('panel_path').disabled,true);
+  field('api_key').value='pg_key_fixture';
+  save.click();
+  assert.match(feedback.textContent,/Subscription URL/);
+  assert.equal(x.calls.length,1);
+  field('subscription_url').value='https://sub.example/sub/';
+  save.click();await tick();
+  const pasarguard=x.calls[1].options.body;
+  assert.equal(pasarguard.get('subscription_url'),'https://sub.example/sub/');
+  assert.equal(pasarguard.has('panel_path'),false);
+  assert.equal(pasarguard.has('rebecca_subscription_formats'),false);
   assert.deepEqual(x.errors,[]);
  }finally{x.dom.window.close()}
 });

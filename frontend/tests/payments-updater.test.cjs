@@ -312,7 +312,7 @@ test('Every editable catalog item belongs to an accessible bot journey',()=>{
 
 test('First setup stage offers a small restore entry without leaking keys into wizard saves',async()=>{
  const {spawnSync}=require('node:child_process');
- const source='<html><head></head><body><header class="setup-topbar"></header><main><form><div class="steps"><section class="step"></section></div><div class="actions"><button class="btn" type="submit">Save</button></div></form></main></body></html>';
+ const source='<html><head></head><body><header class="setup-topbar"></header><main><section><form method="post"><div class="steps"><section class="step"></section></div><div class="actions"><button class="btn" type="submit">Save</button></div></form></section></main></body></html>';
  const python=path.join(path.dirname(frontend),'.venv/bin/python');
  const result=spawnSync(fs.existsSync(python)?python:'python3',['-c','from app.services.setup_steps import staged; print(staged('+JSON.stringify(source)+',{},"/private","csrf-demo",[]))'],{cwd:path.dirname(frontend),encoding:'utf8',env:{...process.env,BOT_TOKEN:'123456:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijk',DATABASE_URL:'sqlite+aiosqlite:///:memory:'}});assert.equal(result.status,0,result.stderr);
  let request=null;const wizard=new JSDOM(result.stdout,{url:'https://bot.example.com/private/setup',runScripts:'dangerously',beforeParse(window){window.confirm=()=>true;window.fetch=async(url,options)=>{request={url,options};return {ok:false,status:409,type:'basic',json:async()=>({ok:false,code:'backup_password_required'})}}}});

@@ -5702,23 +5702,26 @@ html[dir="rtl"] .shell .kv b{unicode-bidi:plaintext}
 .custom-journeys .delivery-template-incomplete:empty { display:none; }
 .custom-journeys .delivery-template-incomplete { margin:0 0 16px; color:#e4c788; font-size:12px; }
 
-/* Embedded wizard forms share the web panel controls with a compact canvas. */
-html.setup-embedded body{background:#07111f;min-height:100dvh}
-html.setup-embedded body:before,html.setup-embedded body:after{display:none}
-.setup-embedded .shell{min-height:100dvh}
-.setup-embedded .content{padding:20px;max-width:none;margin:0;min-width:0}
-.setup-embedded .page-title{margin-bottom:18px}
-@media(max-width:640px){.setup-embedded .content{padding:12px}.setup-embedded .page-title h1{font-size:23px}}
-
-/* Setup embeds keep exactly the panel controls and typography, without a second shell. */
-.setup-embedded .main{min-width:0;padding:0}
-.setup-embedded .page-title{align-items:flex-start;gap:12px}
-.setup-embedded .page-title h1{font-size:18px;line-height:1.5}
-.setup-embedded .page-title p{font-size:12px;line-height:1.8;max-width:70ch}
-.setup-embedded .page-title .btn{min-height:36px}
-.setup-embedded .content>.panel,.setup-embedded .content>.table-card{box-shadow:none}
-.setup-embedded .modal-card{max-width:calc(100% - 24px)}
-@media(max-width:640px){.setup-embedded .content{padding:14px}.setup-embedded .page-title h1{font-size:18px}.setup-embedded .page-title{flex-wrap:wrap}.setup-embedded .form-field :is(input,select,textarea){font-size:16px}}
+/* Keep embedded setup pages on the panel theme and within the wizard frame. */
+html.setup-embedded body { background: var(--bg); min-height: 100dvh; min-width: 0; }
+html.setup-embedded body::before, html.setup-embedded body::after { display: none; }
+.setup-embedded .shell { min-height: 100dvh; }
+.setup-embedded .main { min-width: 0; padding: 0; }
+.setup-embedded .content { padding: clamp(12px, 2.2vw, 20px); max-width: none; margin: 0; min-width: 0; }
+.setup-embedded .page-title { align-items: flex-start; gap: 10px; margin-block-end: 14px; }
+.setup-embedded .page-title h1 { font-size: 18px; line-height: 1.5; }
+.setup-embedded .page-title p { font-size: 13px; line-height: 1.75; max-width: 65ch; }
+.setup-embedded .page-title .btn { min-height: 40px; }
+.setup-embedded .content > :is(.panel, .table-card) { box-shadow: none; }
+.setup-embedded .modal-card { min-width: 0; max-width: calc(100% - 12px); max-height: 90dvh; }
+.setup-embedded .table-wrap { overflow-x: auto; }
+.setup-embedded .toast { inset-inline: 12px; bottom: 12px; width: fit-content; max-width: calc(100% - 24px); margin-inline-start: auto; }
+@media (max-width: 640px) {
+  .setup-embedded .page-title, .setup-embedded .filterbar { flex-wrap: wrap; }
+  .setup-embedded .form-grid { grid-template-columns: minmax(0, 1fr); }
+  .setup-embedded .form-field :is(input, select, textarea) { font-size: 16px; }
+  .setup-embedded .modal-backdrop { padding: 8px; }
+}
 
 /* Mini App editors inside the existing Custom workspace. */
 .cj-miniapp-tabs { display:flex; flex-wrap:wrap; gap:8px; }

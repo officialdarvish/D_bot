@@ -23,8 +23,8 @@ def rendered(monkeypatch):
 
 def test_setup_title_navigation_and_sensitive_fields(monkeypatch):
     page=rendered(monkeypatch)
-    assert '<title>WIzard Setup D Bot</title>' in page
-    assert 'id="setup-title">WIzard Setup D Bot</h1>' in page
+    assert '<title>Wizard Setup D Bot</title>' in page
+    assert 'id="setup-title">Wizard Setup D Bot</h1>' in page
     assert 'Initial D BOT Setup' not in page
     for name in ('setupBack','setupNext','setupFinish','setupProgress','setupLanguage','setupStepTitle'):
         assert page.count(f'id="{name}"')==1
