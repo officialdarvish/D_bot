@@ -6,17 +6,21 @@
 
 <a id="features"></a>
 
-## What you can do
+## ✨ Features
 
-- **Telegram Bot & Mini App** · Sell and renew subscriptions, issue trials, and deliver links and QR codes.
-- **Web Admin** · Manage servers, plans, payments, discounts and encrypted backups in English or Persian.
-- **Resellers** · Sell prepaid traffic or bill by usage.
+- 🤖 **Telegram Bot & Mini App** · A storefront and customer dashboard inside Telegram.
+- 🖥️ **Web Admin** · Manage servers, plans and users in English or Persian.
+- 🎟️ **Subscriptions & trials** · Sell, renew and issue trial accounts with subscription links and QR codes.
+- 💳 **Payments & discounts** · Wallet, card-to-card transfers and discount codes.
+- 🤝 **Resellers** · Prepaid traffic packages and pay-as-you-go (PAYG) billing.
+- 🎨 **Customization** · Edit bot and Mini App texts and buttons.
+- 🔐 **Maintenance** · Quick setup, updates and encrypted backups.
 
-**Panels** · Sanaei / 3x-ui · PasarGuard · MikroTik / OpenVPN · NX Panel · Rebecca (Build 32)
+🔌 **Supported panels** · Sanaei / 3x-ui · PasarGuard · MikroTik / OpenVPN · NX Panel · Rebecca (Build 32)
 
 <a id="install"></a>
 
-## Quick install
+## 🚀 Quick install
 
 Point your domain to a Linux VPS, then run as root:
 
@@ -26,7 +30,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/officialdarvish/D_bot/main/i
 
 For the Build 32 ZIP, run `sudo bash install.sh` from the extracted project. Open **Wizard Setup**, connect a panel and add your first plan.
 
-[Setup & updates](docs/WEB_SETUP_UPDATE_STATUS_FA.md) · [NX Panel](docs/NX_PANEL_FA.md) · [Rebecca](docs/REBECCA_PANEL_FA.md)
+📚 [Setup & updates](docs/WEB_SETUP_UPDATE_STATUS_FA.md) · [NX Panel](docs/NX_PANEL_FA.md) · [Rebecca](docs/REBECCA_PANEL_FA.md)
 
 ---
 
