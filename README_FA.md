@@ -14,9 +14,10 @@
 - 💳 **پرداخت و تخفیف** · کیف پول، کارت‌به‌کارت و کد تخفیف.
 - 🤝 **نمایندگی** · بستهٔ حجمی و پرداخت بر اساس مصرف (PAYG).
 - 🎨 **شخصی‌سازی** · ویرایش متن‌ها و دکمه‌های ربات و مینی‌اپ.
-- 🔐 **نگهداری** · نصب سریع، به‌روزرسانی و بکاپ رمزگذاری‌شده.
+- 🛠️ **D Bot Center** · با دستور `sudo dbot` روی VPS سرویس‌ها و لاگ‌ها را بررسی کن، آپدیت و بکاپ بگیر یا Nginx و SSL را تنظیم کن.
+- 🔐 **بکاپ** · ساخت و بازیابی بکاپ رمزگذاری‌شده از وب‌پنل.
 
-🔌 **پنل‌های پشتیبانی‌شده** · Sanaei / 3x-ui، PasarGuard، MikroTik / OpenVPN، NX Panel و Rebecca (بیلد ۳۲)
+🔌 **پنل‌های پشتیبانی‌شده** · Sanaei / 3x-ui، PasarGuard، MikroTik / OpenVPN، NX Panel و Rebecca
 
 <a id="install"></a>
 
@@ -28,7 +29,7 @@
 bash <(curl -fsSL https://raw.githubusercontent.com/officialdarvish/D_bot/main/install.sh)
 ```
 
-برای نصب از ZIP بیلد ۳۲، در پوشهٔ استخراج‌شده `sudo bash install.sh` را اجرا کن. سپس در **Wizard Setup** پنل را متصل کن و اولین پلن فروش را بساز.
+برای استفاده از Rebecca، نسخهٔ ZIP پروژه را نصب کن. در پوشهٔ استخراج‌شده `sudo bash install.sh` را اجرا کن. سپس در **Wizard Setup** پنل را متصل کن و اولین پلن فروش را بساز.
 
 📚 [راه‌اندازی و به‌روزرسانی](docs/WEB_SETUP_UPDATE_STATUS_FA.md) · [NX Panel](docs/NX_PANEL_FA.md) · [Rebecca](docs/REBECCA_PANEL_FA.md)
 

@@ -14,9 +14,10 @@
 - 💳 **Payments & discounts** · Wallet, card-to-card transfers and discount codes.
 - 🤝 **Resellers** · Prepaid traffic packages and pay-as-you-go (PAYG) billing.
 - 🎨 **Customization** · Edit bot and Mini App texts and buttons.
-- 🔐 **Maintenance** · Quick setup, updates and encrypted backups.
+- 🛠️ **D Bot Center** · Run `sudo dbot` on your VPS to manage services, check logs, update, back up and configure Nginx/SSL.
+- 🔐 **Backups** · Create encrypted backups and restore them from Web Admin.
 
-🔌 **Supported panels** · Sanaei / 3x-ui · PasarGuard · MikroTik / OpenVPN · NX Panel · Rebecca (Build 32)
+🔌 **Supported panels** · Sanaei / 3x-ui · PasarGuard · MikroTik / OpenVPN · NX Panel · Rebecca
 
 <a id="install"></a>
 
@@ -28,7 +29,7 @@ Point your domain to a Linux VPS, then run as root:
 bash <(curl -fsSL https://raw.githubusercontent.com/officialdarvish/D_bot/main/install.sh)
 ```
 
-For the Build 32 ZIP, run `sudo bash install.sh` from the extracted project. Open **Wizard Setup**, connect a panel and add your first plan.
+To use Rebecca, install from the project ZIP. Run `sudo bash install.sh` from the extracted project. Open **Wizard Setup**, connect a panel and add your first plan.
 
 📚 [Setup & updates](docs/WEB_SETUP_UPDATE_STATUS_FA.md) · [NX Panel](docs/NX_PANEL_FA.md) · [Rebecca](docs/REBECCA_PANEL_FA.md)
 
