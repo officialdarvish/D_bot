@@ -524,6 +524,9 @@ class PasarGuardService:
         Older reseller panels may only expose ``/api/groups``; use it as a
         compatibility fallback when the lightweight route does not exist.
         """
+        if getattr(server, 'server_type', None) == 'rebecca':
+            from app.services.rebecca_service import RebeccaService
+            return await RebeccaService().list_groups(server)
         if getattr(server,'server_type',None)=='nx':
             from app.services.nx_service import NxService
             return await NxService().list_groups(server)
@@ -597,6 +600,9 @@ class PasarGuardService:
         requires templates, automatically select the template that matches a D
         Bot plan. No Template ID is entered while adding a server.
         """
+        if getattr(server, 'server_type', None) == 'rebecca':
+            from app.services.rebecca_service import RebeccaService
+            return await RebeccaService().list_groups(server)
         if getattr(server,'server_type',None)=='nx':
             from app.services.nx_service import NxService
             return await NxService().list_templates(server)
@@ -661,6 +667,9 @@ class PasarGuardService:
         templates, or a previously auto-synced cache. Manual IDs are not part of
         server setup anymore.
         """
+        if getattr(server, 'server_type', None) == 'rebecca':
+            from app.services.rebecca_service import RebeccaService
+            return await RebeccaService().probe_server(server)
         if getattr(server,'server_type',None)=='nx':
             from app.services.nx_service import NxService
             return await NxService().probe_server(server)
@@ -903,6 +912,9 @@ class PasarGuardService:
         }
 
     async def test_server(self, server: Server) -> tuple[bool, list[dict]]:
+        if getattr(server, 'server_type', None) == 'rebecca':
+            from app.services.rebecca_service import RebeccaService
+            return await RebeccaService().test_server(server)
         if getattr(server,'server_type',None)=='nx':
             from app.services.nx_service import NxService
             return await NxService().test_server(server)
@@ -1033,6 +1045,9 @@ class PasarGuardService:
         return ''
 
     async def current_subscription_link(self, server: Server, username: str, *responses: dict | None) -> str:
+        if getattr(server, 'server_type', None) == 'rebecca':
+            from app.services.rebecca_service import RebeccaService
+            return await RebeccaService().current_subscription_link(server,username,*responses)
         if getattr(server,'server_type',None)=='nx':
             from app.services.nx_service import NxService
             return await NxService().current_subscription_link(server,username,*responses)
@@ -1158,6 +1173,9 @@ class PasarGuardService:
             raise PasarGuardCreateUnconfirmed(exc.__cause__ if isinstance(exc.__cause__, httpx.HTTPError) else httpx.ReadTimeout('')) from exc
 
     async def create_user_on_plan(self, server: Server, plan: Plan, username: str) -> dict:
+        if getattr(server, 'server_type', None) == 'rebecca':
+            from app.services.rebecca_service import RebeccaService
+            return await RebeccaService().create_user_on_plan(server,plan,username)
         if getattr(server,'server_type',None)=='nx':
             from app.services.nx_service import NxService
             return await NxService().create_user_on_plan(server,plan,username)
@@ -1243,6 +1261,9 @@ class PasarGuardService:
         }
 
     async def get_user(self, server: Server, username: str) -> dict | None:
+        if getattr(server, 'server_type', None) == 'rebecca':
+            from app.services.rebecca_service import RebeccaService
+            return await RebeccaService().get_user(server,username)
         if getattr(server,'server_type',None)=='nx':
             from app.services.nx_service import NxService
             return await NxService().get_user(server,username)
@@ -1373,6 +1394,9 @@ class PasarGuardService:
         raise RuntimeError('PasarGuard renewal activation was not confirmed; check users.update permission and the account disable switch')
 
     async def renew_user_on_plan(self, server: Server, plan: Plan, username: str) -> dict:
+        if getattr(server, 'server_type', None) == 'rebecca':
+            from app.services.rebecca_service import RebeccaService
+            return await RebeccaService().renew_user_on_plan(server,plan,username)
         if getattr(server,'server_type',None)=='nx':
             from app.services.nx_service import NxService
             return await NxService().renew_user_on_plan(server,plan,username)
@@ -1479,6 +1503,9 @@ class PasarGuardService:
         hwid_limit: int | None = None,
         status: str | None = 'active',
     ) -> dict:
+        if getattr(server, 'server_type', None) == 'rebecca':
+            from app.services.rebecca_service import RebeccaService
+            return await RebeccaService().update_user(server,username,data_limit_bytes=data_limit_bytes,expire_at=expire_at,expire_days=expire_days,group_ids=group_ids,hwid_limit=hwid_limit,status=status)
         if getattr(server,'server_type',None)=='nx':
             from app.services.nx_service import NxService
             return await NxService().update_user(server,username,data_limit_bytes=data_limit_bytes,expire_at=expire_at,expire_days=expire_days,group_ids=group_ids,hwid_limit=hwid_limit,status=status)
@@ -1558,6 +1585,9 @@ class PasarGuardService:
         return result
 
     async def add_volume(self, server: Server, username: str, add_bytes: int) -> dict:
+        if getattr(server, 'server_type', None) == 'rebecca':
+            from app.services.rebecca_service import RebeccaService
+            return await RebeccaService().add_volume(server,username,add_bytes)
         if getattr(server,'server_type',None)=='nx':
             from app.services.nx_service import NxService
             return await NxService().add_volume(server,username,add_bytes)
@@ -1568,6 +1598,9 @@ class PasarGuardService:
         return await self.update_user(server, username, data_limit_bytes=current_total + max(int(add_bytes), 0))
 
     async def add_days(self, server: Server, username: str, days: int) -> dict:
+        if getattr(server, 'server_type', None) == 'rebecca':
+            from app.services.rebecca_service import RebeccaService
+            return await RebeccaService().add_days(server,username,days)
         if getattr(server,'server_type',None)=='nx':
             from app.services.nx_service import NxService
             return await NxService().add_days(server,username,days)
@@ -1596,6 +1629,9 @@ class PasarGuardService:
         return await self.update_user(server, username, expire_at=base + timedelta(days=max(int(days), 0)))
 
     async def set_enabled(self, server: Server, username: str, enabled: bool) -> dict:
+        if getattr(server, 'server_type', None) == 'rebecca':
+            from app.services.rebecca_service import RebeccaService
+            return await RebeccaService().set_enabled(server,username,enabled)
         if getattr(server,'server_type',None)=='nx':
             from app.services.nx_service import NxService
             return await NxService().set_enabled(server,username,enabled)
@@ -1608,6 +1644,9 @@ class PasarGuardService:
         return data if isinstance(data, dict) else {}
 
     async def delete_user(self, server: Server, username: str) -> None:
+        if getattr(server, 'server_type', None) == 'rebecca':
+            from app.services.rebecca_service import RebeccaService
+            return await RebeccaService().delete_user(server,username)
         if getattr(server,'server_type',None)=='nx':
             from app.services.nx_service import NxService
             return await NxService().delete_user(server,username)
@@ -1635,6 +1674,9 @@ class PasarGuardService:
         return {**after, 'sub_link': link, 'subscription_url': link, 'uuid': str(credential or '')}
 
     async def revoke_subscription(self, server: Server, username: str) -> dict:
+        if getattr(server, 'server_type', None) == 'rebecca':
+            from app.services.rebecca_service import RebeccaService
+            return await RebeccaService().revoke_subscription(server,username)
         if getattr(server,'server_type',None)=='nx':
             from app.services.nx_service import NxService
             return await NxService().revoke_subscription(server,username)

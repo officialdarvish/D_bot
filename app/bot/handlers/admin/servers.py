@@ -30,6 +30,7 @@ def type_text(t):
     if t == 'xui': return 'Sanaei / 3x-ui'
     if t == 'pasarguard': return 'PasarGuard'
     if t == 'nx':return 'NX Panel'
+    if t == 'rebecca':return 'Rebecca'
     if t == 'mikrotik': return 'MikroTik'
     return 'OpenVPN'
 def is_public_server(s: Server | None) -> bool:
@@ -195,7 +196,8 @@ async def servers_keyboard():
         InlineKeyboardButton(text='➕ Sanaei / 3x-ui', callback_data='server:add:xui'),
         InlineKeyboardButton(text='➕ PasarGuard', callback_data='server:add:pasarguard'),
     ])
-    rows.append([InlineKeyboardButton(text='➕ NX Panel',callback_data='server:add:nx')])
+    rows.append([InlineKeyboardButton(text='➕ NX Panel',callback_data='server:add:nx'),
+                 InlineKeyboardButton(text='➕ Rebecca',callback_data='server:add:rebecca')])
     rows.append([back_button('admin:sales_section')])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -210,7 +212,7 @@ async def servers_menu(callback: CallbackQuery, state: FSMContext):
 
 async def _start_server_questions(callback: CallbackQuery, state: FSMContext, mode: str = 'add', server: Server | None = None, server_type: str = 'xui'):
     base, path = _split_panel_url(server)
-    if server and server.server_type=='nx':base,path=server.panel_url.rstrip('/'),'/'
+    if server and server.server_type in {'nx', 'rebecca'}:base,path=server.panel_url.rstrip('/'),'/'
     old_password = None
     if server:
         try: old_password = decrypt_text(server.password_encrypted)
@@ -254,10 +256,10 @@ async def server_url(message: Message, state: FSMContext):
     if not panel_url.startswith(('http://', 'https://')):
         await ui_message(message, '❌ آدرس پنل باید با http:// یا https:// شروع شود. دوباره وارد کنید:'); return
     await state.update_data(panel_url=panel_url.rstrip('/'))
-    if data.get('server_type')=='nx':
+    if data.get('server_type') in {'nx', 'rebecca'}:
         await state.update_data(panel_path='/',username='api-token',subscription_url=data.get('old_subscription_url'))
         await state.set_state(AddServer.password)
-        await ui_message(message,'توکن API پنل NX را وارد کنید؛ آدرس واردشده باید مسیر خصوصی پنل را نیز داشته باشد.',reply_markup=InlineKeyboardMarkup(inline_keyboard=[[back_button('admin:servers')]]))
+        await ui_message(message, 'کلید شخصی Rebecca با پیشوند rk_ را از My Account → API Keys وارد کنید.' if data['server_type']=='rebecca' else 'توکن API پنل NX را وارد کنید؛ آدرس واردشده باید مسیر خصوصی پنل را نیز داشته باشد.',reply_markup=InlineKeyboardMarkup(inline_keyboard=[[back_button('admin:servers')]]))
         return
     if data.get('server_type') == 'pasarguard':
         await state.update_data(panel_path='/')
@@ -358,6 +360,24 @@ async def server_password(message: Message, state: FSMContext):
         await ui_message(message, 'رمز عبور نمی‌تواند خالی باشد. دوباره وارد کنید:'); return
     await state.update_data(password=password)
     data = await state.get_data()
+    if data.get('server_type') == 'rebecca':
+        from app.services.rebecca_service import RebeccaService, api_key, panel_parts
+        try:
+            _, _, url = panel_parts(data['panel_url'])
+            candidate = Server(server_type='rebecca', panel_url=url, username='api-token',
+                               password_encrypted=encrypt_text(api_key(password)), meta={})
+            probe = await RebeccaService().probe_server(candidate)
+            if not probe['ok']:
+                raise ValueError('Rebecca Service with a working Host is required.')
+        except Exception as exc:
+            await ui_message(message, f'اتصال Rebecca تأیید نشد. {str(exc)}')
+            return
+        await state.update_data(panel_url=url, password=api_key(password),
+                                inbound_ids=[int(row['id']) for row in probe['groups']])
+        await state.set_state(AddServer.confirm)
+        await ui_message(message, _server_summary(await state.get_data()),
+                         reply_markup=_server_confirm_kb(data.get('mode') or 'add'))
+        return
     if data.get('server_type')=='nx':
         from app.services.nx_service import NxService
         candidate=Server(server_type='nx',panel_url=data['panel_url'],username='api-token',password_encrypted=encrypt_text(password),meta={})
@@ -412,10 +432,10 @@ async def server_confirm(callback: CallbackQuery, state: FSMContext):
             'panel_base_url': data.get('panel_url'), 'panel_path': data.get('panel_path'),
         },
     )
-    if server_type in ('xui', 'pasarguard','nx'):
+    if server_type in ('xui', 'pasarguard','nx', 'rebecca'):
         ok=False; err=''; rows=[]
         try:
-            if server_type in {'pasarguard','nx'}:
+            if server_type in {'pasarguard','nx', 'rebecca'}:
                 probe = await PasarGuardService().probe_server(server)
                 ok = bool(probe.get('ok'))
                 rows = list(probe.get('groups') or [])
@@ -432,9 +452,9 @@ async def server_confirm(callback: CallbackQuery, state: FSMContext):
         inbound_ids = live_ids
         server.meta = {
             'scope': 'public', 'inbound_ids': inbound_ids, 'panel_base_url': data.get('panel_url'), 'panel_path': data.get('panel_path'),
-            'inbounds': ([{'id': int(r.get('id')), 'remark': str(r.get('name') or f'Group {r.get("id")}'), 'protocol': 'group', 'enable': True} for r in (rows or []) if server_type in {'pasarguard','nx'} and isinstance(r, dict) and r.get('id')] if server_type in {'pasarguard','nx'} else []),
+            'inbounds': ([{'id': int(r.get('id')), 'remark': str(r.get('name') or f'Group {r.get("id")}'), 'protocol': 'group', 'enable': True} for r in (rows or []) if server_type in {'pasarguard','nx', 'rebecca'} and isinstance(r, dict) and r.get('id')] if server_type in {'pasarguard','nx', 'rebecca'} else []),
         }
-        if server_type in {'pasarguard','nx'} and probe:
+        if server_type in {'pasarguard','nx', 'rebecca'} and probe:
             server.meta.update(PasarGuardService().probe_meta(probe))
     mode = data.get('mode') or 'add'
     async with SessionLocal() as session:
@@ -445,16 +465,16 @@ async def server_confirm(callback: CallbackQuery, state: FSMContext):
             target.name = data['name']; target.server_type = server_type; target.panel_url = panel_url_full
             target.subscription_url = data.get('subscription_url'); target.username = data['username']
             target.password_encrypted = encrypt_text(data['password'])
-            target.meta = {**dict(server.meta or {}),'scope':'all' if (target.meta or {}).get('scope')=='all' else 'public',**{k:v for k,v in (target.meta or {}).items() if k.startswith('reseller_')}}
+            target.meta = {**dict(server.meta or {}),'scope':'all' if (target.meta or {}).get('scope')=='all' else 'public',**{k:v for k,v in (target.meta or {}).items() if k.startswith(('reseller_', 'rebecca_', 'nx_subscription_'))}}
             from app.services.server_migration import sync_alias_connections
             await sync_alias_connections(session,target)
             server_id = target.id; success_text = '✅ اطلاعات سرور فروش با موفقیت تغییر کرد.'
         else:
             from app.services.server_connections import add_shared_connection
             server=await add_shared_connection(session,server); await session.flush(); server_id = server.id; success_text = '✅ سرور فروش با موفقیت اضافه شد.'
-        if server_type=='nx' and not await session.get(Setting,'service_type:custom:nx'):
-            await session.merge(Setting(key='service_type:custom:nx',value='NX'))
-            await session.merge(Setting(key='service_type_provider:nx',value='nx'))
+        if server_type in {'nx', 'rebecca'} and not await session.get(Setting, f'service_type:custom:{server_type}'):
+            await session.merge(Setting(key=f'service_type:custom:{server_type}', value='Rebecca' if server_type == 'rebecca' else 'NX'))
+            await session.merge(Setting(key=f'service_type_provider:{server_type}', value=server_type))
         await session.commit()
     await state.clear()
     await edit_or_answer(callback, f'{success_text}\n\n🖥 سرور: {data["name"]}\n🆔 ID: {server_id}\n🔢 اینباندها: {", ".join(map(str, inbound_ids)) if inbound_ids else "-"}\n\n📋 لیست سرورها بروزرسانی شد:', reply_markup=await servers_keyboard())

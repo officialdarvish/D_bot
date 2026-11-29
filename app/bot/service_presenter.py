@@ -279,21 +279,24 @@ async def send_service_info(
                 if sub_link is not None and sub_link != svc.sub_link:
                     svc.sub_link = sub_link
                     await db.commit()
-    nx_links = []
-    if (server_type or '').lower() == 'nx':
+    formatted_links = []
+    if (server_type or '').lower() in {'nx', 'rebecca'}:
         from types import SimpleNamespace
-        from app.services.nx_subscription import subscription_links
-        nx_server = SimpleNamespace(meta={})
+        if server_type == 'rebecca':
+            from app.services.rebecca_subscription import subscription_links
+        else:
+            from app.services.nx_subscription import subscription_links
+        subscription_server = SimpleNamespace(meta={}, panel_url="")
         if service_id:
             from app.database.session import SessionLocal
             from app.database.models import ClientService, Server
             async with SessionLocal() as db:
-                nx_service = await db.get(ClientService, int(service_id))
-                nx_server = (await db.get(Server, nx_service.server_id)) if nx_service else nx_server
-                if not sub_link and nx_service:
-                    sub_link = nx_service.sub_link
-        nx_links = subscription_links(nx_server or SimpleNamespace(meta={}), sub_link)
-        sub_link = nx_links[0]['url'] if nx_links else None
+                subscription_service = await db.get(ClientService, int(service_id))
+                subscription_server = (await db.get(Server, subscription_service.server_id)) if subscription_service else subscription_server
+                if not sub_link and subscription_service:
+                    sub_link = subscription_service.sub_link
+        formatted_links = subscription_links(subscription_server or SimpleNamespace(meta={}), sub_link)
+        sub_link = formatted_links[0]['url'] if formatted_links else None
     caption = await build_delivery_caption(
         username=username,
         title=title,
@@ -315,10 +318,12 @@ async def send_service_info(
     # button used by admin-created services). MikroTik also needs its profile
     # action, so merge both keyboards instead of silently replacing one.
     markup = reply_markup
-    if (server_type or '').lower() in {'mikrotik','nx'} and service_id:
-        rows = [[InlineKeyboardButton(text='📥 دریافت پروفایل سرور', callback_data=f'svc:profile:{service_id}')]]
-        if (server_type or '').lower() == 'nx':
-            rows.insert(0,[InlineKeyboardButton(text='📲 دریافت لینک و QR ساب',callback_data=f'svc:nx-sub:{service_id}')])
+    if (server_type or '').lower() in {'mikrotik','nx', 'rebecca'} and service_id:
+        rows = []
+        if server_type in {'nx', 'rebecca'}:
+            rows.append([InlineKeyboardButton(text='📲 دریافت لینک و QR ساب', callback_data=f'svc:nx-sub:{service_id}')])
+        if server_type in {'nx', 'mikrotik'}:
+            rows.append([InlineKeyboardButton(text='📥 دریافت پروفایل سرور', callback_data=f'svc:profile:{service_id}')])
         if reply_markup is not None:
             rows.extend(list(getattr(reply_markup, 'inline_keyboard', []) or []))
         markup = InlineKeyboardMarkup(inline_keyboard=rows)
@@ -330,10 +335,10 @@ async def send_service_info(
     if sub_link and (server_type or '').lower() != 'mikrotik':
         from app.services.user_content import background_bytes
         artwork = await background_bytes()
-        deliveries = nx_links or [{'url': sub_link, 'label': 'VPN'}]
+        deliveries = formatted_links or [{'url': sub_link, 'label': 'VPN'}]
         for index, delivery in enumerate(deliveries):
             delivery_caption = caption
-            if nx_links:
+            if formatted_links:
                 delivery_caption = (type(caption)(caption + '\n\n📲 ' + escape(delivery['label'])) if index == 0 else
                     '📲 ' + escape(delivery['label']) + '\n<code>' + escape(delivery['url']) + '</code>')
             try:

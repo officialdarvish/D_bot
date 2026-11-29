@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Iterable
 import re
 
-VALID_SERVICE_PROVIDERS = {'xui', 'pasarguard', 'nx', 'mikrotik'}
+VALID_SERVICE_PROVIDERS = {'xui', 'pasarguard', 'nx', 'rebecca', 'mikrotik'}
 V2RAY_SERVICE_MODE = 'v2ray'  # Public catalogue: X-UI/Sanaei + PasarGuard
 
 
@@ -12,6 +12,7 @@ def normalize_service_provider(value: str | None) -> str:
     if raw in {'xui', 'x-ui', '3x-ui', '3xui', 'sanaei', 'v2ray', 'vless', 'vmess'}:
         return 'xui'
     if raw in {'nx','nx-panel','nxpanel'}:return 'nx'
+    if raw in {'rebecca', 'rebecca-panel', 'rebeccapanel', 'ربکا'}:return 'rebecca'
     if raw in {'pasarguard', 'pasar guard', 'pasar_guard', 'پاسارگارد', 'پاسار گارد'}:
         return 'pasarguard'
     if raw in {'mikrotik', 'microtik', 'openvpn', 'l2tp', 'openvpn-l2tp', 'routeros', 'میکروتیک'}:
@@ -65,6 +66,7 @@ def public_service_type_provider(
 
 def infer_service_provider(text: str | None) -> str:
     raw = (text or '').strip().lower()
+    if 'rebecca' in raw or 'ربکا' in raw:return 'rebecca'
     if re.search(r'(^|[^a-z])nx([^a-z]|$)',raw):return 'nx'
     if any(token in raw for token in ('pasarguard', 'pasar guard', 'pasar_guard', 'پاسارگارد', 'پاسار گارد')):
         return 'pasarguard'
@@ -118,5 +120,6 @@ def service_provider_label(provider: str | None) -> str:
         'xui': 'X-UI / 3x-ui',
         'pasarguard': 'PasarGuard',
         'nx':'NX Panel',
+        'rebecca':'Rebecca',
         'mikrotik': 'MikroTik / OpenVPN / L2TP',
     }.get(provider, 'Auto')

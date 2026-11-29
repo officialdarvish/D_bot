@@ -150,6 +150,8 @@ async def reseller_action(body:Action,user=Depends(customer)):
             try:error = await get_reseller_username_error(s, server, name)
             except RuntimeError:raise HTTPException(503,'بررسی نام در پنل انجام نشد؛ کمی بعد دوباره تلاش کنید.')
             if error:raise HTTPException(422, error)
+            if server.server_type == 'rebecca':
+                payload['hwid_limit'] = 0
             payload['username']=name
         else:
             svc=await reseller_service(s,user,body.service_id)
@@ -300,15 +302,15 @@ async def configuration_control(s,user,sid,action,*,reseller=False):
             svc.sub_link=await XuiService().resolve_service_subscription(s,server,svc,plan,refresh_happ=True)
     elif server.server_type=='mikrotik':
         result=await MikroTikService().rotate_password(server,email);svc.xui_uuid=str(result.get('password') or svc.xui_uuid or '')
-    elif server.server_type in {'xui','pasarguard','nx'}:
-        if server.server_type in {'pasarguard','nx'}:
+    elif server.server_type in {'xui','pasarguard','nx', 'rebecca'}:
+        if server.server_type in {'pasarguard','nx', 'rebecca'}:
             # Sanaei subscription rotation must never be used for other providers.
             result=await PasarGuardService().revoke_subscription(server,email)
         else:result=await XuiService().revoke_and_new_link(server,email)
         svc.sub_link=result.get('sub_link') or result.get('subscription_url')
         if result.get('uuid'):svc.xui_uuid=str(result['uuid'])
         plan=await s.get(Plan,svc.plan_id) if svc.plan_id else None
-        if server.server_type not in {'pasarguard','nx'}:
+        if server.server_type not in {'pasarguard','nx', 'rebecca'}:
             svc.sub_link=await XuiService().resolve_service_subscription(s,server,svc,plan,refresh_happ=True)
     else:raise ValueError('این پنل پشتیبانی نمی‌شود.')
     await s.commit()

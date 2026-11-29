@@ -2698,5 +2698,45 @@
     "text": "{count} تعرفه",
     "kind": "button",
     "group": "home"
+  },
+  "profiles.text.rebecca_copied": {
+    "text": "لینک کپی شد",
+    "kind": "text",
+    "group": "profiles"
+  },
+  "profiles.text.rebecca_manual_copy": {
+    "text": "لینک را انتخاب و دستی کپی کنید.",
+    "kind": "text",
+    "group": "profiles"
+  },
+  "profiles.button.rebecca_copy": {
+    "text": "کپی",
+    "kind": "button",
+    "group": "profiles"
+  },
+  "profiles.button.rebecca_download": {
+    "text": "دانلود پروفایل",
+    "kind": "button",
+    "group": "profiles"
+  },
+  "profiles.button.rebecca_loading": {
+    "text": "در حال دریافت…",
+    "kind": "button",
+    "group": "profiles"
+  },
+  "profiles.button.rebecca_links": {
+    "text": "لینک اشتراک و پروفایل‌های Rebecca",
+    "kind": "button",
+    "group": "profiles"
+  },
+  "profiles.text.rebecca_configs": {
+    "text": "کانفیگ‌های تکی",
+    "kind": "text",
+    "group": "profiles"
+  },
+  "profiles.button.rebecca_page": {
+    "text": "صفحه اشتراک Rebecca",
+    "kind": "button",
+    "group": "profiles"
   }
 }

@@ -8,6 +8,7 @@ from datetime import datetime
 import qrcode
 from aiogram import Bot
 from fastapi import APIRouter, Depends, Header, HTTPException, Response, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
@@ -220,7 +221,7 @@ async def plans(user=Depends(customer)):
         return await public_catalog(session)
 
 
-async def subscription(user, sid, *, reseller=False):
+async def subscription(user, sid, *, reseller=False, with_happ=False):
     if not reseller:
         try:
             await require_button('my_services')
@@ -246,13 +247,18 @@ async def subscription(user, sid, *, reseller=False):
         link = str(link or '')
         if not link.startswith(('https://', 'http://', 'happ://crypt5/')):
             raise HTTPException(409, 'لینک اشتراک آماده نیست؛ دریافت کانفیگ را در ربات ادامه دهید.')
+        if with_happ:
+            happ_link = link
+            if server and server.server_type == 'rebecca':
+                from app.services.rebecca_subscription import subscription_links
+                happ_link = subscription_links(server, link, formats=['happ'])[0]['url']
+            return {'link': link, 'happ_url': happ_link if happ_link.startswith('happ://') else 'happ://add/' + happ_link}
         return link
 
 
 @router.get('/services/{sid}/link')
 async def service_link(sid: int, user=Depends(customer)):
-    link = await subscription(user, sid)
-    return dict(link=link, happ_url=link if link.startswith('happ://') else 'happ://add/'+link)
+    return await subscription(user, sid, with_happ=True)
 
 
 @router.get('/services/{sid}/qr')
@@ -370,8 +376,7 @@ async def reseller_dashboard(user=Depends(customer)):
 
 @router.get('/reseller/services/{sid}/link')
 async def reseller_link(sid:int,user=Depends(customer)):
-    link=await subscription(user,sid,reseller=True)
-    return dict(link=link,happ_url=link if link.startswith('happ://') else 'happ://add/'+link)
+    return await subscription(user, sid, reseller=True, with_happ=True)
 
 
 @router.get('/reseller/services/{sid}/qr')
@@ -478,3 +483,49 @@ async def nx_configs(sid: int, user=Depends(customer)):
         try:files=await NxService().app_configs(server,svc.xui_email or svc.client_username)
         except Exception:raise HTTPException(409,'دریافت فایل اتصال از NX ممکن نشد؛ دوباره تلاش کنید.')
     return {'files':files}
+
+
+@router.get('/services/{sid}/rebecca-links')
+async def rebecca_links(sid: int, qr: str = '', user=Depends(customer)):
+    from base64 import b64encode
+    from hashlib import sha256
+
+    from app.services.rebecca_service import RebeccaService
+
+    async with SessionLocal() as session:
+        svc = await session.get(ClientService, sid)
+        if not svc:
+            raise HTTPException(404)
+        svc = await reseller_service(session, user, sid) if svc.reseller_id else await owned_service(session, user, sid)
+        server = await session.get(Server, svc.server_id)
+        if not server or server.server_type != 'rebecca':
+            raise HTTPException(404)
+        try:
+            provider = RebeccaService()
+            remote = await provider.get_user(server, svc.xui_email or svc.client_username)
+        except Exception:
+            raise HTTPException(409, 'دریافت لینک از پنل Rebecca ممکن نشد.')
+        if not remote:
+            raise HTTPException(404)
+        subscriptions = remote['subscription_links']
+        configured = await provider.published_profiles(server, remote) if not qr or qr.startswith('config-') else []
+        configs = list({row['url']: row for row in remote['connection_links'] + configured}.values())[:50]
+        rows = [{**row, 'id': row['format']} for row in subscriptions]
+        profiles = [{**row, 'id': 'config-' + sha256(row['url'].encode()).hexdigest()} for row in configs]
+        response_headers = {'Cache-Control': 'no-store, private'}
+        if not qr:
+            return JSONResponse({'subscriptions': rows, 'configs': profiles, 'page': remote['subscription_page']}, headers=response_headers)
+        selected = next((row for row in rows + profiles if row['id'] == qr), None)
+        if not selected:
+            raise HTTPException(404)
+
+    def render():
+        buf = io.BytesIO()
+        qrcode.make(selected['url']).save(buf, format='PNG')
+        return b64encode(buf.getvalue()).decode('ascii')
+
+    try:
+        png = await asyncio.to_thread(render)
+    except Exception:
+        raise HTTPException(409, 'این لینک برای QR طولانی است؛ لینک را کپی کنید.')
+    return JSONResponse({'png': png, 'url': selected['url']}, headers=response_headers)

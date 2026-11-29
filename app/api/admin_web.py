@@ -2727,7 +2727,7 @@ async def service_types(request: Request, _: str = Depends(_auth_user)):
         provider_map={str(x.key): str(x.value or '') for x in provider_items}
         order_row=await s.get(Setting, 'service_type_order')
         items=_ordered_service_types([x for x in all_items if _is_service_type_row(x)], order_row.value if order_row else '')
-    provider_select = '<div><label>Backend provider</label><select name="server_type"><option value="auto">Auto detect</option><option value="v2ray">V2Ray (Sanaei + PasarGuard)</option><option value="xui">X-UI / 3x-ui (legacy)</option><option value="pasarguard">PasarGuard</option><option value="nx">NX Panel</option><option value="mikrotik">MikroTik / OpenVPN / L2TP</option></select></div>'
+    provider_select = '<div><label>Backend provider</label><select name="server_type"><option value="auto">Auto detect</option><option value="v2ray">V2Ray (Sanaei + PasarGuard)</option><option value="xui">X-UI / 3x-ui (legacy)</option><option value="pasarguard">PasarGuard</option><option value="nx">NX Panel</option><option value="rebecca">Rebecca</option><option value="mikrotik">MikroTik / OpenVPN / L2TP</option></select></div>'
     form='<form method="post" action="/admin/service-types/add" class="formgrid">'+field('name','Service name')+provider_select+'<div class="full"><button class="btn primary">Save</button></div></form>'
     cards=''
     for x in items:
@@ -2735,7 +2735,7 @@ async def service_types(request: Request, _: str = Depends(_auth_user)):
         safe=x.key.replace(':','_').replace('-','_')
         configured=_service_type_provider_value(provider_map, x.key)
         provider_label=service_provider_label(configured) if configured else 'Auto detect'
-        options=''.join(f'<option value="{value}" {"selected" if value==(configured or "auto") else ""}>{label}</option>' for value,label in [('auto','Auto detect'),('v2ray','V2Ray (Sanaei + PasarGuard)'),('xui','X-UI / 3x-ui (legacy)'),('pasarguard','PasarGuard'),('mikrotik','MikroTik / OpenVPN / L2TP')])
+        options=''.join(f'<option value="{value}" {"selected" if value==(configured or "auto") else ""}>{label}</option>' for value,label in [('auto','Auto detect'),('v2ray','V2Ray (Sanaei + PasarGuard)'),('xui','X-UI / 3x-ui (legacy)'),('pasarguard','PasarGuard'),('nx','NX Panel'),('rebecca','Rebecca'),('mikrotik','MikroTik / OpenVPN / L2TP')])
         cards += f"<div class='card'><h3>🧬 {e(title)}</h3><p class='muted'>Provider: {e(provider_label)}</p><div class='rowactions'><button class='btn' onclick=\"openModal('stEdit{safe}')\">Edit</button><button class='btn danger' onclick=\"askDelete('/admin/service-types/delete?key={e(x.key)}')\">Delete</button></div></div>" + modal('stEdit'+safe,'Edit','Edit','<form method="post" action="/admin/service-types/edit" class="formgrid"><input type="hidden" name="key" value="'+e(x.key)+'">'+field('name','Value','text',x.value)+f'<div><label>Backend provider</label><select name="server_type">{options}</select></div><div class="full"><button class="btn primary">Save</button></div></form>')
     empty='<div class="card"><h3>🧬 No service type</h3><p class="muted">Database is raw. Add service types from here or from the bot.</p></div>' if not cards else ''
     return layout('Service Types','Service Types',"<div class='headrow'><h2 data-fa='Service Types' data-en='Service Types'>Service Types</h2><button class='btn primary' onclick=\"openModal('stAdd')\">+ Add Service Type</button></div>"+modal('stAdd','Add Service Type','Add Service Type',form)+"<div class='gridcards'>"+(cards or empty)+"</div>",'/admin/service-types')
@@ -3076,7 +3076,7 @@ async def servers(request: Request, _: str = Depends(_auth_user)):
         counts=dict((await s.execute(select(ClientService.server_id,func.count(ClientService.id)).group_by(ClientService.server_id))).all())
     items=[x for x in items if not (x.meta or {}).get('connection_alias_of') and not (x.meta or {}).get('deleted_from_panel')]
     scope_select = select_field('scope','Show for',[('public','Public sales'),('reseller','Reseller'),('all','Public + Reseller')],'public')
-    add_form='<form method="post" action="/admin/servers/add" class="formgrid"><div><label>Profile</label><select name="server_type"><option value="xui">Sanaei / 3x-ui</option><option value="pasarguard">PasarGuard</option><option value="nx">NX Panel</option><option value="mikrotik">MikroTik / Custom</option></select></div>'+scope_select+field('name','Server name')+field('display_name','Display name')+field('panel_url','Panel URL / Origin')+field('panel_path','Panel Web Path','text','/')+field('subscription_url','Subscription URL')+field('username','Username')+field('password','Password','password')+field('api_key','API Token Panel','password')+field('badge_label','Service badge text','text','')+field('badge_color','Service badge color','color','#2563eb')+field('badge_emoji','Bot circle emoji','text','')+field('l2tp_server','L2TP Server','text','vpn.example.com')+field('l2tp_ipsec_secret','L2TP Secret','text','CHANGE_ME_IPSEC_SECRET')+'<div class="full"><button class="btn primary">Save</button></div></form>'
+    add_form='<form method="post" action="/admin/servers/add" class="formgrid"><div><label>Profile</label><select name="server_type"><option value="xui">Sanaei / 3x-ui</option><option value="pasarguard">PasarGuard</option><option value="nx">NX Panel</option><option value="rebecca">Rebecca</option><option value="mikrotik">MikroTik / Custom</option></select></div>'+scope_select+field('name','Server name')+field('display_name','Display name')+field('panel_url','Panel URL / Origin')+field('panel_path','Panel Web Path','text','/')+field('subscription_url','Subscription URL')+field('username','Username')+field('password','Password','password')+field('api_key','API Token Panel','password')+field('badge_label','Service badge text','text','')+field('badge_color','Service badge color','color','#2563eb')+field('badge_emoji','Bot circle emoji','text','')+field('l2tp_server','L2TP Server','text','vpn.example.com')+field('l2tp_ipsec_secret','L2TP Secret','text','CHANGE_ME_IPSEC_SECRET')+'<div class="full"><button class="btn primary">Save</button></div></form>'
     cards=[]
     for sv in items:
         m=sv.meta or {}; inbs=m.get('inbound_ids') or []
@@ -3084,8 +3084,44 @@ async def servers(request: Request, _: str = Depends(_auth_user)):
         cards.append(f'''<div class="card server-card"><div class="server-glow"></div><div class="headrow"><h3><span class="service-dot" style="background:{e(m.get('badge_color') or ('#f97316' if sv.server_type == 'mikrotik' else '#2563eb'))}"></span> {e(m.get('display_name') or sv.name)} <small class="muted">{e(m.get('badge_label') or ('MikroTik / OpenVPN' if sv.server_type == 'mikrotik' else 'V2Ray'))}</small></h3><span class="badge status" data-fa="Online" data-en="Online">Online</span></div><div class="server-meta"><div><span>Panel</span><b>{e(sv.server_type)}</b></div><div><span>Users</span><b>{counts.get(sv.id,0)}</b></div><div><span>Inbound</span><b>{len(inbs)}</b></div><div><span>Status</span><b>ON</b></div></div><div class="kvs"><div class="kv"><span>Server name</span><b>{e(sv.name)}</b></div><div class="kv"><span>Panel type</span><b>{e(sv.server_type)}</b></div><div class="kv"><span>Usage</span><b>Public sales / Resellers</b></div><div class="kv"><span>Users</span><b>{counts.get(sv.id,0)}</b></div><div class="kv"><span>Inbound</span><b>{len(inbs)}</b></div></div><div class="rowactions"><a data-action="1" class="btn success" href="/admin/servers/{sv.id}/refresh">Refresh</a><button class="btn" onclick="openModal('srvEdit{sv.id}')">Edit</button><a data-action="1" class="btn {'danger' if sv.is_active else 'success'}" href="/admin/toggle/servers/{sv.id}">{'Deactivate' if sv.is_active else 'Activate'}</a><a data-action="1" class="btn" href="/admin/servers/{sv.id}/duplicate">Duplicate</a><button class="btn danger" onclick="askDelete('/admin/servers/{sv.id}/delete')">Delete</button></div></div>{modal('srvEdit'+str(sv.id),'Edit Server','Edit Server',edit)}''')
     return layout('Servers','Servers','<div class="headrow"><h2>Servers</h2><button class="btn primary" onclick="openModal(\'srvAdd\')">+ Add Server</button></div>'+modal('srvAdd','Add Server','Add Server',add_form)+'<div class="gridcards">'+''.join(cards)+'</div>','/admin/servers')
 
+async def _rebecca_settings(server, panel_url, panel_path, subscription_url, token, formats, default_id):
+    from app.services.rebecca_service import RebeccaService, api_key, panel_parts
+    from app.services.pasarguard_service import validate_subscription_base
+    from app.services.rebecca_subscription import parse_formats
+
+    origin, prefix, full = panel_parts(panel_url, panel_path)
+    server.panel_url = full
+    server.subscription_url = validate_subscription_base(subscription_url) if subscription_url else None
+    if token:
+        server.password_encrypted = encrypt_text(api_key(token))
+    meta = server.meta or {}
+    if default_id is None:
+        default_id = int(meta.get('rebecca_default_service_id') or 0)
+    server.meta = {**meta, 'panel_base_url': origin, 'panel_path': prefix,
+        'rebecca_subscription_formats': parse_formats(formats if formats is not None else meta.get('rebecca_subscription_formats')),
+        'rebecca_default_service_id': default_id}
+    probe = await RebeccaService().probe_server(server)
+    if not probe['ok']:
+        raise ValueError('Rebecca has no visible Service with a working Host.')
+    if default_id and default_id not in {row['id'] for row in probe['groups']}:
+        raise ValueError('The default Rebecca Service is not available to this API key.')
+    server.meta = {**server.meta, **PasarGuardService.probe_meta(probe)}
+    return probe
+
+
 @router.post('/admin/servers/test')
 async def server_test(request: Request, server_type:str=Form('xui'), panel_url:str=Form(...), panel_path:str=Form('/'), username:str=Form(''), password:str=Form(''), api_key:str=Form(''), router_name:str=Form(''), _: str = Depends(_auth_user)):
+    if server_type == 'rebecca':
+        from app.services.rebecca_service import api_key as validate_rebecca_key
+        try:
+            candidate = Server(name='Rebecca probe', server_type='rebecca', username='api-token',
+                               password_encrypted=encrypt_text(validate_rebecca_key(api_key)), meta={})
+            probe = await _rebecca_settings(candidate, panel_url, panel_path, '', '', None, 0)
+        except Exception as exc:
+            return fail(request, str(exc), 400)
+        return JSONResponse({'ok': True, 'message': 'Rebecca connected',
+            'auto_fill': {'panel_url': candidate.meta['panel_base_url'], 'panel_path': candidate.meta['panel_path']},
+            'inbounds': probe['groups']})
     if server_type=='nx':
         from app.services.nx_service import NxService, normalize_nx_panel_parts
         if not api_key: return fail(request,'NX API token is required',400)
@@ -3322,11 +3358,34 @@ async def custom_panel_edit(request: Request, sid: int, panel_url: str = Form(..
 
 
 @router.post('/admin/servers/add')
-async def server_add(request: Request, server_type:str=Form('xui'), scope:str=Form('public'), name:str=Form(''), display_name:str=Form(''), panel_url:str=Form(...), panel_path:str=Form('/'), subscription_url:str=Form(''), username:str=Form(''), password:str=Form(''), api_key:str=Form(''), router_name:str=Form(''), default_protocol:str=Form('openvpn'), openvpn_profile_id:int=Form(0), l2tp_server:str=Form(''), l2tp_ipsec_secret:str=Form(''), badge_color:str=Form(''), badge_label:str=Form(''), badge_emoji:str=Form(''), reseller_billing_modes:str|None=Form(None), reseller_payg_rate_irt:int=Form(0), nx_subscription_formats:str|None=Form(None), _: str = Depends(_auth_user)):
+async def server_add(request: Request, server_type:str=Form('xui'), scope:str=Form('public'), name:str=Form(''), display_name:str=Form(''), panel_url:str=Form(...), panel_path:str=Form('/'), subscription_url:str=Form(''), username:str=Form(''), password:str=Form(''), api_key:str=Form(''), router_name:str=Form(''), default_protocol:str=Form('openvpn'), openvpn_profile_id:int=Form(0), l2tp_server:str=Form(''), l2tp_ipsec_secret:str=Form(''), badge_color:str=Form(''), badge_label:str=Form(''), badge_emoji:str=Form(''), reseller_billing_modes:str|None=Form(None), reseller_payg_rate_irt:int=Form(0), nx_subscription_formats:str|None=Form(None), rebecca_subscription_formats:str|None=Form(None), rebecca_default_service_id:int|None=Form(None), _: str = Depends(_auth_user)):
     from app.services.reseller_billing import validate_policy
     try: billing_policy = validate_policy(reseller_billing_modes or 'volume', reseller_payg_rate_irt, server_type)
     except ValueError as exc: return fail(request, str(exc))
     async with SessionLocal() as s:
+        if server_type == 'rebecca':
+            from app.services.rebecca_service import api_key as validate_rebecca_key
+            from app.services.server_connections import add_shared_connection
+
+            if not name.strip():
+                return fail(request, 'Rebecca server name is required.', 400)
+            try:
+                candidate = Server(name=name.strip(), server_type='rebecca', username='api-token',
+                    password_encrypted=encrypt_text(validate_rebecca_key(api_key)), is_active=True,
+                    meta={'scope': scope if scope in {'public', 'reseller', 'all'} else 'public',
+                          'display_name': display_name or name, **billing_policy,
+                          'badge_label': badge_label or 'Rebecca', 'badge_color': badge_color or '#2563eb',
+                          'badge_emoji': badge_emoji or '🔵'})
+                await _rebecca_settings(candidate, panel_url, panel_path, subscription_url, '',
+                                        rebecca_subscription_formats, rebecca_default_service_id)
+                await add_shared_connection(s, candidate)
+            except Exception as exc:
+                return fail(request, str(exc), 400)
+            if not await s.get(Setting, 'service_type:custom:rebecca'):
+                await s.merge(Setting(key='service_type:custom:rebecca', value='Rebecca'))
+                await s.merge(Setting(key='service_type_provider:rebecca', value='rebecca'))
+            await s.commit()
+            return ok(request, '/admin/servers', 'Rebecca saved')
         if server_type=='nx':
             from app.services.nx_service import NxService, normalize_nx_panel_parts
             from app.services.nx_subscription import parse_formats
@@ -3461,7 +3520,7 @@ async def server_add(request: Request, server_type:str=Form('xui'), scope:str=Fo
             return fail(request, 'Server saved, but panel test/inbound sync failed. Check server logs.')
     return ok(request, '/admin/servers', f'Server added and {len(new_ids)} inbound(s) synchronized')
 @router.post('/admin/servers/{sid}/edit')
-async def server_edit(request: Request, sid:int, name:str=Form(...), scope:str=Form('public'), display_name:str=Form(''), panel_url:str=Form(...), panel_path:str=Form('/'), subscription_url:str=Form(''), username:str=Form(''), password:str=Form(''), api_key:str=Form(''), router_name:str=Form(''), default_protocol:str=Form('openvpn'), openvpn_profile_id:int=Form(0), l2tp_server:str=Form(''), l2tp_ipsec_secret:str=Form(''), badge_color:str=Form(''), badge_label:str=Form(''), badge_emoji:str=Form(''), reseller_billing_modes:str|None=Form(None), reseller_payg_rate_irt:int=Form(0), nx_subscription_formats:str|None=Form(None), _: str = Depends(_auth_user)):
+async def server_edit(request: Request, sid:int, name:str=Form(...), scope:str=Form('public'), display_name:str=Form(''), panel_url:str=Form(...), panel_path:str=Form('/'), subscription_url:str=Form(''), username:str=Form(''), password:str=Form(''), api_key:str=Form(''), router_name:str=Form(''), default_protocol:str=Form('openvpn'), openvpn_profile_id:int=Form(0), l2tp_server:str=Form(''), l2tp_ipsec_secret:str=Form(''), badge_color:str=Form(''), badge_label:str=Form(''), badge_emoji:str=Form(''), reseller_billing_modes:str|None=Form(None), reseller_payg_rate_irt:int=Form(0), nx_subscription_formats:str|None=Form(None), rebecca_subscription_formats:str|None=Form(None), rebecca_default_service_id:int|None=Form(None), _: str = Depends(_auth_user)):
     async with SessionLocal() as s:
         srv=await s.get(Server,sid)
         if not srv: raise HTTPException(404)
@@ -3471,6 +3530,20 @@ async def server_edit(request: Request, sid:int, name:str=Form(...), scope:str=F
             try: await update_server_policy(s, srv, reseller_billing_modes, reseller_payg_rate_irt)
             except ValueError as exc: return fail(request, str(exc))
 
+        if srv.server_type == 'rebecca':
+            try:
+                await _rebecca_settings(srv, panel_url, panel_path, subscription_url, api_key,
+                                        rebecca_subscription_formats, rebecca_default_service_id)
+                srv.name = name or srv.name
+                srv.meta = {**srv.meta, 'scope': scope if scope in {'public', 'reseller', 'all'} else 'public',
+                    'display_name': display_name or srv.name, 'badge_label': badge_label or 'Rebecca',
+                    'badge_color': badge_color or '#2563eb', 'badge_emoji': badge_emoji or '🔵'}
+                from app.services.server_migration import sync_alias_connections
+                await sync_alias_connections(s, srv)
+                await s.commit()
+            except Exception as exc:
+                return fail(request, str(exc), 400)
+            return ok(request, '/admin/servers', 'Rebecca updated')
         if srv.server_type=='nx':
             from app.services.nx_service import NxService, normalize_nx_panel_parts
             from app.services.nx_subscription import parse_formats
@@ -3944,7 +4017,7 @@ def _plan_group_name(plan_or_meta) -> str:
 
 
 def _server_available_inbound_ids(server: Server | None) -> list[int]:
-    if not server or server.server_type not in {'xui', 'pasarguard','nx'}:
+    if not server or server.server_type not in {'xui', 'pasarguard','nx', 'rebecca'}:
         return []
     meta = server.meta or {}
     rows = meta.get('inbounds') or meta.get('inbound_ids') or []
@@ -3963,7 +4036,7 @@ def _server_available_inbound_ids(server: Server | None) -> list[int]:
 
 
 def _resolve_plan_inbound_config(server: Server, inbound_mode: str, inbound_ids) -> tuple[str, list[int], str | None]:
-    if server.server_type not in {'xui', 'pasarguard','nx'}:
+    if server.server_type not in {'xui', 'pasarguard','nx', 'rebecca'}:
         return 'automatic', [], None
     mode = 'manual' if str(inbound_mode or '').strip().lower() == 'manual' else 'automatic'
     available = _server_available_inbound_ids(server)
@@ -3977,6 +4050,16 @@ def _resolve_plan_inbound_config(server: Server, inbound_mode: str, inbound_ids)
                 # from automatically discovered template metadata.
                 return 'automatic', [], None
         return mode, [], 'Selected server has no active inbound/group. Refresh the server connection first.'
+    if server.server_type == 'rebecca':
+        from app.services.rebecca_service import service_id
+        selected = _clean_plan_inbound_ids(inbound_ids) if mode == 'manual' else []
+        if mode == 'manual' and len(selected) != 1:
+            return mode, [], 'Select exactly one Rebecca Service.'
+        try:
+            chosen = service_id(server, selected)
+        except ValueError as exc:
+            return mode, [], str(exc)
+        return (mode, [chosen], None) if chosen in available else (mode, [], 'Rebecca Service is not available.')
     if mode == 'automatic':
         return mode, available, None
     selected = _clean_plan_inbound_ids(inbound_ids)
@@ -3993,7 +4076,7 @@ def _validate_plan_hwid_limit(server: Server, hwid_limit) -> tuple[int, str | No
         limit = max(int(hwid_limit or 0), 0)
     except Exception:
         return 0, 'HWID device limit must be a non-negative integer.'
-    if server.server_type not in {'xui', 'pasarguard','nx'}:
+    if server.server_type not in {'xui', 'pasarguard','nx', 'rebecca'}:
         return 0, None
     if server.server_type != 'pasarguard':
         return limit, None
@@ -4057,10 +4140,10 @@ async def _reseller_package_inbound_meta(request, server, meta):
     if 'inbound_mode' not in form and 'inbound_ids' not in form: return result
     mode=str(form.get('inbound_mode','automatic'))
     if mode not in {'manual','automatic'}: raise ValueError('Invalid inbound selection mode.')
-    if server.server_type not in {'xui','pasarguard','nx'}:
+    if server.server_type not in {'xui','pasarguard','nx', 'rebecca'}:
         if mode=='manual': raise ValueError('This server does not support inbound/group restrictions.')
         mode,ids='automatic',[]
-    elif mode=='manual':
+    elif mode=='manual' or server.server_type == 'rebecca':
         mode,ids,error=_resolve_plan_inbound_config(server,mode,form.get('inbound_ids',''))
         if error: raise ValueError(error)
     else: ids=[]
@@ -5732,7 +5815,13 @@ async def test_account_save(
             requested = [int(x) for x in (target.get('inbound_ids') or []) if int(x) > 0]
             # X-UI always requires at least one inbound. PasarGuard uses the same
             # field for groups when the panel exposes them. MikroTik/OpenVPN has none.
-            if srv.server_type == 'mikrotik':
+            if srv.server_type == 'rebecca':
+                from app.services.rebecca_service import service_id
+                try:
+                    requested = [service_id(srv, requested)]
+                except ValueError as exc:
+                    return fail(request, str(exc))
+            elif srv.server_type == 'mikrotik':
                 requested = []
             elif not requested and available:
                 requested = list(available)
@@ -6117,6 +6206,8 @@ def srv_json(sv):
         'panel_base_url': m.get('panel_base_url') or '', 'panel_path': m.get('panel_path') or '/',
         'subscription_url': sv.subscription_url,
         'nx_subscription_formats': m.get('nx_subscription_formats') or ['v2ray'],
+        'rebecca_subscription_formats': m.get('rebecca_subscription_formats'),
+        'rebecca_default_service_id': m.get('rebecca_default_service_id') or 0,
         'username': (m.get('auth_username') or sv.username) if sv.server_type == 'mikrotik' else sv.username,
         'auth_username': m.get('auth_username') or '',
         'category_id': sv.category_id, 'is_active': sv.is_active,
@@ -6493,7 +6584,7 @@ async def api_v2_conversion_rules(_: str = Depends(_auth_user)):
         servers = (await session.execute(select(Server))).scalars().all()
         plans = (await session.execute(select(Plan).where(Plan.is_active.is_(True)))).scalars().all()
         conversion_history = (await session.execute(select(ServiceConversion).order_by(ServiceConversion.id.desc()).limit(20))).scalars().all()
-    by_id = {srv.id: srv for srv in servers if srv.is_active and srv.server_type in ('xui', 'pasarguard','nx') and (srv.meta or {}).get('scope') != 'reseller'}
+    by_id = {srv.id: srv for srv in servers if srv.is_active and srv.server_type in ('xui', 'pasarguard','nx', 'rebecca') and (srv.meta or {}).get('scope') != 'reseller'}
     return {'ok': True, 'rules': rules, 'history': [
         {'id': row.id, 'source_service_id': row.source_service_id, 'target_service_id': row.target_service_id,
          'user_id': row.user_id, 'status': row.status, 'error': (row.error or '')[:220],
@@ -6535,7 +6626,7 @@ async def save_conversion_rules(request: Request, rules_json: str = Form('{}'), 
                 return fail(request, 'Unknown/inactive category in conversion rules')
             for sid in rule['server_ids']:
                 server = servers.get(sid)
-                if (not server or server.server_type not in ('xui', 'pasarguard','nx') or (server.meta or {}).get('scope') == 'reseller' or
+                if (not server or server.server_type not in ('xui', 'pasarguard','nx', 'rebecca') or (server.meta or {}).get('scope') == 'reseller' or
                     not any(p.category_id == int(cid) and p.server_id == sid for p in plans)):
                     return fail(request, f'Server {sid} has no active plan in category {cid}')
         row = await session.get(Setting, RULES_KEY)
@@ -6819,7 +6910,7 @@ def _parse_reseller_inbound_policies(raw: str | None, server_by_id: dict[int, Se
         if not str(key).isdigit() or int(key) not in selected_ids:
             raise ValueError('Inbound selection contains a server not assigned to this reseller.')
         server = server_by_id.get(int(key))
-        if not server or server.server_type not in {'xui', 'pasarguard','nx'}:
+        if not server or server.server_type not in {'xui', 'pasarguard','nx', 'rebecca'}:
             raise ValueError('Only Sanaei/PasarGuard servers support inbound/group restrictions.')
         if not isinstance(entry, dict):
             raise ValueError('Invalid server inbound configuration.')
@@ -6867,7 +6958,7 @@ async def _validate_reseller_server_ids(session, raw: str) -> list[int]:
     if not ids:
         raise ValueError('Select at least one server for this reseller.')
     available = (await session.execute(select(Server).where(Server.id.in_(ids), Server.is_active.is_(True)))).scalars().all()
-    if len(available) != len(ids) or any(item.server_type not in {'xui', 'pasarguard','nx', 'mikrotik'} or (item.meta or {}).get('scope') not in {'reseller','all'} for item in available):
+    if len(available) != len(ids) or any(item.server_type not in {'xui', 'pasarguard','nx', 'rebecca', 'mikrotik'} or (item.meta or {}).get('scope') not in {'reseller','all'} for item in available):
         raise ValueError('Choose active servers explicitly configured as Reseller. Public/Default servers are not available here.')
     return ids
 

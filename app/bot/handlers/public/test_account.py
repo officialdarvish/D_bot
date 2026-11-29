@@ -304,7 +304,7 @@ async def _create_test_account_on_target(*, user_id: int, target: dict, volume_g
         inbound_ids = [int(x) for x in (target.get('inbound_ids') or []) if str(x).isdigit()]
         if server.server_type == 'mikrotik':
             inbound_ids = []
-        elif not inbound_ids:
+        elif not inbound_ids and server.server_type != 'rebecca':
             inbound_ids = _server_default_test_inbounds(server)
         if server.server_type == 'xui' and not inbound_ids:
             raise RuntimeError(f'No active inbound is configured for X-UI test server {server.name}')
@@ -355,7 +355,7 @@ async def _create_test_account_on_target(*, user_id: int, target: dict, volume_g
             mt_password = created.get('password') if isinstance(created, dict) else None
             service.sub_link = None
             service.xui_uuid = str(mt_password or '')
-        elif server.server_type in {'pasarguard','nx'}:
+        elif server.server_type in {'pasarguard','nx', 'rebecca'}:
             _Plan = type('PasarGuardTestPlan', (), {'volume_gb': volume_gb, 'duration_days': duration_days, 'inbound_ids': inbound_ids, 'hwid_limit': 0, 'is_test_account': True})
             created = await PasarGuardService().create_user_on_plan(server, _Plan, client_name)
             client_name = str(created.get('username') or client_name)
@@ -363,6 +363,8 @@ async def _create_test_account_on_target(*, user_id: int, target: dict, volume_g
             service.xui_email = client_name
             sub_link = created.get('sub_link') if isinstance(created, dict) else None
             service.sub_link = sub_link
+            if server.server_type == 'rebecca':
+                service.inbound_ids = list(created['inbound_ids'])
             service.xui_uuid = str(created.get('uuid') or '') if isinstance(created, dict) else None
         else:
             raise RuntimeError(f'Unsupported test-account server type: {server.server_type}')
@@ -376,7 +378,7 @@ async def _create_test_account_on_target(*, user_id: int, target: dict, volume_g
             'client_name': client_name,
             'sub_link': sub_link,
             'password': mt_password,
-            'inbound_ids': inbound_ids,
+            'inbound_ids': list(created.get('inbound_ids') or inbound_ids) if server.server_type == 'rebecca' else inbound_ids,
         }
 
 

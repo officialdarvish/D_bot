@@ -29,7 +29,7 @@
 bash <(curl -fsSL https://raw.githubusercontent.com/officialdarvish/D_bot/main/install.sh)
 ```
 
-برای استفاده از Rebecca، نسخهٔ ZIP پروژه را نصب کن. در پوشهٔ استخراج‌شده `sudo bash install.sh` را اجرا کن. سپس در **Wizard Setup** پنل را متصل کن و اولین پلن فروش را بساز.
+برای نصب از ZIP، [آخرین ریلیز](https://github.com/officialdarvish/D_bot/releases/latest) را دانلود کن و در پوشهٔ استخراج‌شده `sudo bash install.sh` را اجرا کن. سپس در **Wizard Setup** پنل را متصل کن و اولین پلن فروش را بساز.
 
 📚 [راه‌اندازی و به‌روزرسانی](docs/WEB_SETUP_UPDATE_STATUS_FA.md) · [NX Panel](docs/NX_PANEL_FA.md) · [Rebecca](docs/REBECCA_PANEL_FA.md)
 

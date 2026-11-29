@@ -1,10 +1,10 @@
 {
   "schema": 1,
-  "version": "1.4.0",
-  "build": 31,
+  "version": "1.5.0",
+  "build": 1,
   "channel": "main",
   "notes": {
-    "en": "Validate PostgreSQL passwords during setup and recover mismatched credentials without resetting the database.",
-    "fa": "اعتبارسنجی رمز PostgreSQL در نصب و بازیابی اتصال با حفظ دیتابیس موجود"
+    "en": "Rebecca integration, a shared domain and HTTPS workflow, PostgreSQL credential recovery, and controls for the Telegram Mini App.",
+    "fa": "اتصال Rebecca، تغییر دامنه و HTTPS، بازیابی رمز PostgreSQL و تنظیمات مینی‌اپ تلگرام"
   }
 }

@@ -387,6 +387,14 @@ async def plan_category(callback: CallbackQuery, state: FSMContext):
                 p.category_id = cid
                 p.server_id = cat.server_id
                 p.inbound_ids = [] if (server and server.server_type == "openvpn") else _server_inbounds(server)
+                if server and server.server_type == 'rebecca':
+                    from app.services.rebecca_service import service_id
+                    try:
+                        p.inbound_ids = [service_id(server, [])]
+                    except ValueError:
+                        await callback.answer('ابتدا Service پیش‌فرض Rebecca را در تنظیمات سرور انتخاب کنید.', show_alert=True)
+                        return
+                    p.hwid_limit = 0
                 meta = dict(p.meta or {})
                 meta['inbound_mode'] = 'automatic'
                 # A real server move must not carry a client-group name from the
@@ -406,6 +414,17 @@ async def plan_category(callback: CallbackQuery, state: FSMContext):
     # stores every inbound discovered when it was added/edited; use all of them.
     inbound_ids = [] if data.get("is_openvpn") else _server_inbounds(server)
     await state.update_data(category_id=cid, server_id=cat.server_id, available_inbounds=inbound_ids, group_name='')
+    if server and server.server_type == 'rebecca':
+        if not inbound_ids:
+            await callback.answer('هیچ Service فعالی از Rebecca دریافت نشد.', show_alert=True)
+            return
+        await state.update_data(rebecca=True, hwid_limit=0)
+        if len(inbound_ids) > 1:
+            await state.set_state(AddPlan.inbound_ids)
+            await edit_or_answer(callback, 'یکی از شناسه‌های Service را ارسال کنید: ' + ', '.join(map(str, inbound_ids)),
+                                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[[back_button('admin:plans')]]))
+            await callback.answer()
+            return
     if server and str(server.server_type or '').lower() == 'xui' and not data.get("is_openvpn"):
         kb, group_names = await _group_selection_keyboard(
             server, prefix='plan:add_group', back_callback='admin:plans'
@@ -441,7 +460,7 @@ async def _create_plan_from_state(event, state: FSMContext, inbound_ids: list[in
     data = await state.get_data()
     currency = str(data.get('pricing_currency') or 'IRT').upper()
     plan_meta = {
-        'inbound_mode': 'automatic',
+        'inbound_mode': 'manual' if data.get('rebecca') else 'automatic',
         **({'group_name': str(data.get('group_name') or '').strip()} if str(data.get('group_name') or '').strip() else {}),
     }
     plan_meta = update_plan_pricing_meta(plan_meta, pricing_currency=currency, price_usd=data.get('price_usd') or '0')
@@ -501,6 +520,10 @@ async def plan_inbounds(message: Message, state: FSMContext):
                 return
             if iid in available and iid not in selected:
                 selected.append(iid)
+    if data.get('rebecca') and len(selected) != 1:
+        await state_prompt(message, state, 'فقط یک Service معتبر از Rebecca انتخاب کنید.',
+                           reply_markup=InlineKeyboardMarkup(inline_keyboard=[[back_button('admin:plans')]]))
+        return
     if not selected:
         await state_prompt(message, state, "❌ حداقل یک Inbound معتبر انتخاب کنید. مثال: 1,2,3", reply_markup=InlineKeyboardMarkup(inline_keyboard=[[back_button("admin:plans")]]))
         return

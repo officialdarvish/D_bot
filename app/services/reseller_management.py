@@ -43,7 +43,7 @@ async def own_rows(session,kind,obj):
         for svc in services:
             if str(svc.client_username).startswith('deleted_'):continue
             server=await session.get(Server,svc.server_id) if svc.server_id else None
-            if not server or server.server_type not in {'xui','pasarguard'}:raise ValueError('تبدیل فقط برای کانفیگ‌های سنایی و PasarGuard پشتیبانی می‌شود.')
+            if not server or server.server_type not in {'xui','pasarguard','rebecca'}:raise ValueError('تبدیل برای این نوع پنل پشتیبانی نمی‌شود.')
             from app.services.pasarguard_service import PasarGuardService
             if server.server_type=='xui':
                 from app.services.xui_service import XuiService
@@ -95,7 +95,7 @@ async def freeze_remote(session,row,quota=GB,*,enabled=False,expire_at=None):
     if server.server_type=='xui':
         from app.services.xui_service import XuiService
         await XuiService().set_client_quota(server,row['username'],quota,enabled,expire_at=expire_at)
-    elif server.server_type=='pasarguard':
+    elif server.server_type in {'pasarguard', 'rebecca'}:
         from app.services.pasarguard_service import PasarGuardService
         # Every panel row was resolved from an ownership-verified list. Recheck
         # ownership before replaying a durable remote operation.

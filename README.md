@@ -29,7 +29,7 @@ Point your domain to a Linux VPS, then run as root:
 bash <(curl -fsSL https://raw.githubusercontent.com/officialdarvish/D_bot/main/install.sh)
 ```
 
-To use Rebecca, install from the project ZIP. Run `sudo bash install.sh` from the extracted project. Open **Wizard Setup**, connect a panel and add your first plan.
+For ZIP installation, download the [latest release](https://github.com/officialdarvish/D_bot/releases/latest) and run `sudo bash install.sh` from the extracted project. Open **Wizard Setup**, connect a panel and add your first plan.
 
 📚 [Setup & updates](docs/WEB_SETUP_UPDATE_STATUS_FA.md) · [NX Panel](docs/NX_PANEL_FA.md) · [Rebecca](docs/REBECCA_PANEL_FA.md)
 

@@ -1141,7 +1141,7 @@ async def test_config_server_start(callback: CallbackQuery, state: FSMContext):
     if not admin(callback.from_user.id): return
     async with SessionLocal() as session:
         all_servers = (await session.execute(select(Server).where(Server.is_active == True).order_by(Server.id.asc()))).scalars().all()
-        servers = [s for s in all_servers if (s.meta or {}).get('scope') != 'reseller' and s.server_type in {'xui', 'pasarguard', 'nx', 'mikrotik'}]
+        servers = [s for s in all_servers if (s.meta or {}).get('scope') != 'reseller' and s.server_type in {'xui', 'pasarguard', 'nx', 'rebecca', 'mikrotik'}]
     if not servers:
         await callback.answer('هیچ سرور فعالی برای اکانت تست ثبت نشده است.', show_alert=True); return
     kb = InlineKeyboardMarkup(inline_keyboard=[
@@ -1178,6 +1178,13 @@ async def test_config_server_pick(callback: CallbackQuery):
                             inbound_ids.append(iid)
             except Exception:
                 inbound_ids = []
+        if server.server_type == 'rebecca':
+            from app.services.rebecca_service import service_id
+            try:
+                inbound_ids = [service_id(server, [])]
+            except ValueError:
+                await callback.answer('Service پیش‌فرض Rebecca را در وب‌پنل تعیین کنید.', show_alert=True)
+                return
         if server.server_type != 'mikrotik' and not inbound_ids:
             for item in ((server.meta or {}).get('inbound_ids') or []):
                 try:

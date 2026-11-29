@@ -238,7 +238,7 @@ def detail_kb(svc, plan, server_type: str = 'xui', actor_telegram_id: int | None
     is_xui = normalized_server_type == 'xui'
     is_pasarguard = normalized_server_type in {'pasarguard','nx'}
     rows = []
-    if normalized_server_type == 'nx':
+    if normalized_server_type in {'nx', 'rebecca'}:
         rows.append([InlineKeyboardButton(text='📲 دریافت لینک و QR ساب', callback_data=f'svc:nx-sub:{svc.id}')])
     if is_mikrotik:
         toggle_text = '⛔ غیرفعال کردن سرویس' if svc.is_active else '✅ فعال کردن سرویس'
@@ -258,7 +258,7 @@ def detail_kb(svc, plan, server_type: str = 'xui', actor_telegram_id: int | None
     if is_mikrotik:
         rows.append([InlineKeyboardButton(text='📥 دریافت پروفایل سرور', callback_data=f'svc:profile:{svc.id}')])
     rows.append([InlineKeyboardButton(text='🔁 تمدید سرویس یا تغییر تعرفه', callback_data=f'svc:renew_menu:{svc.id}'), InlineKeyboardButton(text='🗑 حذف کانفیگ', callback_data=f'svc:delete:{svc.id}')])
-    if is_xui or is_pasarguard:
+    if is_xui or is_pasarguard or normalized_server_type == 'rebecca':
         rows.append([InlineKeyboardButton(text='تبدیل تعرفه 🔄', callback_data=f'svcconvert:source:{svc.id}')])
     if actor_telegram_id in settings.admin_ids and svc.reseller_id is None:
         rows.append([InlineKeyboardButton(text='📤 انتقال مالکیت', callback_data=f'svc:transfer:{svc.id}')])
@@ -368,8 +368,11 @@ def service_detail_text(svc, plan, server_type: str = 'xui', server=None, hwid_s
             f'├ server : {l2tp_server}',
             f'╰ private key : {private_key}',
         ]
-    elif (server_type or '').lower() == 'nx' and server and svc.sub_link:
-        from app.services.nx_subscription import subscription_links
+    elif (server_type or '').lower() in {'nx', 'rebecca'} and server and svc.sub_link:
+        if server_type == 'rebecca':
+            from app.services.rebecca_subscription import subscription_links
+        else:
+            from app.services.nx_subscription import subscription_links
         for row in subscription_links(server, svc.sub_link):
             lines += ['📲 '+row['label'], row['url']]
     else:
@@ -807,7 +810,7 @@ async def revoke_service(callback: CallbackQuery):
                 svc.xui_uuid=new_password or svc.xui_uuid or ''
                 svc.sub_link=None
             else:
-                if server.server_type in {'pasarguard','nx'}:
+                if server.server_type in {'pasarguard','nx', 'rebecca'}:
                     new = await PasarGuardService().revoke_subscription(server, svc.xui_email or svc.client_username)
                 else:
                     new = await XuiService().revoke_and_new_link(server, svc.xui_email or svc.client_username)
@@ -839,12 +842,12 @@ async def revoke_service(callback: CallbackQuery):
         if detail_text and detail_markup:
             detail_msg = await callback.message.answer(detail_text, reply_markup=detail_markup)
             # Manual refresh button is enough here; avoid panel polling after revoke.
-    elif server_type == 'nx' and callback.message:
+    elif server_type in {'nx', 'rebecca'} and callback.message:
         from app.bot.service_presenter import send_service_info, is_trial_service
         await send_service_info(callback.bot, callback.message.chat.id, svc.client_username,
-            plan.title if plan else 'NX', svc.total_bytes / 1024**3,
+            plan.title if plan else ('Rebecca' if server_type == 'rebecca' else 'NX'), svc.total_bytes / 1024**3,
             max(0, ((svc.expires_at or datetime.utcnow()) - datetime.utcnow()).days), sub,
-            service_id=svc.id, server_type='nx', is_test=is_trial_service(svc))
+            service_id=svc.id, server_type=server_type, is_test=is_trial_service(svc))
         if detail_text and detail_markup:
             await callback.message.answer(detail_text, reply_markup=detail_markup)
     elif sub and callback.message:
@@ -1219,7 +1222,7 @@ async def _apply_service_renewal(session, svc: ClientService, user: User, plan: 
             previous_used_bytes=svc.used_bytes,
         )
         svc.traffic_baseline_bytes = int(renew_result.get('_traffic_baseline_bytes') or 0)
-    elif server.server_type in {'pasarguard','nx'}:
+    elif server.server_type in {'pasarguard','nx', 'rebecca'}:
         renew_result = await PasarGuardService().renew_user_on_plan(
             server, plan, svc.xui_email or svc.client_username
         )
@@ -1238,7 +1241,7 @@ async def _apply_service_renewal(session, svc: ClientService, user: User, plan: 
     svc.plan_id = plan.id
     svc.total_bytes = 0 if bool(getattr(plan,'is_unlimited',False)) else plan.volume_gb * 1024**3
     svc.used_bytes = 0
-    if server.server_type=='nx':
+    if server.server_type in {'nx', 'rebecca'}:
         svc.total_bytes=int(renew_result['data_limit']);svc.used_bytes=int(renew_result['used_traffic'])
     if server.server_type != 'mikrotik':
         svc.traffic_baseline_bytes = 0
@@ -1639,27 +1642,27 @@ async def send_nx_subscriptions(callback: CallbackQuery):
         svc=await session.get(ClientService,sid)
         server=await session.get(Server,svc.server_id) if svc else None
         owned,actor=await _owned_public_service(session,svc,callback.from_user.id)
-        if svc and server and server.server_type=='nx' and svc.reseller_id and actor and not actor.is_blocked:
+        if svc and server and server.server_type in {'nx', 'rebecca'} and svc.reseller_id and actor and not actor.is_blocked:
             from app.database.models import ResellerAccount
             from app.services.features import capabilities
             account=await session.get(ResellerAccount,svc.reseller_id)
             owned=bool(account and account.is_active and account.user_id==actor.id==svc.user_id
                 and visible_in_my_services(svc,datetime.utcnow()) and (await capabilities(session))['resellers'])
-        if not owned or not actor or actor.is_blocked or not server or server.server_type!='nx':
+        if not owned or not actor or actor.is_blocked or not server or server.server_type not in {'nx', 'rebecca'}:
             await _deny_not_owned(callback);return
         await callback.answer('در حال دریافت لینک و QR...')
         try:
-            from app.services.nx_service import NxService
-            svc.sub_link=await NxService().current_subscription_link(server,svc.xui_email or svc.client_username)
+            from app.services.pasarguard_service import PasarGuardService
+            svc.sub_link=await PasarGuardService().current_subscription_link(server,svc.xui_email or svc.client_username)
             plan=await session.get(Plan,svc.plan_id) if svc.plan_id else None
             await session.commit()
         except Exception as exc:
-            await handle_user_facing_error(callback,exc,context='NX subscription delivery failed',reply_markup=back_main_inline());return
+            await handle_user_facing_error(callback,exc,context='Subscription delivery failed',reply_markup=back_main_inline());return
     from app.bot.service_presenter import send_service_info,is_trial_service
     await send_service_info(callback.bot,callback.from_user.id,svc.client_username,
-        plan.title if plan else 'NX',svc.total_bytes/1024**3,
+        plan.title if plan else ('Rebecca' if server.server_type == 'rebecca' else 'NX'),svc.total_bytes/1024**3,
         max(0,((svc.expires_at or datetime.utcnow())-datetime.utcnow()).days),svc.sub_link,
-        service_id=svc.id,server_type='nx',is_test=is_trial_service(svc))
+        service_id=svc.id,server_type=server.server_type,is_test=is_trial_service(svc))
 
 
 @router.callback_query(F.data.startswith('svc:profile:'))
@@ -1780,7 +1783,7 @@ async def delete_service(callback: CallbackQuery, *, notification_bot=None):
                     )
                     deletion_task_id = deletion_task.id
                     panel_delete_queued = True
-        elif server and server.server_type in {'pasarguard','nx'}:
+        elif server and server.server_type in {'pasarguard','nx', 'rebecca'}:
             try:
                 await PasarGuardService().delete_user(server, svc.xui_email or svc.client_username)
             except Exception as e:
@@ -1815,7 +1818,7 @@ async def delete_service(callback: CallbackQuery, *, notification_bot=None):
             # so only the local tombstone/history cleanup remains.
             panel_status = (
                 'already_missing' if panel_already_missing else
-                'deleted' if server and server.server_type in ('xui', 'pasarguard', 'nx', 'mikrotik', 'openvpn', 'l2tp') else
+                'deleted' if server and server.server_type in ('xui', 'pasarguard', 'nx', 'rebecca', 'mikrotik', 'openvpn', 'l2tp') else
                 'local_deleted'
             )
             deletion_task = await record_completed_service_deletion(
