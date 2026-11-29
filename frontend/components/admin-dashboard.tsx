@@ -1,6 +1,7 @@
 'use client';
 import {PaymentMethods} from '@/components/payment-methods';
 import {ModuleSettings} from '@/components/module-settings';
+import { SessionTimeoutSettings, type WebSessionTimeout } from '@/components/session-timeout-settings';
 import {SystemUpdate} from '@/components/system-update';
 import { ResellerActivityCard } from '@/components/reseller-activity-card';
 import { ResourceIcon } from '@/components/resource-icon';
@@ -1495,7 +1496,7 @@ function ConnectionSection({ reloadKey, setAuthRequired, show }: any) {
 function SettingsSection({ reloadKey, setAuthRequired, openModal, show }: any) {
   const {s, language, failure} = useSettingsLanguage();
   const [appliedLogin, setAppliedLogin] = useState('');
-  const { data, loading, error } = useApi<ApiList<SettingItem>>('/admin/api/v2/settings', reloadKey, setAuthRequired);
+  const { data, loading, error } = useApi<ApiList<SettingItem> & { web_session_timeout: WebSessionTimeout }>('/admin/api/v2/settings', reloadKey, setAuthRequired);
   if (loading) return <SkeletonGrid />;
   if (error || !data) return <EmptyState message={s('Settings could not be loaded.', 'تنظیمات بارگذاری نشد.')} />;
   const map = Object.fromEntries(data.items.map((s) => [s.key, s.value]));
@@ -1520,11 +1521,11 @@ function SettingsSection({ reloadKey, setAuthRequired, openModal, show }: any) {
         [s('Admin panel','پنل مدیریت'), domain ? `${baseUrl}/${map.web_path || 'dbot'}/admin` : '-'],
         [s('Username','نام کاربری'), map.web_admin_username || '-'],
         [s('Password','رمز عبور'), map.web_password_configured === '1' ? s('Configured','تنظیم شده') : s('Not configured','تنظیم نشده')],
-        [s('Session','نشست'), `${map.web_token_timeout_minutes || 30} ${s('min','دقیقه')}`],
       ]}
       actions={<button className="btn primary" onClick={() => openModal(settingsWebsiteForm(map,language))}><KeyRound size={16} />{s('Edit website settings','ویرایش تنظیمات وب‌سایت')}</button>}
     />
     <WebsiteDomain domain={domain} setAuthRequired={setAuthRequired} onApplied={setAppliedLogin} />
+    {data.web_session_timeout && <SessionTimeoutSettings config={data.web_session_timeout} show={show} setAuthRequired={setAuthRequired} />}
     <AccessRuleCards map={map} show={show} setAuthRequired={setAuthRequired} />
     <TutorialSettings show={show} setAuthRequired={setAuthRequired} />
 
@@ -2386,13 +2387,11 @@ function settingsWebsiteForm(map: Record<string, string>, language: 'en' | 'fa' 
       web_path: map.web_path || 'dbot',
       username: map.web_admin_username || 'admin',
       password: '',
-      token_timeout: map.web_token_timeout_minutes || '30',
     },
     fields: [
       { name: 'web_path', label: s('Web Path','مسیر وب'), required: true, placeholder: 'dbot-a1b2c3d4' },
       { name: 'username', label: s('Current Web Admin Username','نام کاربری فعلی مدیریت وب'), required: true },
       { name: 'password', label: s('New password — leave empty to keep current','رمز عبور جدید؛ برای حفظ رمز فعلی خالی بگذارید'), type: 'password' },
-      { name: 'token_timeout', label: s('Session timeout (minutes)','زمان انقضای نشست (دقیقه)'), type: 'number', required: true },
     ],
   };
 }

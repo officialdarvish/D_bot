@@ -15,6 +15,7 @@ from aiogram.exceptions import TelegramRetryAfter
 from sqlalchemy import select, func, delete
 from app.core.config import settings
 from app.core.roles import is_owner
+from app.core.session_timeouts import MAX_SESSION_MINUTES, MIN_SESSION_MINUTES, WEB_SESSION_TIMEOUT, session_minutes, validate_session_minutes
 from app.database.session import SessionLocal
 from app.database.models import User, Setting, PaymentCard, ClientService, Server, ServerCategory, Plan, Order, Ticket, TicketMessage, WalletTransaction, TestAccountUsage, DiscountCode, ResellerAccount
 from app.bot.states.admin_states import TestAccountConfig, PaymentCardConfig, PaymentTextConfig, RulesTextConfig, BroadcastFlow, ForwardBroadcastFlow, RestoreBackup, ServiceTypeConfig, AddDiscountCode, EditDiscountCode, WebsiteSettings, WebsiteCommandSetup, ReferralSettingsConfig, UserInfoLookup, PrivateMessageFlow
@@ -2098,7 +2099,7 @@ def _website_back_kb() -> InlineKeyboardMarkup:
 async def _get_web_settings_text() -> str:
     access = await read_web_access()
     credentials = await read_web_credentials()
-    timeout = await get_setting_value('web_token_timeout_minutes', '30')
+    timeout = session_minutes(await get_setting_value(WEB_SESSION_TIMEOUT))
     cert_status = await get_setting_value('web_ssl_status', 'not_configured')
     password = (f'<code>{escape(credentials.password)}</code>' if credentials.password_available
                 else 'قابل نمایش نیست؛ از «تغییر Password» رمز جدید ثبت کنید.')
@@ -2108,7 +2109,7 @@ async def _get_web_settings_text() -> str:
         f'📂 مسیر وب: <code>{escape(access.prefix)}</code>\n'
         f'👤 Username: <code>{escape(credentials.username)}</code>\n'
         f'🔐 Password: {password}\n'
-        f'⏱ زمان توکن: {escape(timeout)} دقیقه\n'
+        f'⏱ مدت نشست وب: {timeout} دقیقه\n'
         f'🛡 وضعیت SSL: {escape(cert_status)}\n\n'
         'با دکمه ورود، سایت را باز کنید و اطلاعات بالا را وارد کنید.\n'
         'اگر آدرس شامل SERVER_IP است، ابتدا دامنه سایت را ثبت کنید.\n\n'
@@ -2124,7 +2125,7 @@ async def _website_kb() -> InlineKeyboardMarkup:
     rows.extend([
         [InlineKeyboardButton(text='👤 تغییر Username', callback_data='website:set_username'), InlineKeyboardButton(text='🔐 تغییر Password', callback_data='website:set_password')],
         [InlineKeyboardButton(text='🌍 تغییر دامنه و دریافت SSL', callback_data='website:set_domain')],
-        [InlineKeyboardButton(text='⏱ تغییر زمان توکن', callback_data='website:set_timeout')],
+        [InlineKeyboardButton(text='⏱ تغییر مدت نشست وب', callback_data='website:set_timeout')],
         [back_button('admin:bot_settings')],
     ])
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -2323,17 +2324,21 @@ async def website_password_save(message: Message, state: FSMContext):
 async def website_timeout_start(callback: CallbackQuery, state: FSMContext):
     if not admin(callback.from_user.id): return
     await state.set_state(WebsiteSettings.token_timeout)
-    await edit_or_answer(callback, '⏱ زمان اعتبار توکن را به minutes وارد کنید. مثال: 30', reply_markup=InlineKeyboardMarkup(inline_keyboard=[[back_button('admin:website_settings')]]))
+    await edit_or_answer(callback, f'⏱ مدت نشست وب را به دقیقه وارد کنید ({MIN_SESSION_MINUTES} تا {MAX_SESSION_MINUTES}).', reply_markup=_website_back_kb())
     await callback.answer()
 
 
 @router.message(WebsiteSettings.token_timeout)
 async def website_timeout_save(message: Message, state: FSMContext):
     if not admin(message.from_user.id): return
-    value = max(5, int(message.text.strip()))
-    await save_web_setting('web_token_timeout_minutes', str(value))
+    try:
+        value = validate_session_minutes(message.text or '')
+    except ValueError:
+        await ui_message(message, f'❌ یک عدد صحیح از {MIN_SESSION_MINUTES} تا {MAX_SESSION_MINUTES} وارد کنید.', reply_markup=_website_back_kb())
+        return
+    await save_web_setting(WEB_SESSION_TIMEOUT, str(value))
     await state.clear()
-    await ui_message(message, f'✅ زمان توکن سایت روی {value} minutes تنظیم شد.', reply_markup=await _website_kb())
+    await ui_message(message, f'✅ مدت نشست‌های جدید وب روی {value} دقیقه تنظیم شد.', reply_markup=await _website_kb())
 
 
 @router.callback_query(F.data == 'website:set_domain')

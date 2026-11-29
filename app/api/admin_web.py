@@ -21,6 +21,9 @@ from sqlalchemy import select, func, update, delete, String, text, case
 from app.core.branding import BRAND_NAME
 from app.core.config import settings
 from app.core.security import encrypt_text, decrypt_text, verify_password
+from app.core.session_timeouts import (
+    MAX_SESSION_MINUTES, MIN_SESSION_MINUTES, WEB_SESSION_TIMEOUT, session_minutes, validate_session_minutes,
+)
 from app.database.session import SessionLocal
 from app.database.base import Base
 from app.database.models import (
@@ -40,7 +43,7 @@ from app.services.service_type_catalog import (
 from app.services.reseller_service import reconcile_reseller_accounting, remaining_bytes, repair_reseller_services_from_panels
 from app.services.live_pricing import plan_currency, plan_price_usd, format_usd, update_plan_pricing_meta
 from app.services.category_visibility import category_name_key, category_group_rows, category_is_enabled, category_bot_status
-from app.database.defaults import WELCOME_TEXT_DEFAULT, RULES_TEXT_DEFAULT, invalidate_settings_cache
+from app.database.defaults import WELCOME_TEXT_DEFAULT, RULES_TEXT_DEFAULT, invalidate_settings_cache, set_setting_values
 from app.database.settings_write import upsert_settings
 from app.bot.keyboards.common import BUTTON_DEFAULTS, button_text_key, button_enabled_key, invalidate_button_settings_cache
 from app.services.web_credentials import (
@@ -89,8 +92,6 @@ from app.services.telegram_connection import (
 router = APIRouter(tags=['web-admin'])
 logger = logging.getLogger(__name__)
 PAGE_SIZE = 50
-SESSION_MINUTES = 30
-WARN_BEFORE_MINUTES = 5
 _sessions: dict[str, dict[str, Any]] = {}
 _failed_logins: dict[str, dict[str, Any]] = {}
 
@@ -304,6 +305,7 @@ async def _auth_user(request: Request) -> str:
     from app.services.features import require_feature
     if '/openvpn-profiles' in request.url.path:await require_feature('openvpn')
     if any(x in request.url.path for x in ('/resellers','/pasarguard-panel-sales')):await require_feature('resellers')
+    request.state.session_expires_at = data['expires_at']
     return data['username']
 
 
@@ -1561,7 +1563,12 @@ function setTheme(t){document.body.dataset.theme=t;localStorage.setItem('dbot_th
 /* submit handled by dbot v1.3.11 patch */
 document.addEventListener('click',e=>{let a=e.target.closest('a[data-action]');if(a){e.preventDefault();callAction(a.href)}});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){document.querySelectorAll('.modal.open').forEach(m=>m.classList.remove('open'))}});
-document.addEventListener('DOMContentLoaded',()=>{setLang(localStorage.getItem('dbot_lang')||'en');setTheme(localStorage.getItem('dbot_theme')||'theme-1');let timeout=parseInt(document.documentElement.dataset.timeout||document.body.dataset.timeout||'1800');let warn=Math.max(1,timeout-300)*1000;setTimeout(()=>notify(localStorage.getItem('dbot_lang')==='en'?'You will be logged out automatically in 5 minutes.':'You will be logged out automatically in 5 minutes.',false),warn)});
+document.addEventListener('DOMContentLoaded',()=>{
+  setLang(localStorage.getItem('dbot_lang')||'en');
+  setTheme(localStorage.getItem('dbot_theme')||'theme-1');
+  const remaining=Number(document.documentElement.dataset.timeout);
+  if(remaining>0)setTimeout(()=>notify('Your web session expires soon.',false),Math.max(0,remaining-300)*1000);
+});
 
 
 // D BOT UI active controls
@@ -2052,7 +2059,9 @@ SCRIPT += r'''
 // === v1.3.41 cyber SaaS interaction hardening ===
 (function(){function qs(s,r){return (r||document).querySelector(s)}function qsa(s,r){return Array.from((r||document).querySelectorAll(s))}function stripLeadingEmoji(txt){return String(txt||'').replace(/^[\s\u200d\ufe0f]*(?:[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]\ufe0f?\s*)+/gu,'').trim()}document.addEventListener('DOMContentLoaded',function(){document.documentElement.lang='en';document.documentElement.dir='ltr';qsa('.langbox').forEach(el=>el.remove());qsa('button,.btn,a.btn').forEach(el=>{if(el.closest('.navitem')||el.classList.contains('theme-btn')||el.classList.contains('admin-avatar-btn'))return;if(el.childElementCount===0)el.textContent=stripLeadingEmoji(el.textContent)||el.textContent});const searchToggle=qs('[data-ui-action="toggle-search"]'),searchBox=qs('.searchbox'),searchInput=qs('#globalSearch');if(searchToggle&&searchBox){searchToggle.addEventListener('click',function(ev){ev.preventDefault();document.body.classList.toggle('search-open');searchBox.classList.toggle('search-open');if(document.body.classList.contains('search-open'))setTimeout(()=>searchInput&&searchInput.focus(),60)})}document.addEventListener('click',function(ev){if(document.body.classList.contains('search-open')&&!ev.target.closest('.searchbox')&&!ev.target.closest('[data-ui-action="toggle-search"]')){document.body.classList.remove('search-open');searchBox&&searchBox.classList.remove('search-open')}});qsa('.resource-card').forEach(card=>{let txt=(card.querySelector('.resource-value')||{}).textContent||'';let n=parseFloat(txt);if(!Number.isNaN(n))card.style.setProperty('--p',String(Math.max(0,Math.min(100,n))))});const saved=localStorage.getItem('dbot_admin_avatar'),av=qs('#adminAvatar'),prev=qs('#profileAvatarPreview');function setAvatar(data){if(data){if(av)av.innerHTML='<img alt="Admin" src="'+data+'">';if(prev)prev.innerHTML='<img alt="Admin" src="'+data+'">'}}setAvatar(saved);const file=qs('#adminAvatarUpload');if(file){file.addEventListener('change',function(){const f=this.files&&this.files[0];if(!f)return;const rd=new FileReader();rd.onload=()=>{localStorage.setItem('dbot_admin_avatar',rd.result);setAvatar(rd.result)};rd.readAsDataURL(f)})}const rem=qs('#removeAdminAvatar');if(rem){rem.addEventListener('click',function(){localStorage.removeItem('dbot_admin_avatar');if(av)av.textContent='';if(prev)prev.textContent=''})}document.addEventListener('click',function(ev){if(ev.target.closest('[data-ui-action="profile"]')){const m=qs('#profileModal');if(m){m.classList.add('open');m.setAttribute('aria-hidden','false')}}if(ev.target.closest('[data-profile-close]')){const m=qs('#profileModal');if(m){m.classList.remove('open');m.setAttribute('aria-hidden','true')}}});document.addEventListener('click',function(ev){const b=ev.target.closest('[data-ui-action="toggle-password"]');if(!b)return;const id=b.getAttribute('aria-controls')||'loginPassword';const input=qs('#'+id);if(input){input.type=input.type==='password'?'text':'password';b.textContent=input.type==='password'?'Show':'Hide'}});qsa('#revenueChart,.apex-chart,.chart-wrap').forEach(el=>el.addEventListener('wheel',function(ev){ev.stopPropagation()},{passive:true,capture:true}))})})();
 '''
-def layout(title_fa: str, title_en: str, body: str, active: str = '/admin') -> str:
+def layout(title_fa: str, title_en: str, body: str, active: str = '/admin', *, request: Request | None = None) -> str:
+    expires_at = getattr(request.state, 'session_expires_at', None) if request is not None else None
+    remaining_seconds = max(0, int((expires_at - _now()).total_seconds())) if expires_at is not None else 0
     groups = [
         ('', [('/admin','🏠','Dashboard','Dashboard')]),
         ('Sales', [('/admin/service-types','🧬','Service Types','Service Types'),('/admin/plans','📦','Plans','Plans'),('/admin/payments','💳','Payments','Payments'),('/admin/orders-report','📄','Orders Report','Orders Report'),('/admin/discounts','🎟','Discount Codes','Discount Codes')]),
@@ -2066,7 +2075,7 @@ def layout(title_fa: str, title_en: str, body: str, active: str = '/admin') -> s
     nav=''.join(nav_parts)
     themes=''.join(f'<button type="button" class="theme-btn" title="Theme {i}" data-theme-btn="theme-{i}" onclick="setTheme(\'theme-{i}\')"></button>' for i in range(1,7))
     confirm_modal='<div class="modal" id="confirmDeleteModal"><div class="modal-card" style="max-width:480px"><div class="modal-head"><h2 data-fa="Confirm delete" data-en="Confirm delete">Confirm delete</h2><button type="button" class="ghost" onclick="closeModal(\'confirmDeleteModal\')">×</button></div><p class="muted" data-fa="Are you sure? This action cannot be undone." data-en="Are you sure? This action cannot be undone." >Are you sure? This action cannot be undone.</p><div class="rowactions" style="justify-content:flex-end;margin-top:18px"><button type="button" class="btn ghost" onclick="closeModal(\'confirmDeleteModal\')" data-fa="Cancel" data-en="Cancel">Cancel</button><button type="button" class="btn danger" onclick="confirmDelete()" data-fa="Delete" data-en="Delete">Delete</button></div></div></div>'
-    return f"""<!doctype html><html lang='en' dir='ltr' data-timeout='1800'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>D BOT - {e(title_en)}</title><style>{STYLE}</style><script src='https://cdn.jsdelivr.net/npm/apexcharts'></script><script>{SCRIPT}</script></head><body data-theme='theme-1'><div class='shell'><aside class='sidebar'><div class='brand'><div class='gift'>◇</div><div><strong>D BOT</strong><small data-fa='Admin panel' data-en='Admin panel'>Admin panel</small></div></div><nav>{nav}</nav><div class='sidebar-footer'><div class='nav-label'><span data-fa='Panel theme' data-en='Panel theme'>Panel theme</span><span>☼</span></div><div class='theme-dots'>{themes}</div><div class='langbox'><button onclick='setLang(\"fa\")'>IR 🇮🇷</button><button onclick='setLang(\"en\")'>US 🇺🇸</button></div></div></aside><main class='main'><div class='topbar'><div class='top-left'><button class='menu-square' type='button' data-ui-action='toggle-sidebar' aria-label='Menu' aria-expanded='false'>☰</button><button class='search-toggle' type='button' data-ui-action='toggle-search' aria-label='Search'>🔎</button><div class='searchbox'>🔎 <input id='globalSearch' placeholder='Search...' data-fa-placeholder='Search...' data-en-placeholder='Search...' autocomplete='off'><span class='kbd'>Ctrl + /</span></div></div><div class='top-actions'><button type='button' class='icon-btn' data-ui-action='notify'>🔔</button><button type='button' class='icon-btn' data-ui-action='cycle-theme'>🌙</button><button type='button' class='icon-btn' data-ui-action='fullscreen'>⛶</button><button type='button' class='admin-avatar-btn' data-ui-action='profile' aria-label='Profile'><div class='avatar' id='adminAvatar'>👤</div></button><a class='logout-icon-btn' href='/logout' aria-label='Logout' title='Logout'>⏻</a></div></div><div class='content'>{body}</div></main></div><div class='mobile-sidebar-backdrop' data-close-sidebar='1'></div><div id='session-toast' class='toast'></div><div class='profile-modal' id='profileModal' aria-hidden='true'><div class='profile-card'><button type='button' class='profile-close' data-profile-close='1'>×</button><div class='profile-avatar-preview' id='profileAvatarPreview'>👤</div><label class='btn primary profile-upload-label'><input id='adminAvatarUpload' type='file' accept='image/*' hidden>Upload profile photo</label><button type='button' class='btn ghost' id='removeAdminAvatar'>Remove photo</button><a class='btn danger profile-logout' href='/logout'>Logout</a></div></div>{confirm_modal}</body></html>"""
+    return f"""<!doctype html><html lang='en' dir='ltr' data-timeout='{remaining_seconds}'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>D BOT - {e(title_en)}</title><style>{STYLE}</style><script src='https://cdn.jsdelivr.net/npm/apexcharts'></script><script>{SCRIPT}</script></head><body data-theme='theme-1'><div class='shell'><aside class='sidebar'><div class='brand'><div class='gift'>◇</div><div><strong>D BOT</strong><small data-fa='Admin panel' data-en='Admin panel'>Admin panel</small></div></div><nav>{nav}</nav><div class='sidebar-footer'><div class='nav-label'><span data-fa='Panel theme' data-en='Panel theme'>Panel theme</span><span>☼</span></div><div class='theme-dots'>{themes}</div><div class='langbox'><button onclick='setLang(\"fa\")'>IR 🇮🇷</button><button onclick='setLang(\"en\")'>US 🇺🇸</button></div></div></aside><main class='main'><div class='topbar'><div class='top-left'><button class='menu-square' type='button' data-ui-action='toggle-sidebar' aria-label='Menu' aria-expanded='false'>☰</button><button class='search-toggle' type='button' data-ui-action='toggle-search' aria-label='Search'>🔎</button><div class='searchbox'>🔎 <input id='globalSearch' placeholder='Search...' data-fa-placeholder='Search...' data-en-placeholder='Search...' autocomplete='off'><span class='kbd'>Ctrl + /</span></div></div><div class='top-actions'><button type='button' class='icon-btn' data-ui-action='notify'>🔔</button><button type='button' class='icon-btn' data-ui-action='cycle-theme'>🌙</button><button type='button' class='icon-btn' data-ui-action='fullscreen'>⛶</button><button type='button' class='admin-avatar-btn' data-ui-action='profile' aria-label='Profile'><div class='avatar' id='adminAvatar'>👤</div></button><a class='logout-icon-btn' href='/logout' aria-label='Logout' title='Logout'>⏻</a></div></div><div class='content'>{body}</div></main></div><div class='mobile-sidebar-backdrop' data-close-sidebar='1'></div><div id='session-toast' class='toast'></div><div class='profile-modal' id='profileModal' aria-hidden='true'><div class='profile-card'><button type='button' class='profile-close' data-profile-close='1'>×</button><div class='profile-avatar-preview' id='profileAvatarPreview'>👤</div><label class='btn primary profile-upload-label'><input id='adminAvatarUpload' type='file' accept='image/*' hidden>Upload profile photo</label><button type='button' class='btn ghost' id='removeAdminAvatar'>Remove photo</button><a class='btn danger profile-logout' href='/logout'>Logout</a></div></div>{confirm_modal}</body></html>"""
 
 
 @router.get('/admin/assets/style.css')
@@ -2188,16 +2197,12 @@ async def do_login(request: Request, username: str = Form(...), password: str = 
     try:
         user = await db_setting('web_admin_username', settings.WEB_ADMIN_USERNAME or '')
         pwd = await db_setting('web_admin_password', settings.WEB_ADMIN_PASSWORD or '')
-        timeout_raw = await db_setting('web_token_timeout_minutes', str(SESSION_MINUTES))
+        timeout_raw = await db_setting(WEB_SESSION_TIMEOUT, '')
     except Exception:
         logger.exception('Could not read website login settings')
         return RedirectResponse(_with_web_prefix(request, '/login?error=1'), status_code=303)
 
-    try:
-        timeout_min = int(timeout_raw or SESSION_MINUTES)
-    except (TypeError, ValueError):
-        timeout_min = SESSION_MINUTES
-    timeout_min = max(5, min(timeout_min, 24 * 60))
+    timeout_min = session_minutes(timeout_raw)
 
     if not user or not pwd:
         user = settings.WEB_ADMIN_USERNAME or 'admin'
@@ -2623,7 +2628,7 @@ async def dashboard(request: Request, page: int = 1, page_size: int = 50, _: str
     active_trend=trend_badge(percent_change(active_today, active_yesterday), 'vs yesterday')
     conversion_trend=trend_badge(percent_change(today_conversion, yesterday_conversion), 'vs yesterday')
     body=f'''<div class="page-head"><div><h1 data-fa="Dashboard" data-en="Dashboard">Dashboard</h1><div class="breadcrumbs" data-fa="Home / Dashboard" data-en="Home / Dashboard">Home / Dashboard</div></div></div><div class="resource-live-head"><span>Server Status</span><small id="resourceUpdated">Live update: 5s</small></div><div id="serverResourceGrid" class="resource-grid">{resource_cards}</div><div class="grid4"><div class="metric purple"><div class="top"><div><div class="label" data-fa="Monthly Sales" data-en="Monthly Sales">Monthly Sales</div><div class="value monthly-value">{money(sales)}</div><div class="muted">Toman</div></div><div class="icon">$</div></div>{sales_trend}</div><div class="metric blue"><div class="top"><div><div class="label" data-fa="Total users" data-en="Total users">Total users</div><div class="value">{users_total}</div><div class="muted">users</div></div><div class="icon">👥</div></div>{users_trend}</div><div class="metric green"><div class="top"><div><div class="label" data-fa="Total resellers" data-en="Total resellers">Total resellers</div><div class="value">{resellers_total}</div><div class="muted">resellers</div></div><div class="icon">🤝</div></div>{resellers_trend}</div><div class="metric pink"><div class="top"><div><div class="label" data-fa="Today orders" data-en="Today orders">Today orders</div><div class="value">{today_orders}</div><div class="muted">orders</div></div><div class="icon">🛍</div></div>{orders_trend}</div><div class="metric cyan"><div class="top"><div><div class="label" data-fa="Wallet balance" data-en="Wallet balance">Wallet balance</div><div class="value">{money(wallet_total)}</div><div class="muted">Toman</div></div><div class="icon">💳</div></div>{wallet_trend}</div></div><div class="dashboard-grid"><section class="panel"><div class="panel-head"><h2 data-fa="Monthly Sales" data-en="Monthly Sales">Monthly Sales</h2><div class="range-tabs"><button type="button" class="active" data-chart-range="7">7 Days</button><button type="button" data-chart-range="14">14 Days</button><button type="button" data-chart-range="30">30 Days</button><button type="button" data-chart-range="90">90 Days</button></div></div><div class="chart-wrap">{chart}</div></section><section class="panel"><div class="panel-head"><h2 data-fa="Latest orders" data-en="Latest orders">Latest orders</h2><span class="badge">Last 30 days</span></div><div class="orders">{order_rows}</div></section></div><div class="tablebox"><div class="headrow"><h2 data-fa="Users list" data-en="Users list">Users list</h2><form data-native="1" method="get" action="/admin" style="display:flex;align-items:center;gap:8px"><label data-fa="Rows" data-en="Rows">Rows</label><select name="page_size" onchange="this.form.submit()"><option value="20" {'selected' if page_size==20 else ''}>20</option><option value="50" {'selected' if page_size==50 else ''}>50</option></select></form></div><div class="table-scroll"><table><thead><tr><th>#</th><th data-fa="users" data-en="User">users</th><th data-fa="Telegram username" data-en="Telegram username">Telegram username</th><th data-fa="Referral code" data-en="Referral code">Referral code</th><th data-fa="Purchases" data-en="Purchases">Purchases</th><th data-fa="Wallet balance" data-en="Wallet">Wallet balance</th><th data-fa="Actions" data-en="Actions">Actions</th></tr></thead><tbody>{rows}</tbody></table></div>{pager}</div>{user_modals_html}'''
-    return layout('Dashboard','Dashboard',body,'/admin')
+    return layout('Dashboard','Dashboard',body,'/admin', request=request)
 
 
 
@@ -2657,7 +2662,7 @@ async def orders_report(request: Request, start_date: str | None = None, end_dat
     </form>
     <div class="card" style="margin-bottom:14px"><b>Total:</b> {money(total)} Toman <span class="muted">| {len(orders)} orders</span></div>
     <div class="tablebox"><div class="table-scroll"><table><thead><tr><th>Order</th><th>Date</th><th>User</th><th>Status</th><th>Amount</th><th>Payment</th></tr></thead><tbody>{rows}</tbody></table></div></div>'''
-    return layout('Orders Report','Orders Report',body,'/admin/orders-report')
+    return layout('Orders Report','Orders Report',body,'/admin/orders-report', request=request)
 
 @router.get('/admin/orders-report/pdf')
 async def orders_report_pdf(request: Request, start_date: str | None = None, end_date: str | None = None, all: int = 0, _: str = Depends(_auth_user)):
@@ -2738,7 +2743,7 @@ async def service_types(request: Request, _: str = Depends(_auth_user)):
         options=''.join(f'<option value="{value}" {"selected" if value==(configured or "auto") else ""}>{label}</option>' for value,label in [('auto','Auto detect'),('v2ray','V2Ray (Sanaei + PasarGuard)'),('xui','X-UI / 3x-ui (legacy)'),('pasarguard','PasarGuard'),('nx','NX Panel'),('rebecca','Rebecca'),('mikrotik','MikroTik / OpenVPN / L2TP')])
         cards += f"<div class='card'><h3>🧬 {e(title)}</h3><p class='muted'>Provider: {e(provider_label)}</p><div class='rowactions'><button class='btn' onclick=\"openModal('stEdit{safe}')\">Edit</button><button class='btn danger' onclick=\"askDelete('/admin/service-types/delete?key={e(x.key)}')\">Delete</button></div></div>" + modal('stEdit'+safe,'Edit','Edit','<form method="post" action="/admin/service-types/edit" class="formgrid"><input type="hidden" name="key" value="'+e(x.key)+'">'+field('name','Value','text',x.value)+f'<div><label>Backend provider</label><select name="server_type">{options}</select></div><div class="full"><button class="btn primary">Save</button></div></form>')
     empty='<div class="card"><h3>🧬 No service type</h3><p class="muted">Database is raw. Add service types from here or from the bot.</p></div>' if not cards else ''
-    return layout('Service Types','Service Types',"<div class='headrow'><h2 data-fa='Service Types' data-en='Service Types'>Service Types</h2><button class='btn primary' onclick=\"openModal('stAdd')\">+ Add Service Type</button></div>"+modal('stAdd','Add Service Type','Add Service Type',form)+"<div class='gridcards'>"+(cards or empty)+"</div>",'/admin/service-types')
+    return layout('Service Types','Service Types',"<div class='headrow'><h2 data-fa='Service Types' data-en='Service Types'>Service Types</h2><button class='btn primary' onclick=\"openModal('stAdd')\">+ Add Service Type</button></div>"+modal('stAdd','Add Service Type','Add Service Type',form)+"<div class='gridcards'>"+(cards or empty)+"</div>",'/admin/service-types', request=request)
 
 @router.post('/admin/service-types/add')
 async def st_add(request: Request, name: str = Form(...), server_type: str = Form('auto'), badge_color: str | None = Form(None), _: str = Depends(_auth_user)):
@@ -3082,7 +3087,7 @@ async def servers(request: Request, _: str = Depends(_auth_user)):
         m=sv.meta or {}; inbs=m.get('inbound_ids') or []
         edit='<form method="post" action="/admin/servers/'+str(sv.id)+'/edit" class="formgrid">'+field('name','Server name','text',sv.name)+select_field('scope','Show for',[('public','Public sales'),('reseller','Reseller'),('all','Public + Reseller')],server_scope(sv))+field('display_name','Display name','text',m.get('display_name') or sv.name)+field('panel_url','Panel URL / Origin','text',m.get('panel_base_url') or sv.panel_url)+field('panel_path','Panel Web Path','text',m.get('panel_path') or '/')+field('subscription_url','Subscription URL','text',sv.subscription_url or '')+field('username','Username','text',sv.username)+field('password','New password','password')+field('api_key','New API Token Panel','password')+field('badge_label','Service badge text','text',m.get('badge_label') or ('MikroTik / OpenVPN' if sv.server_type == 'mikrotik' else 'V2Ray'))+field('badge_color','Service badge color','color',m.get('badge_color') or ('#f97316' if sv.server_type == 'mikrotik' else '#2563eb'))+field('badge_emoji','Bot circle emoji','text',m.get('badge_emoji') or ('🟠' if sv.server_type == 'mikrotik' else '🔵'))+field('l2tp_server','L2TP Server','text',m.get('l2tp_server') or 'vpn.example.com')+field('l2tp_ipsec_secret','L2TP Secret','text',m.get('l2tp_ipsec_secret') or 'CHANGE_ME_IPSEC_SECRET')+'<div class="full"><button class="btn primary">Save</button></div></form>'
         cards.append(f'''<div class="card server-card"><div class="server-glow"></div><div class="headrow"><h3><span class="service-dot" style="background:{e(m.get('badge_color') or ('#f97316' if sv.server_type == 'mikrotik' else '#2563eb'))}"></span> {e(m.get('display_name') or sv.name)} <small class="muted">{e(m.get('badge_label') or ('MikroTik / OpenVPN' if sv.server_type == 'mikrotik' else 'V2Ray'))}</small></h3><span class="badge status" data-fa="Online" data-en="Online">Online</span></div><div class="server-meta"><div><span>Panel</span><b>{e(sv.server_type)}</b></div><div><span>Users</span><b>{counts.get(sv.id,0)}</b></div><div><span>Inbound</span><b>{len(inbs)}</b></div><div><span>Status</span><b>ON</b></div></div><div class="kvs"><div class="kv"><span>Server name</span><b>{e(sv.name)}</b></div><div class="kv"><span>Panel type</span><b>{e(sv.server_type)}</b></div><div class="kv"><span>Usage</span><b>Public sales / Resellers</b></div><div class="kv"><span>Users</span><b>{counts.get(sv.id,0)}</b></div><div class="kv"><span>Inbound</span><b>{len(inbs)}</b></div></div><div class="rowactions"><a data-action="1" class="btn success" href="/admin/servers/{sv.id}/refresh">Refresh</a><button class="btn" onclick="openModal('srvEdit{sv.id}')">Edit</button><a data-action="1" class="btn {'danger' if sv.is_active else 'success'}" href="/admin/toggle/servers/{sv.id}">{'Deactivate' if sv.is_active else 'Activate'}</a><a data-action="1" class="btn" href="/admin/servers/{sv.id}/duplicate">Duplicate</a><button class="btn danger" onclick="askDelete('/admin/servers/{sv.id}/delete')">Delete</button></div></div>{modal('srvEdit'+str(sv.id),'Edit Server','Edit Server',edit)}''')
-    return layout('Servers','Servers','<div class="headrow"><h2>Servers</h2><button class="btn primary" onclick="openModal(\'srvAdd\')">+ Add Server</button></div>'+modal('srvAdd','Add Server','Add Server',add_form)+'<div class="gridcards">'+''.join(cards)+'</div>','/admin/servers')
+    return layout('Servers','Servers','<div class="headrow"><h2>Servers</h2><button class="btn primary" onclick="openModal(\'srvAdd\')">+ Add Server</button></div>'+modal('srvAdd','Add Server','Add Server',add_form)+'<div class="gridcards">'+''.join(cards)+'</div>','/admin/servers', request=request)
 
 async def _rebecca_settings(server, panel_url, panel_path, subscription_url, token, formats, default_id):
     from app.services.rebecca_service import RebeccaService, api_key, panel_parts
@@ -3917,7 +3922,7 @@ async def categories(request: Request, _: str = Depends(_auth_user)):
         edit='<form method="post" action="/admin/categories/'+str(c.id)+'/edit" class="formgrid">'+field('name','Category name','text',c.name)+f'<div class="full"><label>Servers</label><div class="checkbox-grid">{_server_options_html(srvs, selected)}</div><small class="muted">Select all servers you want to include.</small></div><div class="full"><button class="btn primary">Save</button></div></form>'
         linked = ', '.join(names) if names else '-'
         cards+=f'<div class="card"><h3>🗂 {e(c.name)}</h3><p class="muted">Servers: {e(linked)}</p><p class="muted">Status: {"Active" if getattr(c,"is_active",True) else "Inactive"}</p><div class="rowactions"><button class="btn" onclick="openModal(\'catEdit{c.id}\')">Edit</button><button class="btn danger" onclick="askDelete(\'/admin/categories/{c.id}/delete\')">Delete</button></div></div>'+modal('catEdit'+str(c.id),'Edit Category','Edit Category',edit)
-    return layout('Categories','Categories','<div class="headrow"><h2>Categories</h2><button class="btn primary" onclick="openModal(\'catAdd\')">+ Add Category</button></div>'+modal('catAdd','Add Category','Add Category',form)+'<div class="gridcards">'+cards+'</div>','/admin/categories')
+    return layout('Categories','Categories','<div class="headrow"><h2>Categories</h2><button class="btn primary" onclick="openModal(\'catAdd\')">+ Add Category</button></div>'+modal('catAdd','Add Category','Add Category',form)+'<div class="gridcards">'+cards+'</div>','/admin/categories', request=request)
 
 @router.post('/admin/categories/add')
 async def cat_add(request: Request, _: str = Depends(_auth_user)):
@@ -4184,7 +4189,7 @@ async def plans(request: Request, _: str = Depends(_auth_user)):
     notice = ''
     if not cats or not srvs:
         notice = '<div class="card" style="margin-bottom:16px"><b>⚠️ To create a plan, add at least one server and one category first.</b></div>'
-    return layout('Plans','Plans',notice + '<div class="headrow"><h2>Plans</h2><div class="rowactions"><button class="btn primary" onclick="openModal(\'planAdd\')" data-fa="Add Plan" data-en="Add plan">Add Plan</button></div></div>'+modal('planAdd','Add Plan','Add Plan',form)+'<div class="tabs"><span class="badge">Public Plans</span><span class="badge">Reseller Plans</span></div><div class="gridcards">'+cards+reseller+'</div>','/admin/plans')
+    return layout('Plans','Plans',notice + '<div class="headrow"><h2>Plans</h2><div class="rowactions"><button class="btn primary" onclick="openModal(\'planAdd\')" data-fa="Add Plan" data-en="Add plan">Add Plan</button></div></div>'+modal('planAdd','Add Plan','Add Plan',form)+'<div class="tabs"><span class="badge">Public Plans</span><span class="badge">Reseller Plans</span></div><div class="gridcards">'+cards+reseller+'</div>','/admin/plans', request=request)
 @router.post('/admin/plans/add')
 async def plan_add(request: Request, plan_kind:str=Form('public'), title:str=Form(...), volume_gb:int=Form(0), duration_days:int=Form(0), reseller_validity_days:int=Form(365), price_irt:int=Form(0), pricing_currency:str=Form('IRT'), price_usd:str=Form('0'), category_id:int=Form(0), server_id:int=Form(0), inbound_mode:str=Form('automatic'), inbound_ids:str=Form(''), group_name:str=Form(''), hwid_limit:int=Form(0), happ_encrypted_sub:str=Form('no'), _: str = Depends(_auth_user)):
     if str((await request.form()).get('custom_enabled','')).lower()=='yes':pricing_currency='IRT'
@@ -4409,7 +4414,7 @@ async def reseller_plan_del(request: Request, pid:int, _: str = Depends(_auth_us
     return ok(request, '/admin/plans', 'Reseller plan deleted')
 
 
-def simple_section(route,title_fa,title_en,button_fa,modal_id,form,cards_html):
+def simple_section(route,title_fa,title_en,button_fa,modal_id,form,cards_html,*,request=None):
     return layout(
         title_fa,
         title_en,
@@ -4417,6 +4422,7 @@ def simple_section(route,title_fa,title_en,button_fa,modal_id,form,cards_html):
         + modal(modal_id, button_fa, title_en, form)
         + '<div class="gridcards">' + (cards_html or '<div class="card muted">No items found.</div>') + '</div>',
         route,
+        request=request,
     )
 
 @router.get('/admin-legacy/payments', response_class=HTMLResponse)
@@ -4432,7 +4438,7 @@ async def payments(request: Request, _: str = Depends(_auth_user)):
         edit='<form method="post" action="/admin/payments/'+str(p.id)+'/edit" class="formgrid">'+field('card_number','Card / account number','text',p.card_number)+field('owner_name','Owner name','text',p.owner_name)+field('reviewer_telegram_id','Server owner / receipt reviewer Telegram ID','number',getattr(p,'reviewer_telegram_id',None) or '')+select_field('show_for','Where to show',[('public','Public'),('reseller','Reseller')],'reseller' if p.server_type=='reseller' else 'public')+select_field('server_id','Payment server (optional for reseller)',server_options,str(p.server_id or 0),'full')+'<div class="full"><button class="btn primary">Save</button></div></form>'
         show_text = 'Reseller' if p.server_type == 'reseller' else 'Public'
         cards+=f'<div class="card"><h3>💳 {e(p.owner_name)}</h3><p class="muted">{e(show_text)} • Server #{p.server_id or "-"}</p><p>{e(p.card_number)}</p><p class="muted">Receipt reviewer: {e(getattr(p,"reviewer_telegram_id",None) or "Main admins")}</p><div class="rowactions"><button class="btn" onclick="openModal(\'payEdit{p.id}\')">Edit</button><button class="btn danger" onclick="askDelete(\'/admin/payments/{p.id}/delete\')">Delete</button></div></div>'+modal('payEdit'+str(p.id),'Edit Payment','Edit Payment',edit)
-    return simple_section('/admin/payments','Payments','Payments','Add Account','payAdd',form,cards)
+    return simple_section('/admin/payments','Payments','Payments','Add Account','payAdd',form,cards, request=request)
 @router.post('/admin/payments/add')
 async def pay_add(request: Request, card_number:str=Form(...), owner_name:str=Form(...), reviewer_telegram_id:int=Form(0), show_for:str=Form('public'), server_id:int=Form(0), _: str = Depends(_auth_user)):
     if reviewer_telegram_id < 0:
@@ -4507,7 +4513,7 @@ async def discounts(request: Request, _: str = Depends(_auth_user)):
         scope += ' | Categories: ' + (', '.join(c.name for c in cats if c.id in (d.allowed_category_ids or [])) or ('Restricted' if d.allowed_category_ids else 'All'))
         scope += ' | Plans: ' + (', '.join(p.title for p in plans if p.id in (d.allowed_plan_ids or [])) or ('Restricted' if d.allowed_plan_ids else 'All'))
         cards+=f'<div class="card"><h3>🎟 {e(d.code)}</h3><p>{e(d.discount_type)}: {d.value}</p><p class="muted">used {d.used_count}/{d.max_uses} | per user {d.per_user_limit}</p><p class="muted">Allowed: {e(scope)}</p><div class="rowactions"><button class="btn" onclick="openModal(\'discEdit{d.id}\')">Edit</button><button class="btn danger" onclick="askDelete(\'/admin/discounts/{d.id}/delete\')">Delete</button></div></div>'+modal('discEdit'+str(d.id),'Edit Discount','Edit Discount',edit)
-    return simple_section('/admin/discounts','Discount Codes','Discount Codes','Add Discount Code','discAdd',form,cards)
+    return simple_section('/admin/discounts','Discount Codes','Discount Codes','Add Discount Code','discAdd',form,cards, request=request)
 
 @router.post('/admin/discounts/add')
 async def disc_add(request: Request, _: str = Depends(_auth_user)):
@@ -4555,7 +4561,7 @@ async def resellers(request: Request, _: str = Depends(_auth_user)):
             cards+=f"""<div class="card"><h3>🤝 {e(u.full_name or u.username or u.telegram_id)}</h3><p class="muted">ID: {u.telegram_id}</p><div class="kvs"><div class="kv"><span>Total / sellable</span><b>{gb(r.total_bytes)}</b></div><div class="kv"><span>Used</span><b>{gb(r.used_bytes)}</b></div><div class="kv"><span>Reserved / remaining</span><b>{gb(r.reserved_bytes)} / {gb(remain)}</b></div><div class="kv"><span>Remaining days</span><b>{days}</b></div></div><a class="btn success" href="/admin/resellers/{r.id}/refresh">Refresh Stats</a><button class="btn" onclick="openModal('resEdit{r.id}')">Edit</button><button class="btn danger" onclick="askDelete('/admin/resellers/{r.id}/delete')">Delete</button></div>"""+modal('resEdit'+str(r.id),'Edit resellers','Edit Reseller',edit)
         await s.commit()
     add_form='<form method="post" action="/admin/resellers/add" class="formgrid">'+field('telegram_id','Telegram numeric ID','number')+field('full_name','Full name','text')+field('username','Telegram username','text')+field('total_gb','Total GB','number',0)+field('days','Remaining days','number',30)+'<div class="full"><button class="btn primary">Save</button></div></form>'
-    return layout('Resellers','Resellers','<div class="headrow"><h2>Resellers</h2><button class="btn primary" onclick="openModal(\'resAdd\')">+ Add Reseller</button></div>'+modal('resAdd','Add Reseller','Add Reseller',add_form)+'<div class="gridcards">'+cards+'</div>','/admin/resellers')
+    return layout('Resellers','Resellers','<div class="headrow"><h2>Resellers</h2><button class="btn primary" onclick="openModal(\'resAdd\')">+ Add Reseller</button></div>'+modal('resAdd','Add Reseller','Add Reseller',add_form)+'<div class="gridcards">'+cards+'</div>','/admin/resellers', request=request)
 @router.post('/admin/resellers/add')
 async def reseller_add(request: Request, telegram_id:int=Form(...), full_name:str=Form(''), username:str=Form(''), total_gb:Decimal=Form(Decimal(0)), days:int=Form(30), allowed_server_ids:str|None=Form(None), inbound_policies_json:str|None=Form(None), billing_mode:str|None=Form(None), wallet_adjustment_irt:int=Form(0), billing_operation_id:str=Form(''), billing_note:str=Form(''), _: str = Depends(_auth_user)):
     if telegram_id <= 0 or telegram_id > 2**63 - 1:
@@ -5239,7 +5245,7 @@ async def _telegram_send_backup(
     }
 
 
-SETUP_RESTORE_ACCESS_KEYS = {'web_admin_username','web_admin_password',WEB_ADMIN_PASSWORD_SECRET_KEY,'web_credentials_updated_at','web_credentials_updated_by','web_path','web_domain','web_scheme','web_public_port','web_login_url','web_token_timeout_minutes','web_ssl_status','web_ssl_message'}
+SETUP_RESTORE_ACCESS_KEYS = {'web_admin_username','web_admin_password',WEB_ADMIN_PASSWORD_SECRET_KEY,'web_credentials_updated_at','web_credentials_updated_by','web_path','web_domain','web_scheme','web_public_port','web_login_url',WEB_SESSION_TIMEOUT,'web_ssl_status','web_ssl_message'}
 
 
 async def _restore_backup_payload(
@@ -5321,7 +5327,7 @@ async def _restore_backup_payload(
 async def backup(request: Request, _: str = Depends(_auth_user)):
     form='<form method="post" action="/admin/backup/save" class="formgrid">'+field('channel','Backup channel','text','@dbot_backup_channel')+field('time','Backup time','time','03:00')+'<div><label>Database</label><select name="db"><option value="yes">Yes</option></select></div><div><label>Files</label><select name="files"><option value="yes">Yes</option></select></div><div class="full"><button class="btn primary">Save</button></div></form>'
     cards='<div class="card"><h3>🧰 Backup Settings</h3><p class="muted">Channel, send time, database and bot files</p><button class="btn primary" onclick="openModal(\'backupEdit\')">Backup Settings</button><button class="btn success" onclick="askDelete(\'/admin/backup/run\')">Run Manual Backup</button></div>'
-    return layout('Backup','Backup',modal('backupEdit','Backup Settings','Backup Settings',form)+'<div class="gridcards">'+cards+'</div>','/admin/backup')
+    return layout('Backup','Backup',modal('backupEdit','Backup Settings','Backup Settings',form)+'<div class="gridcards">'+cards+'</div>','/admin/backup', request=request)
 @router.post('/admin/backup/save')
 async def backup_save(
     request: Request,
@@ -5883,7 +5889,7 @@ async def test_account_delete_usage(request: Request, telegram_id: str = '', _: 
 async def settings_page(request: Request, _: str = Depends(_auth_user)):
     web_domain = await db_setting('web_domain', getattr(settings, 'DOMAIN_NAME', '') or '')
     web_user = await db_setting('web_admin_username', settings.WEB_ADMIN_USERNAME or '')
-    token_timeout = await db_setting('web_token_timeout_minutes', str(SESSION_MINUTES))
+    token_timeout = session_minutes(await db_setting(WEB_SESSION_TIMEOUT, ''))
     force_channel = await db_setting('channel_url', '')
     form='<form method="post" action="/admin/settings/save" class="formgrid">'+field('support','Support username','text',await db_setting('support_username','@support'))+'<div class="full"><label>Description</label><textarea name="description">'+e(await db_setting('admin_description','VPN management bot'))+'</textarea></div><div class="full"><button class="btn primary">Save</button></div></form>'
     website_form='<form method="post" action="/admin/settings/website" class="formgrid">'+field('domain','Domain','text',web_domain)+field('username','Username','text',web_user)+field('password','New password','password','')+field('token_timeout','Token timeout minutes','number',token_timeout)+'<div class="full"><button class="btn primary">Save website settings</button></div></form>'
@@ -5892,7 +5898,7 @@ async def settings_page(request: Request, _: str = Depends(_auth_user)):
           '<div class="gridcards"><div class="card"><h3>⚙️ General Settings</h3><p class="muted">Texts and support</p><button class="btn primary" onclick="openModal(\'settingsEdit\')">Edit Settings</button></div>' +
           f'<div class="card"><h3>🌐 Website</h3><p class="muted">Domain, username, password and token timeout</p><p>{e(web_domain or "Not set")}</p><span class="badge status">Session: {e(token_timeout)}m</span><br><br><button class="btn primary" onclick="openModal(\'websiteEdit\')">Edit Website</button></div>' +
           f'<div class="card"><h3>📢 Forced Join Channel</h3><p class="muted">Users must join this channel before using the bot.</p><p>{e(force_channel or "Not set")}</p><button class="btn primary" onclick="openModal(\'channelEdit\')">Edit Channel</button></div></div>')
-    return layout('Settings','Settings',body,'/admin/settings')
+    return layout('Settings','Settings',body,'/admin/settings', request=request)
 @router.post('/admin/settings/save')
 async def settings_save(request: Request, support:str=Form(...), description:str=Form(''), _: str = Depends(_auth_user)):
     support = support.strip()
@@ -6030,7 +6036,7 @@ async def website_settings_save(
     web_path: str = Form(''),
     username: str = Form(''),
     password: str = Form(''),
-    token_timeout: int = Form(30),
+    token_timeout: str | None = Form(None),
     _: str = Depends(_auth_user),
 ):
     from urllib.parse import urlsplit
@@ -6041,6 +6047,7 @@ async def website_settings_save(
     username = username.strip()
     password = password.strip()
     try:
+        session_timeout = validate_session_minutes(str(token_timeout)) if token_timeout is not None else None
         domain = normalize_domain(domain) if domain.strip() else ''
         clean_path = normalize_web_path(web_path or await read_web_path())
         async with SessionLocal() as s:
@@ -6066,7 +6073,8 @@ async def website_settings_save(
                 )
             if path_changed:
                 await save_web_path(clean_path, session=s, commit=False)
-            await s.merge(Setting(key='web_token_timeout_minutes', value=str(max(5, token_timeout))))
+            if session_timeout is not None:
+                await upsert_settings(s, {WEB_SESSION_TIMEOUT: str(session_timeout)})
             await s.commit()
     except ValueError as exc:
         return fail(request, str(exc))
@@ -6105,6 +6113,16 @@ async def website_settings_save(
     if queued:
         return ok(request, '/admin/settings', 'Domain and SSL request sent to the VPS / درخواست دامنه و گواهی به VPS ارسال شد')
     return ok(request, '/admin/settings', 'Website settings saved successfully')
+
+
+@router.post('/admin/settings/session-timeout')
+async def session_timeout_settings_save(request: Request, timeout_minutes: str = Form(''), _: str = Depends(_auth_user)):
+    try:
+        minutes = validate_session_minutes(timeout_minutes)
+    except ValueError as exc:
+        return fail(request, str(exc), 400)
+    await set_setting_values({WEB_SESSION_TIMEOUT: str(minutes)})
+    return ok(request, '/admin/settings', 'Web session timeout saved')
 
 
 @router.get('/admin/api/v2/settings/ssl')
@@ -6155,7 +6173,7 @@ async def factory_reset_settings(
     preserve_keys = {
         'web_admin_username', 'web_admin_password', WEB_ADMIN_PASSWORD_SECRET_KEY,
         'web_credentials_updated_at', 'web_credentials_updated_by',
-        'web_path', 'web_domain', 'web_token_timeout_minutes',
+        'web_path', 'web_domain', WEB_SESSION_TIMEOUT,
         'web_ssl_status', 'web_ssl_message', 'web_scheme', 'web_public_port',
     }
     try:
@@ -7340,7 +7358,7 @@ async def api_v2_settings(_: str = Depends(_auth_user)):
     }
     safe = []
     for it in items:
-        if it.key in removed_message_keys or it.key in {'qr_card_background_png', 'bot_name', 'web_domain'}:
+        if it.key == WEB_SESSION_TIMEOUT or it.key in removed_message_keys or it.key in {'qr_card_background_png', 'bot_name', 'web_domain'}:
             continue
         val = it.value
         if any(k in it.key.lower() for k in ['password', 'token', 'secret']):
@@ -7366,7 +7384,12 @@ async def api_v2_settings(_: str = Depends(_auth_user)):
             safe.append({'key': button_enabled_key(name), 'value': '1' if default_enabled else '0'})
     if 'welcome_text' not in raw_map:
         safe.append({'key': 'welcome_text', 'value': WELCOME_TEXT_DEFAULT})
-    return {'ok': True, 'items': safe}
+    timeout = session_minutes(raw_map.get(WEB_SESSION_TIMEOUT))
+    safe.append({'key': WEB_SESSION_TIMEOUT, 'value': str(timeout)})
+    return {
+        'ok': True, 'items': safe,
+        'web_session_timeout': {'minutes': timeout, 'min_minutes': MIN_SESSION_MINUTES, 'max_minutes': MAX_SESSION_MINUTES},
+    }
 
 
 @router.get('/admin/api/v2/pasarguard-panel-sales')

@@ -1,5 +1,6 @@
 import asyncio
-from unittest.mock import Mock
+from datetime import datetime, timedelta
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from fastapi import FastAPI
@@ -9,6 +10,7 @@ from test_miniapp import client
 from app.api import admin_web as web
 from app.bot.keyboards import common
 from app.bot.handlers.public import panel_reseller_sale as sale
+from app.core.session_timeouts import WEB_SESSION_TIMEOUT
 from app.database import defaults
 from app.database.models import Setting
 
@@ -45,8 +47,58 @@ def settings_api(client, monkeypatch):
 def test_new_settings_require_admin(settings_api):
     _, c, _ = settings_api
     for path, data in [('/admin/settings/home-message', {'welcome_text': 'New home'}),
-                       ('/admin/settings/panel-sales-button', {'enabled': '0'})]:
+                       ('/admin/settings/panel-sales-button', {'enabled': '0'}),
+                       ('/admin/settings/session-timeout', {'timeout_minutes': '45'})]:
         assert c.post(path, data=data, headers=HEADERS).status_code in {401, 303}
+
+
+def test_web_session_timeout_is_saved_and_applied_at_the_next_login(settings_api, monkeypatch):
+    _, c, sessions = settings_api
+    monkeypatch.setattr(web, '_sessions', {})
+    monkeypatch.setattr(web, 'ensure_web_password_secret', AsyncMock())
+    now = datetime(2026, 11, 29, 12)
+    monkeypatch.setattr(web, '_now', lambda: now)
+    async def seed_credentials():
+        async with sessions() as session:
+            session.add_all([
+                Setting(key='web_admin_username', value='test-admin'),
+                Setting(key='web_admin_password', value='test-password'),
+                Setting(key='web_path', value='private'),
+                Setting(key='initial_setup_done', value='1'),
+            ])
+            await session.commit()
+    asyncio.run(seed_credentials())
+
+    def login():
+        response = c.post('/login', data={'username': 'test-admin', 'password': 'test-password'})
+        assert response.status_code == 303
+        assert response.headers['location'] == '/admin'
+        return response
+
+    first_login = login()
+    assert 'Max-Age=1800' in first_login.headers['set-cookie']
+    first_session = web._sessions[first_login.cookies['dbot_admin_token']]
+    assert c.get('/admin/api/v2/settings').json()['web_session_timeout']['minutes'] == 30
+    endpoint = '/admin/settings/session-timeout'
+    assert c.post(endpoint, data={'timeout_minutes': '45'}, headers=HEADERS).status_code == 403
+    headers = {**HEADERS, 'X-CSRF-Token': c.cookies['dbot_csrf_token']}
+    for invalid in ['', 'four', '4', '1441', '3.5']:
+        assert c.post(endpoint, data={'timeout_minutes': invalid}, headers=headers).status_code == 400
+    assert c.post(endpoint, data={'timeout_minutes': '۴۵'}, headers=headers).status_code == 200
+    assert first_session['expires_at'] == now + timedelta(minutes=30)
+    assert c.post('/admin/settings/website', data={'web_path': 'private'}, headers=headers).status_code == 200
+    settings = c.get('/admin/api/v2/settings').json()
+    assert settings['web_session_timeout'] == {'minutes': 45, 'min_minutes': 5, 'max_minutes': 1440}
+    assert {item['key']: item['value'] for item in settings['items']}[WEB_SESSION_TIMEOUT] == '45'
+
+    new_login = login()
+    assert all('Max-Age=2700' in cookie for cookie in new_login.headers.get_list('set-cookie'))
+    assert web._sessions[new_login.cookies['dbot_admin_token']]['expires_at'] == now + timedelta(minutes=45)
+    now += timedelta(minutes=44)
+    assert c.get('/admin/api/v2/settings').status_code == 200
+    assert "data-timeout='60'" in c.get('/admin-legacy/settings').text
+    now += timedelta(minutes=1)
+    assert c.get('/admin/api/v2/settings').status_code == 401
 
 
 def test_home_message_roundtrip_and_unrelated_settings_preserved(settings_api):
