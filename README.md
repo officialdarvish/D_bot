@@ -12,7 +12,7 @@
   <img src="https://img.shields.io/badge/Deploy-Docker-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker deployment" />
 </p>
 
-<p align="center"><img src="docs/images/readme-hero-nx.png" alt="D BOT — Telegram VPN sales and reseller automation with Sanaei, PasarGuard, MikroTik and NX Panel" width="100%" /></p>
+<p align="center"><img src="docs/images/readme-hero-rebecca.png" alt="D BOT — Telegram VPN sales and reseller automation with Sanaei, PasarGuard, MikroTik, NX Panel and Rebecca" width="100%" /></p>
 
 <p align="center">
   <a href="#features">Explore features</a> ·
@@ -159,39 +159,12 @@ Standard installations with no previous counter settings connect automatically o
 
 [@officialdarvish](https://github.com/officialdarvish)
 
-## Version 1.4.0 — setup and integrations
-
-This branch adds manifest-based web updates, resumable bilingual setup, shared public/reseller connections, NX lifecycle/profiles and Darvish Bridge payments. Published as 1.4.0 at the maintainer’s request; live VPS/PostgreSQL and provider validation remains outstanding. See [status](docs/WEB_SETUP_UPDATE_STATUS_FA.md), [NX](docs/NX_PANEL_FA.md), [Bridge setup](docs/DARVISH_BRIDGE_CONNECTION_FA.md), [migration policy](docs/SERVER_CONNECTION_MIGRATION_FA.md) and [validation](docs/VALIDATION_WEB_SETUP.md).
-
-In **Payments → + Add Payment**, choose **Darvish Bridge** to configure its HTTPS URL, bot, currency and credentials. Existing connections are edited from their Payments card. The Version card shows whether the VPS worker is connected. Older installations need `sudo dbot update` once to install/repair the systemd worker; subsequent confirmations run the backup, build and restart on that VPS. See [web update status](docs/WEB_SETUP_UPDATE_STATUS_FA.md).
-
-Build 5 reduces duplicate UI history, streams tutorial videos from disk, frees QR layers earlier and uses one shared runtime image. Update recovery reuses retained images instead of rebuilding, and reports the failing stage. Run `sudo dbot memory` after updating for read-only host/container statistics. Existing explicit pool settings remain in effect; see [memory and recovery review](docs/MEMORY_UPDATE_RECOVERY_FA.md).
-
-Build 7 adds Users → List history, conditional fixed/custom plan forms for public/reseller sales, home message editing in Custom, scoped user/reseller search, compact dashboard cards, receipt preservation, and safe 45-day disk maintenance. Run `sudo dbot disk` for host usage. See [build notes](docs/MAINTENANCE_AND_HISTORY_BUILD7.md) and [optional anonymous installation counter setup](integrations/installation_counter/README.md); a configured HTTPS counter service is required for the global total.
-
-Build 10 uses whole **Toman (IRT)** for new Bridge payments, without a separate FX or Rial conversion. Upgrade the central Bridge to advertise `IRT: 0`, create a Toman receiving account, then validate/save the connection in Payments. Legacy USD/USDT connections pause new checkout until revalidated; existing invoice currency/amount snapshots remain unchanged. The bundled Bridge adds IRT support.
-
-Build 11 unifies Mini App receipt uploads with authenticated multipart requests, handles non-JSON proxy errors, and reads the same reseller/public order after a lost upload response before offering an explicit retry. The receipt remains selected on failure. Proxy upload limits or upstream outages still require host-side correction when reported.
-
-Build 12 makes Mini App tutorials distinct expandable cards and adds HTTP byte-range support for video seeking. Expired video links can be refreshed inside the tutorial while retaining the viewing position. Signed access and disk-backed streaming remain enforced.
-
-Build 13 redesigns **Custom** around a clickable bot-menu preview and related button/message editors. Edit text with a safe preview, insert variables, restore defaults, and save/apply up to eight named text templates. Home, rules, tutorials and service-delivery editors are accessible from their sections. Templates capture saved text/visibility; payment settings, accounts and tutorial media remain managed separately. A small **Restore backup** entry at the bottom of setup stage one imports an existing encrypted/legacy backup using the original password/key while retaining this installation's web login/address and completing setup.
-
-Build 14 applies the panel's shared dark form styling to Custom template/section/search fields and refines message cards, menu buttons, editor preview, mobile spacing and focus states. In **Custom → Test account**, create or duplicate a delivery template, insert variables, preview sample data, choose it for sending and save. Trial templates are independent of purchased-service templates; existing installations keep their current trial message until a new template is selected. Named bot profiles now capture trial templates too. Switching Custom sections warns before discarding unsaved tutorial/delivery edits.
-
-### Build 26 — Setup step numbers
-
-Setup step numbers and completion checkmarks stay centered horizontally and vertically in fixed 25px badges in both languages, including steps with wrapped titles.
-
-Build 28 adds **Custom → Mini App**. Search and edit customer-facing texts and buttons by screen, preview edits, and restore the default for each entry. **Settings and links** contains Mini App controls, support and shortcuts. Rules text and tutorial media use the shared editors. D BOT branding is locked.
-
-Build 29 adds **Custom → Mini App → Settings and links → Telegram Mini App button label**. Use up to 32 characters for the button next to the message box in Telegram. Leave the field blank for **D BOT**. The brand inside the Mini App stays fixed.
-
-Build 30 moves live domain and HTTPS changes to **Settings → Domain and HTTPS** or **dbot → Website & SSL → Change domain and apply HTTPS**. Point the new domain to your VPS and allow TCP port 80 for certificate validation. The VPS checks HTTPS and the D BOT endpoint before recording the new domain and keeps the previous D BOT address available. If the web worker is unavailable after upgrading, run `sudo dbot update` on the VPS.
-
-
-### PostgreSQL password recovery
+## PostgreSQL password recovery
 
 If API startup reports `InvalidPasswordError`, install the latest source with `sudo dbot update`, then run `sudo dbot repair-db-auth`. The repair uses the current Compose password for bundled PostgreSQL, verifies access to the existing database, and recreates the API and bot containers. If this happened during initial setup, open `sudo dbot` and select **Apply Nginx/SSL** once the API is healthy.
 
 New PostgreSQL passwords in the installer and the VPS menu use 12–128 English letters, digits, underscores or hyphens. The installer can generate one automatically.
+
+## Rebecca (Build 32)
+
+The Rebecca integration is included in Build 32. Add Rebecca from **Servers** or **Wizard Setup** using a personal `rk_…` key. Assign one Rebecca Service to a plan, trial or reseller connection. D BOT uses Rebecca's public subscription URL and offers explicit client-format links with QR codes in Telegram and the Mini App. The Mini App can display individual configs and profile downloads published by Rebecca. [Setup and subscription formats](docs/REBECCA_PANEL_FA.md).
