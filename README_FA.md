@@ -33,6 +33,10 @@ bash <(curl -fsSL https://raw.githubusercontent.com/officialdarvish/D_bot/main/i
 
 📚 [راه‌اندازی و به‌روزرسانی](docs/WEB_SETUP_UPDATE_STATUS_FA.md) · [NX Panel](docs/NX_PANEL_FA.md) · [Rebecca](docs/REBECCA_PANEL_FA.md)
 
+## 💬 تلگرام
+
+👤 **مدیر پروژه** [@itsme_Darvish](https://t.me/itsme_Darvish) · 📣 **کانال** [@officialdarvishchannel](https://t.me/officialdarvishchannel) · 👥 **گروه** [@official_darvish](https://t.me/official_darvish)
+
 ---
 
 آمار ناشناس نصب به‌صورت پیش‌فرض فعال است و از شناسهٔ تصادفی نصب استفاده می‌کند. [داده‌ها و تنظیمات](integrations/installation_counter/README.md)

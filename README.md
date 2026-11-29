@@ -33,6 +33,10 @@ For ZIP installation, download the [latest release](https://github.com/officiald
 
 📚 [Setup & updates](docs/WEB_SETUP_UPDATE_STATUS_FA.md) · [NX Panel](docs/NX_PANEL_FA.md) · [Rebecca](docs/REBECCA_PANEL_FA.md)
 
+## 💬 Telegram
+
+👤 **Maintainer** [@itsme_Darvish](https://t.me/itsme_Darvish) · 📣 **Channel** [@officialdarvishchannel](https://t.me/officialdarvishchannel) · 👥 **Group** [@official_darvish](https://t.me/official_darvish)
+
 ---
 
 Anonymous install counting is enabled by default and uses a random install ID. [Data and settings](integrations/installation_counter/README.md)
