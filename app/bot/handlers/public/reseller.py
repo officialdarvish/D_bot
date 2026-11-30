@@ -1671,7 +1671,7 @@ async def finish_reseller_create(message: Message, state: FSMContext, hwid_limit
             remaining_after = bytes_to_gb(remaining_bytes(r_after))
     caption = await build_delivery_caption(username=username, title=f'نمایندگی | {volume:g} گیگ | {days} روز', volume_gb=volume, duration_days=days, sub_link=created_sub_link, server_type=server.server_type if 'server' in locals() and server else 'xui', password=created_password)
     if server.server_type in {'nx', 'rebecca'}:
-        await send_service_card(message.bot, message.from_user.id, username, f'نمایندگی | {volume:g} گیگ | {days} روز', volume, days, created_sub_link, is_test=False, service_id=created_service_id, server_type='nx')
+        await send_service_card(message.bot, message.from_user.id, username, f'نمایندگی | {volume:g} گیگ | {days} روز', volume, days, created_sub_link, is_test=False, service_id=created_service_id, server_type=server.server_type)
     elif created_sub_link:
         qr_path = None
         try:
@@ -1758,11 +1758,8 @@ async def reseller_user_detail(callback: CallbackQuery):
     status_text = 'فعال' if svc.is_active else 'غیرفعال'
     expire_text = fa_date(svc.expires_at, empty='-') if svc.expires_at else '-'
     sub_link_text = svc.sub_link or '-'
-    if server and server.server_type in {'nx', 'rebecca'} and svc.sub_link:
-        if server.server_type == 'rebecca':
-            from app.services.rebecca_subscription import subscription_links
-        else:
-            from app.services.nx_subscription import subscription_links
+    if server and server.server_type == 'nx' and svc.sub_link:
+        from app.services.nx_subscription import subscription_links
         sub_link_text='\n\n'.join(row['label']+'\n'+row['url'] for row in subscription_links(server,svc.sub_link))
     text = (
         '👤 اطلاعات یوزر\n\n'
@@ -2752,7 +2749,8 @@ async def reseller_revoke(callback: CallbackQuery):
         )
         await edit_or_answer(
             callback,
-            '✅ لینک قبلی باطل شد و لینک جدید دقیقاً مثل خرید عمومی برای شما ارسال شد.',
+            ('✅ کلید اشتراک در Rebecca تغییر کرد و لینک اعلام‌شده توسط پنل ارسال شد.'
+             if server.server_type == 'rebecca' else '✅ لینک قبلی باطل شد و لینک جدید دقیقاً مثل خرید عمومی برای شما ارسال شد.'),
             reply_markup=reseller_home_kb(),
         )
         await callback.answer('✅ لینک جدید ارسال شد')

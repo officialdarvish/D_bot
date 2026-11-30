@@ -36,20 +36,16 @@ def staged(html_page,values,prefix,csrf,servers):
             f' placeholder="{placeholder}" autocomplete="off"{extra}></label>'
         )
     from app.services.nx_subscription import FORMATS as NX_FORMATS
-    from app.services.rebecca_subscription import DEFAULT_FORMATS, FORMATS as REBECCA_FORMATS
-    for key, label, fa, formats, defaults in (
-        ('nx', 'NX subscription formats', 'فرمت‌های اشتراک NX', NX_FORMATS, ['v2ray']),
-        ('rebecca', 'Rebecca subscription formats', 'فرمت‌های اشتراک ربکا', REBECCA_FORMATS, DEFAULT_FORMATS),
-    ):
-        options = ''.join(
-            f'<label class="setup-module"><input type="checkbox" data-{key}-format="{e(value)}"'
-            f' {"checked" if value in defaults else ""}><span>{e(title)}</span></label>'
-            for value, title in formats.items()
-        )
-        server += (
-            f'<fieldset class="full setup-choice-group setup-{key}-formats" data-setup-providers="{key}" hidden>'
-            f'<legend data-en="{label}" data-fa="{fa}">{label}</legend><div class="grid">{options}</div></fieldset>'
-        )
+    options = ''.join(
+        f'<label class="setup-module"><input type="checkbox" data-nx-format="{e(value)}"'
+        f' {"checked" if value == "v2ray" else ""}><span>{e(title)}</span></label>'
+        for value, title in NX_FORMATS.items()
+    )
+    server += (
+        '<fieldset class="full setup-choice-group setup-nx-formats" data-setup-providers="nx" hidden>'
+        '<legend data-en="NX subscription formats" data-fa="فرمت‌های اشتراک NX">NX subscription formats</legend>'
+        f'<div class="grid">{options}</div></fieldset>'
+    )
     server += (
         '<p id="setupServerFeedback" class="full setup-feedback" data-state="error" role="alert" tabindex="-1"></p>'
         '<p id="setupServerSuccess" class="full setup-feedback" data-state="success" role="status" hidden></p>'
@@ -157,14 +153,13 @@ def staged(html_page,values,prefix,csrf,servers):
         const key=el.dataset.server,value=key==='password'?el.value:el.value.trim();
         if(value||key!=='rebecca_default_service_id')data.set(key,value);
       });
-      if(['nx','rebecca'].includes(provider.value)){
-        const key=provider.value;
-        const selected=[...serverForm.querySelectorAll('[data-'+key+'-format]:checked')];
+      if(provider.value==='nx'){
+        const selected=[...serverForm.querySelectorAll('[data-nx-format]:checked')];
         if(!selected.length){
           feedback.textContent=text('Select at least one subscription format.','حداقل یک فرمت اشتراک را انتخاب کنید.');
-          serverForm.querySelector('[data-'+key+'-format]').focus();return;
+          serverForm.querySelector('[data-nx-format]').focus();return;
         }
-        data.set(key+'_subscription_formats',selected.map(el=>el.getAttribute('data-'+key+'-format')).join(','));
+        data.set('nx_subscription_formats',selected.map(el=>el.dataset.nxFormat).join(','));
       }
       adding=true;
       const controls=[...serverForm.querySelectorAll('input,select,button'),document.getElementById('setupRestoreRun')].filter(el=>el&&!el.disabled);

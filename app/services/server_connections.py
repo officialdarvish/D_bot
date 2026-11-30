@@ -33,10 +33,8 @@ async def add_shared_connection(session,candidate):
             for field in ('reseller_billing_modes','reseller_payg_rate_irt'):
                 if field in after:before[field]=after[field]
         if before.pop('deleted_from_panel',False):row.is_active=True
-        if candidate.server_type == 'rebecca':
-            for key in ('rebecca_subscription_formats', 'rebecca_default_service_id'):
-                if key in after:
-                    before[key] = after[key]
+        if candidate.server_type == 'rebecca' and 'rebecca_default_service_id' in after:
+            before['rebecca_default_service_id'] = after['rebecca_default_service_id']
         if candidate.server_type=='nx' and 'nx_subscription_formats' in after:
             before['nx_subscription_formats']=after['nx_subscription_formats']
         row.meta=before

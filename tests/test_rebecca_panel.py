@@ -39,13 +39,29 @@ def record(**fields):
             'links': ['vless://secret@example.test:443#sample'], **fields}
 
 
-def test_subscription_port_prefix_and_format(server):
-    links = subscription_links(server, '/my-sub/sample@01/key?extra=1#sample', canonical=True)
-    assert links[0]['url'] == 'https://public.example:8443/my-sub/sample@01/key/v2ray?extra=1#sample'
-    assert links[1]['url'] == 'https://public.example:8443/my-sub/sample@01/key/clash-meta?extra=1#sample'
-    assert subscription_links(server, links[0]['url']) == links
-    wildcard = subscription_links(server, 'https://generated.example:10443/alias/key', canonical=True)
-    assert wildcard[2]['url'] == 'https://generated.example:10443/alias/key/sing-box'
+def test_panel_issued_subscription_urls_keep_path_query_fragment_and_alias(server):
+    absolute = 'https://Generated.example:10443/my-sub/%2fopaque/?a=x%26y&b=1#sample'
+    data = {
+        'subscription_url': '/my-sub/customer-alias?extra=1',
+        'subscription_urls': {
+            'primary': '/my-sub/customer-alias?extra=1',
+            'subadress': '/my-sub/customer-alias?extra=1',
+            'key-username@10443': absolute,
+            'key': '/my-sub/%2fopaque',
+            'external': 'javascript:alert(1)',
+        },
+    }
+    primary, links = subscription_links(server, data)
+    assert primary == 'https://public.example:8443/my-sub/customer-alias?extra=1'
+    assert [row['url'] for row in links] == [primary, absolute, 'https://public.example:8443/my-sub/%2fopaque']
+    assert [row['format'] for row in links] == ['primary', 'key-username@10443', 'key']
+    remote = RebeccaService().normalize(server, record(**data))
+    assert remote['sub_link'] == remote['subscription_page'] == primary
+    assert subscription_links(server, {'subscription_url': absolute})[0] == absolute
+    assert subscription_links(server, {'subscription_urls': {'primary': absolute}})[0] == absolute
+
+
+def test_panel_connection_path_and_service_selection(server):
     assert panel_parts('https://panel.example:443/deploy/api/v2') == (
         'https://panel.example:443', '/deploy/', 'https://panel.example:443/deploy'
     )
@@ -102,7 +118,7 @@ async def test_shared_adapter_lifecycle(monkeypatch, server, plan):
     assert not await provider.get_user(server, 'sample@01')
     created = await provider.create_user_on_plan(server, plan, 'sample@01')
     assert created['group_ids'] == [7]
-    assert created['sub_link'].endswith('/first-key/v2ray')
+    assert created['sub_link'] == 'https://public.example:8443/my-sub/sample@01/first-key'
     before = len(requests)
     assert await provider.current_subscription_link(server, 'sample@01', created) == created['sub_link']
     assert len(requests) == before
@@ -110,7 +126,7 @@ async def test_shared_adapter_lifecycle(monkeypatch, server, plan):
     assert (await provider.add_days(server, 'sample@01', 2))['expire'] == created['expire'] + 172800
     assert (await provider.set_enabled(server, 'sample@01', False))['disabled']
     assert (await provider.renew_user_on_plan(server, plan, 'sample@01'))['status'] == 'active'
-    assert (await provider.revoke_subscription(server, 'sample@01'))['sub_link'].endswith('/new-key/v2ray')
+    assert (await provider.revoke_subscription(server, 'sample@01'))['sub_link'].endswith('/new-key')
     await provider.delete_user(server, 'sample@01')
     assert not await provider.get_user(server, 'sample@01')
 
@@ -214,10 +230,10 @@ def test_admin_add_discovers_service_and_keeps_key_out_of_json(client, monkeypat
         assert 'rk_integration_key' not in found.text
 
 
-def test_miniapp_shows_matching_qr_only_to_service_owner(client, monkeypatch):
+def test_miniapp_serves_panel_link_and_matching_qr_only_to_service_owner(client, monkeypatch):
     import asyncio
     from base64 import b64decode
-    from app.database.models import Server
+    from app.database.models import ClientService, Server
 
     api, sessions = client
     async def enable():
@@ -225,12 +241,17 @@ def test_miniapp_shows_matching_qr_only_to_service_owner(client, monkeypatch):
             server = await session.get(Server, 1)
             server.server_type = 'rebecca'
             server.meta = {**server.meta, 'rebecca_subscription_formats': ['v2ray', 'sing-box']}
+            svc = await session.get(ClientService, 1)
+            svc.sub_link = 'https://example.com/old/stale/v2ray'
             await session.commit()
     asyncio.run(enable())
+    primary = 'https://example.com/my-sub/alias?extra=1&name=client#mine'
+    alternate = 'https://example.com:8443/my-sub/key#mine'
     def handle(req):
         path = req.url.path
         if path == '/api/user/mine':
-            return httpx.Response(200, json=record(username='mine', used_traffic=1))
+            return httpx.Response(200, json=record(username='mine', used_traffic=1, subscription_url=primary,
+                subscription_urls={'subadress': primary, 'key-username@8443': alternate}))
         if path.endswith('/info'):
             assert 'authorization' not in req.headers
             return httpx.Response(200, json={'user': {'username': 'mine'}})
@@ -242,9 +263,64 @@ def test_miniapp_shows_matching_qr_only_to_service_owner(client, monkeypatch):
     links = api.get(path, headers=headers)
     assert links.status_code == 200, links.text
     assert 'no-store' in links.headers['cache-control']
-    assert links.json()['subscriptions'][1]['url'].endswith('/sing-box')
-    qr = api.get(path + '?qr=sing-box', headers=headers)
-    assert qr.json()['url'] == links.json()['subscriptions'][1]['url']
-    direct = api.get('/api/miniapp/services/1/link', headers=headers).json()
-    assert direct['happ_url'] == 'happ://add/https://example.com/my-sub/sample@01/first-key/happ'
+    assert links.json()['page'] == primary
+    assert [row['url'] for row in links.json()['subscriptions']] == [primary, alternate]
+    qr = api.get(path + '?qr=key-username%408443', headers=headers)
+    assert qr.json()['url'] == alternate
     assert b64decode(qr.json()['png']).startswith(b'\x89PNG')
+    assert api.get(path + '?qr=v2ray', headers=headers).status_code == 404
+    direct = api.get('/api/miniapp/services/1/link', headers=headers).json()
+    assert direct == {'link': primary, 'happ_url': 'happ://add/' + primary}
+
+    async def saved_link():
+        async with sessions() as session:
+            return (await session.get(ClientService, 1)).sub_link
+    assert asyncio.run(saved_link()) == primary
+
+
+@pytest.mark.asyncio
+async def test_revoke_accepts_rotated_credential_under_panel_stable_alias(monkeypatch, server):
+    alias = '/my-sub/alias'
+    keys = ['old-key', 'new-key']
+    def handle(req):
+        key = keys[0 if req.method == 'GET' else 1]
+        return httpx.Response(200, json=record(used_traffic=1, subscription_url=alias, credential_key=key,
+                                               subscription_urls={'key': f'/my-sub/{key}'}))
+    route_api(monkeypatch, handle)
+    provider = RebeccaService()
+    assert (await provider.revoke_subscription(server, 'sample@01'))['sub_link'] == 'https://public.example:8443' + alias
+    keys[1] = keys[0]
+    with pytest.raises(RuntimeError, match='did not confirm subscription rotation'):
+        await provider.revoke_subscription(server, 'sample@01')
+
+
+@pytest.mark.asyncio
+async def test_telegram_link_and_qr_use_the_same_unchanged_url(monkeypatch, tmp_path):
+    from html.parser import HTMLParser
+    from unittest.mock import AsyncMock
+    from app.bot import service_presenter
+    from app.services import delivery_templates, user_content
+
+    primary = 'https://example.com:8443/private/alias%2Fvalue/?x=%26&name=buyer#mine'
+    captured = []
+    qr = tmp_path / 'qr.png'
+    qr.touch()
+    def make_qr(link, **kwargs):
+        captured.append(link)
+        return qr
+
+    monkeypatch.setattr(service_presenter, 'make_qr_card', make_qr)
+    monkeypatch.setattr(user_content, 'background_bytes', AsyncMock(return_value=None))
+    monkeypatch.setattr(delivery_templates, 'selected_caption', AsyncMock(return_value=None))
+    from app.bot import custom_texts
+    monkeypatch.setattr(custom_texts, 'customize_text', AsyncMock(side_effect=lambda text: text))
+    bot = SimpleNamespace(send_photo=AsyncMock())
+    class Links(HTMLParser):
+        def handle_starttag(self, tag, attrs):
+            if tag == 'a':
+                captured.append(dict(attrs)['href'])
+
+    await service_presenter.send_service_info(bot, 1, 'mine', 'Rebecca plan', 4, 15, primary, server_type='rebecca')
+    bot.send_photo.assert_awaited_once()
+    Links().feed(bot.send_photo.await_args.kwargs['caption'])
+    assert captured == [primary, primary]

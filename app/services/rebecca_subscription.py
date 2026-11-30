@@ -1,69 +1,48 @@
-"""Rebecca serves explicit client formats as suffixes on its subscription URL."""
-from urllib.parse import urljoin, urlsplit, urlunsplit
-
-FORMATS = {
-    'v2ray': 'V2Ray / Base64',
-    'clash-meta': 'Mihomo / Clash Meta',
-    'clash': 'Clash YAML',
-    'sing-box': 'sing-box JSON',
-    'xray-json': 'Xray JSON',
-    'v2ray-json': 'V2Ray JSON',
-    'happ': 'Happ',
-    'outline': 'Outline',
-    'shadowrocket': 'Shadowrocket',
-    'v2raytun': 'v2rayTun',
-    'throne': 'Throne',
-    'karing': 'Karing',
-    'hiddify': 'Hiddify',
-    'clash-mi': 'Clash Mi',
-    'incy': 'Incy',
-    'passwall': 'PassWall',
-    'nekobox': 'NekoBox',
-}
-DEFAULT_FORMATS = ['v2ray', 'clash-meta', 'sing-box', 'xray-json']
-
-
-def parse_formats(value=None):
-    if value is None:
-        return DEFAULT_FORMATS.copy()
-    rows = value.split(',') if isinstance(value, str) else value
-    if not isinstance(rows, (tuple, list)):
-        raise ValueError('Invalid Rebecca subscription formats.')
-    selected = list(dict.fromkeys(str(row).strip() for row in rows if str(row).strip()))
-    if not selected or any(row not in FORMATS for row in selected):
-        raise ValueError('Choose at least one supported Rebecca subscription format.')
-    return selected
+"""Keep Rebecca's panel-issued subscription addresses intact."""
+from urllib.parse import urlsplit, urlunsplit
 
 
 def absolute_link(server, value):
-    value = str(value or '').strip()
-    if not value:
+    if not isinstance(value, str) or not value.strip():
         return ''
-    if any(c.isspace() for c in value) or '\\' in value or value.startswith('//'):
+    link = value.strip()
+    if '\\' in link or link.startswith('//') or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in link):
         raise ValueError('Rebecca returned an invalid subscription URL.')
-    base = getattr(server, 'subscription_url', None) or server.panel_url
-    base_parts = urlsplit(base)
-    origin = urlunsplit((base_parts.scheme, base_parts.netloc, '', '', ''))
-    link = urljoin(origin + '/', value)
+    if link.startswith('/'):
+        base = getattr(server, 'subscription_url', None) or server.panel_url
+        origin = urlsplit(base)
+        link = urlunsplit((origin.scheme, origin.netloc, '', '', '')) + link
     parts = urlsplit(link)
     if parts.scheme not in {'http', 'https'} or not parts.hostname or parts.username or parts.password:
         raise ValueError('Rebecca returned an invalid subscription URL.')
+    parts.port
     return link
 
 
-def subscription_links(server, link, *, canonical=False, formats=None):
-    if not link:
-        return []
-    parts = urlsplit(absolute_link(server, link))
-    path = parts.path.rstrip('/')
-    if not canonical and path.rsplit('/', 1)[-1] in FORMATS:
-        path = path.rsplit('/', 1)[0]
-    formats = (server.meta or {}).get('rebecca_subscription_formats') if formats is None else formats
-    return [
-        {'format': fmt, 'label': FORMATS[fmt],
-         'url': urlunsplit((parts.scheme, parts.netloc, f'{path}/{fmt}', parts.query, parts.fragment))}
-        for fmt in parse_formats(formats)
-    ]
+def subscription_links(server, data):
+    """Read the primary address and any alternatives supplied by the panel."""
+    alternatives = data.get('subscription_urls')
+    if not isinstance(alternatives, dict):
+        alternatives = {}
+    primary = absolute_link(server, data.get('subscription_url')) or absolute_link(server, alternatives.get('primary'))
+    rows = [{'format': 'primary', 'label': 'Rebecca', 'url': primary}] if primary else []
+    seen = {primary}
+    labels = {'key': 'Key', 'username-key': 'Username + Key', 'key-username': 'Key + Username',
+              'subadress': 'Subscription alias', 'token': 'Token'}
+    for key, raw in alternatives.items():
+        if key == 'primary':
+            continue
+        try:
+            url = absolute_link(server, raw)
+        except ValueError:
+            continue
+        if not url or url in seen:
+            continue
+        seen.add(url)
+        kind, separator, port = key.partition('@')
+        label = labels.get(kind, kind) + (f' ({port})' if separator else '')
+        rows.append({'format': key, 'label': label, 'url': url})
+    return primary, rows
 
 
 def profile_links(data):

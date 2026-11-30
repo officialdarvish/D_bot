@@ -3089,10 +3089,9 @@ async def servers(request: Request, _: str = Depends(_auth_user)):
         cards.append(f'''<div class="card server-card"><div class="server-glow"></div><div class="headrow"><h3><span class="service-dot" style="background:{e(m.get('badge_color') or ('#f97316' if sv.server_type == 'mikrotik' else '#2563eb'))}"></span> {e(m.get('display_name') or sv.name)} <small class="muted">{e(m.get('badge_label') or ('MikroTik / OpenVPN' if sv.server_type == 'mikrotik' else 'V2Ray'))}</small></h3><span class="badge status" data-fa="Online" data-en="Online">Online</span></div><div class="server-meta"><div><span>Panel</span><b>{e(sv.server_type)}</b></div><div><span>Users</span><b>{counts.get(sv.id,0)}</b></div><div><span>Inbound</span><b>{len(inbs)}</b></div><div><span>Status</span><b>ON</b></div></div><div class="kvs"><div class="kv"><span>Server name</span><b>{e(sv.name)}</b></div><div class="kv"><span>Panel type</span><b>{e(sv.server_type)}</b></div><div class="kv"><span>Usage</span><b>Public sales / Resellers</b></div><div class="kv"><span>Users</span><b>{counts.get(sv.id,0)}</b></div><div class="kv"><span>Inbound</span><b>{len(inbs)}</b></div></div><div class="rowactions"><a data-action="1" class="btn success" href="/admin/servers/{sv.id}/refresh">Refresh</a><button class="btn" onclick="openModal('srvEdit{sv.id}')">Edit</button><a data-action="1" class="btn {'danger' if sv.is_active else 'success'}" href="/admin/toggle/servers/{sv.id}">{'Deactivate' if sv.is_active else 'Activate'}</a><a data-action="1" class="btn" href="/admin/servers/{sv.id}/duplicate">Duplicate</a><button class="btn danger" onclick="askDelete('/admin/servers/{sv.id}/delete')">Delete</button></div></div>{modal('srvEdit'+str(sv.id),'Edit Server','Edit Server',edit)}''')
     return layout('Servers','Servers','<div class="headrow"><h2>Servers</h2><button class="btn primary" onclick="openModal(\'srvAdd\')">+ Add Server</button></div>'+modal('srvAdd','Add Server','Add Server',add_form)+'<div class="gridcards">'+''.join(cards)+'</div>','/admin/servers', request=request)
 
-async def _rebecca_settings(server, panel_url, panel_path, subscription_url, token, formats, default_id):
+async def _rebecca_settings(server, panel_url, panel_path, subscription_url, token, default_id):
     from app.services.rebecca_service import RebeccaService, api_key, panel_parts
     from app.services.pasarguard_service import validate_subscription_base
-    from app.services.rebecca_subscription import parse_formats
 
     origin, prefix, full = panel_parts(panel_url, panel_path)
     server.panel_url = full
@@ -3103,7 +3102,6 @@ async def _rebecca_settings(server, panel_url, panel_path, subscription_url, tok
     if default_id is None:
         default_id = int(meta.get('rebecca_default_service_id') or 0)
     server.meta = {**meta, 'panel_base_url': origin, 'panel_path': prefix,
-        'rebecca_subscription_formats': parse_formats(formats if formats is not None else meta.get('rebecca_subscription_formats')),
         'rebecca_default_service_id': default_id}
     probe = await RebeccaService().probe_server(server)
     if not probe['ok']:
@@ -3121,7 +3119,7 @@ async def server_test(request: Request, server_type:str=Form('xui'), panel_url:s
         try:
             candidate = Server(name='Rebecca probe', server_type='rebecca', username='api-token',
                                password_encrypted=encrypt_text(validate_rebecca_key(api_key)), meta={})
-            probe = await _rebecca_settings(candidate, panel_url, panel_path, '', '', None, 0)
+            probe = await _rebecca_settings(candidate, panel_url, panel_path, '', '', 0)
         except Exception as exc:
             return fail(request, str(exc), 400)
         return JSONResponse({'ok': True, 'message': 'Rebecca connected',
@@ -3363,7 +3361,7 @@ async def custom_panel_edit(request: Request, sid: int, panel_url: str = Form(..
 
 
 @router.post('/admin/servers/add')
-async def server_add(request: Request, server_type:str=Form('xui'), scope:str=Form('public'), name:str=Form(''), display_name:str=Form(''), panel_url:str=Form(...), panel_path:str=Form('/'), subscription_url:str=Form(''), username:str=Form(''), password:str=Form(''), api_key:str=Form(''), router_name:str=Form(''), default_protocol:str=Form('openvpn'), openvpn_profile_id:int=Form(0), l2tp_server:str=Form(''), l2tp_ipsec_secret:str=Form(''), badge_color:str=Form(''), badge_label:str=Form(''), badge_emoji:str=Form(''), reseller_billing_modes:str|None=Form(None), reseller_payg_rate_irt:int=Form(0), nx_subscription_formats:str|None=Form(None), rebecca_subscription_formats:str|None=Form(None), rebecca_default_service_id:int|None=Form(None), _: str = Depends(_auth_user)):
+async def server_add(request: Request, server_type:str=Form('xui'), scope:str=Form('public'), name:str=Form(''), display_name:str=Form(''), panel_url:str=Form(...), panel_path:str=Form('/'), subscription_url:str=Form(''), username:str=Form(''), password:str=Form(''), api_key:str=Form(''), router_name:str=Form(''), default_protocol:str=Form('openvpn'), openvpn_profile_id:int=Form(0), l2tp_server:str=Form(''), l2tp_ipsec_secret:str=Form(''), badge_color:str=Form(''), badge_label:str=Form(''), badge_emoji:str=Form(''), reseller_billing_modes:str|None=Form(None), reseller_payg_rate_irt:int=Form(0), nx_subscription_formats:str|None=Form(None), rebecca_default_service_id:int|None=Form(None), _: str = Depends(_auth_user)):
     from app.services.reseller_billing import validate_policy
     try: billing_policy = validate_policy(reseller_billing_modes or 'volume', reseller_payg_rate_irt, server_type)
     except ValueError as exc: return fail(request, str(exc))
@@ -3382,7 +3380,7 @@ async def server_add(request: Request, server_type:str=Form('xui'), scope:str=Fo
                           'badge_label': badge_label or 'Rebecca', 'badge_color': badge_color or '#2563eb',
                           'badge_emoji': badge_emoji or '🔵'})
                 await _rebecca_settings(candidate, panel_url, panel_path, subscription_url, '',
-                                        rebecca_subscription_formats, rebecca_default_service_id)
+                                        rebecca_default_service_id)
                 await add_shared_connection(s, candidate)
             except Exception as exc:
                 return fail(request, str(exc), 400)
@@ -3525,7 +3523,7 @@ async def server_add(request: Request, server_type:str=Form('xui'), scope:str=Fo
             return fail(request, 'Server saved, but panel test/inbound sync failed. Check server logs.')
     return ok(request, '/admin/servers', f'Server added and {len(new_ids)} inbound(s) synchronized')
 @router.post('/admin/servers/{sid}/edit')
-async def server_edit(request: Request, sid:int, name:str=Form(...), scope:str=Form('public'), display_name:str=Form(''), panel_url:str=Form(...), panel_path:str=Form('/'), subscription_url:str=Form(''), username:str=Form(''), password:str=Form(''), api_key:str=Form(''), router_name:str=Form(''), default_protocol:str=Form('openvpn'), openvpn_profile_id:int=Form(0), l2tp_server:str=Form(''), l2tp_ipsec_secret:str=Form(''), badge_color:str=Form(''), badge_label:str=Form(''), badge_emoji:str=Form(''), reseller_billing_modes:str|None=Form(None), reseller_payg_rate_irt:int=Form(0), nx_subscription_formats:str|None=Form(None), rebecca_subscription_formats:str|None=Form(None), rebecca_default_service_id:int|None=Form(None), _: str = Depends(_auth_user)):
+async def server_edit(request: Request, sid:int, name:str=Form(...), scope:str=Form('public'), display_name:str=Form(''), panel_url:str=Form(...), panel_path:str=Form('/'), subscription_url:str=Form(''), username:str=Form(''), password:str=Form(''), api_key:str=Form(''), router_name:str=Form(''), default_protocol:str=Form('openvpn'), openvpn_profile_id:int=Form(0), l2tp_server:str=Form(''), l2tp_ipsec_secret:str=Form(''), badge_color:str=Form(''), badge_label:str=Form(''), badge_emoji:str=Form(''), reseller_billing_modes:str|None=Form(None), reseller_payg_rate_irt:int=Form(0), nx_subscription_formats:str|None=Form(None), rebecca_default_service_id:int|None=Form(None), _: str = Depends(_auth_user)):
     async with SessionLocal() as s:
         srv=await s.get(Server,sid)
         if not srv: raise HTTPException(404)
@@ -3538,7 +3536,7 @@ async def server_edit(request: Request, sid:int, name:str=Form(...), scope:str=F
         if srv.server_type == 'rebecca':
             try:
                 await _rebecca_settings(srv, panel_url, panel_path, subscription_url, api_key,
-                                        rebecca_subscription_formats, rebecca_default_service_id)
+                                        rebecca_default_service_id)
                 srv.name = name or srv.name
                 srv.meta = {**srv.meta, 'scope': scope if scope in {'public', 'reseller', 'all'} else 'public',
                     'display_name': display_name or srv.name, 'badge_label': badge_label or 'Rebecca',
@@ -6224,7 +6222,6 @@ def srv_json(sv):
         'panel_base_url': m.get('panel_base_url') or '', 'panel_path': m.get('panel_path') or '/',
         'subscription_url': sv.subscription_url,
         'nx_subscription_formats': m.get('nx_subscription_formats') or ['v2ray'],
-        'rebecca_subscription_formats': m.get('rebecca_subscription_formats'),
         'rebecca_default_service_id': m.get('rebecca_default_service_id') or 0,
         'username': (m.get('auth_username') or sv.username) if sv.server_type == 'mikrotik' else sv.username,
         'auth_username': m.get('auth_username') or '',

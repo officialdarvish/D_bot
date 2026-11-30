@@ -8,7 +8,7 @@ import httpx
 
 from app.core.security import decrypt_text
 from app.services.pasarguard_service import PasarGuardCreateUnconfirmed, PasarGuardUsernameConflict
-from app.services.rebecca_subscription import absolute_link, profile_links, subscription_links
+from app.services.rebecca_subscription import profile_links, subscription_links
 from app.services.traffic_units import gb_to_bytes
 
 
@@ -128,16 +128,8 @@ class RebeccaService:
         required = {'username', 'used_traffic', 'data_limit', 'expire', 'status', 'service_id'}
         if not required.issubset(data) or data['used_traffic'] is None:
             raise RuntimeError('Incomplete Rebecca user data. Check API permissions.')
-        alternatives = data.get('subscription_urls') or {}
-        primary = data.get('subscription_url') or alternatives.get('primary') or ''
-        # Subadress aliases survive revoke_sub. Use a revocable credential link
-        # when the panel prefers that stable alias.
-        if primary and primary == alternatives.get('subadress'):
-            primary = alternatives.get('username-key') or alternatives.get('key') or primary
-        primary = absolute_link(server, primary)
-        links = subscription_links(server, primary, canonical=True)
-        return {**data, 'subscription_url': links[0]['url'] if links else '',
-                'sub_link': links[0]['url'] if links else '', 'subscription_links': links,
+        primary, links = subscription_links(server, data)
+        return {**data, 'subscription_url': primary, 'sub_link': primary, 'subscription_links': links,
                 'subscription_page': primary, 'connection_links': profile_links(data),
                 'used_traffic': int(data['used_traffic']), 'used_bytes': int(data['used_traffic']),
                 'enabled': data['status'] == 'active', 'data_limit': int(data['data_limit'] or 0),
@@ -301,7 +293,15 @@ class RebeccaService:
         old = await self._existing(server, username)
         data = await self._request(server, 'POST', username_path(username) + '/revoke_sub')
         result = self.normalize(server, data) if 'data_limit' in data else await self._existing(server, username)
-        if (result['username'] != username or not result['sub_link'] or result['sub_link'] == old['sub_link']
-                or (old.get('credential_key') and result.get('credential_key') == old['credential_key'])):
+        old_key, new_key = old.get('credential_key'), result.get('credential_key')
+        if old_key and new_key:
+            rotated = old_key != new_key
+        else:
+            # Rebecca's preferred subscription alias can remain stable after key rotation.
+            old_urls = old.get('subscription_urls') or {}
+            new_urls = result.get('subscription_urls') or {}
+            old_link, new_link = old_urls.get('key'), new_urls.get('key')
+            rotated = old_link != new_link if old_link and new_link else old['sub_link'] != result['sub_link']
+        if result['username'] != username or not result['sub_link'] or not rotated:
             raise RuntimeError('Rebecca did not confirm subscription rotation.')
         return result

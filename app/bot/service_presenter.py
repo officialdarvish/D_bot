@@ -166,6 +166,10 @@ def happ_guide_text(sub_link: str) -> str:
     )
 
 
+def _rebecca_subscription_line(link: str) -> str:
+    return f'\n\n🔗 <a href="{escape(link)}">باز کردن لینک اشتراک Rebecca</a>'
+
+
 def build_service_caption(*, username: str, title: str, volume_gb, duration_days, sub_link: str | None, is_test: bool = False, server_type: str = 'xui', password: str | None = None, l2tp_server: str | None = None, l2tp_ipsec_secret: str | None = None) -> str:
     volume_label = _format_gb(volume_gb)
     duration_label = duration_days
@@ -186,7 +190,7 @@ def build_service_caption(*, username: str, title: str, volume_gb, duration_days
             l2tp_ipsec_secret=(l2tp_ipsec_secret or 'CHANGE_ME_IPSEC_SECRET').strip(),
         )
 
-    if sub_link:
+    if sub_link and (server_type or '').lower() != 'rebecca':
         template = TEST_SERVICE_CARD_XUI_TEXT if is_test else SERVICE_CARD_XUI_TEXT
         return template.format(
             username=username,
@@ -197,18 +201,23 @@ def build_service_caption(*, username: str, title: str, volume_gb, duration_days
         )
 
     template = TEST_SERVICE_CARD_BASIC_TEXT if is_test else SERVICE_CARD_BASIC_TEXT
-    return template.format(
+    caption = template.format(
         username=username,
         title=title,
         volume_gb=volume_label,
         duration_days=duration_label,
     )
+    if sub_link and (server_type or '').lower() == 'rebecca':
+        caption += _rebecca_subscription_line(sub_link)
+    return caption
 
 
 async def build_delivery_caption(**values) -> str:
     from app.services.delivery_templates import selected_caption
     selected = await selected_caption(**values)
     if selected is not None:
+        if (values.get('server_type') or '').lower() == 'rebecca' and values.get('sub_link'):
+            return type(selected)(selected + _rebecca_subscription_line(values['sub_link']))
         return selected
     # Resolve Custom overrides before QR caption sizing/splitting, including trials.
     # All callers (also background Mini App delivery) use the saved text even when
@@ -280,12 +289,9 @@ async def send_service_info(
                     svc.sub_link = sub_link
                     await db.commit()
     formatted_links = []
-    if (server_type or '').lower() in {'nx', 'rebecca'}:
+    if (server_type or '').lower() == 'nx':
         from types import SimpleNamespace
-        if server_type == 'rebecca':
-            from app.services.rebecca_subscription import subscription_links
-        else:
-            from app.services.nx_subscription import subscription_links
+        from app.services.nx_subscription import subscription_links
         subscription_server = SimpleNamespace(meta={}, panel_url="")
         if service_id:
             from app.database.session import SessionLocal
@@ -335,7 +341,7 @@ async def send_service_info(
     if sub_link and (server_type or '').lower() != 'mikrotik':
         from app.services.user_content import background_bytes
         artwork = await background_bytes()
-        deliveries = formatted_links or [{'url': sub_link, 'label': 'VPN'}]
+        deliveries = formatted_links or [{'url': sub_link, 'label': 'Rebecca' if server_type == 'rebecca' else 'VPN'}]
         for index, delivery in enumerate(deliveries):
             delivery_caption = caption
             if formatted_links:

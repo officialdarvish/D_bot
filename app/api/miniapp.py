@@ -248,11 +248,7 @@ async def subscription(user, sid, *, reseller=False, with_happ=False):
         if not link.startswith(('https://', 'http://', 'happ://crypt5/')):
             raise HTTPException(409, 'لینک اشتراک آماده نیست؛ دریافت کانفیگ را در ربات ادامه دهید.')
         if with_happ:
-            happ_link = link
-            if server and server.server_type == 'rebecca':
-                from app.services.rebecca_subscription import subscription_links
-                happ_link = subscription_links(server, link, formats=['happ'])[0]['url']
-            return {'link': link, 'happ_url': happ_link if happ_link.startswith('happ://') else 'happ://add/' + happ_link}
+            return {'link': link, 'happ_url': link if link.startswith('happ://') else 'happ://add/' + link}
         return link
 
 

@@ -368,11 +368,8 @@ def service_detail_text(svc, plan, server_type: str = 'xui', server=None, hwid_s
             f'├ server : {l2tp_server}',
             f'╰ private key : {private_key}',
         ]
-    elif (server_type or '').lower() in {'nx', 'rebecca'} and server and svc.sub_link:
-        if server_type == 'rebecca':
-            from app.services.rebecca_subscription import subscription_links
-        else:
-            from app.services.nx_subscription import subscription_links
+    elif (server_type or '').lower() == 'nx' and server and svc.sub_link:
+        from app.services.nx_subscription import subscription_links
         for row in subscription_links(server, svc.sub_link):
             lines += ['📲 '+row['label'], row['url']]
     else:

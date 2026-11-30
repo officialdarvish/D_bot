@@ -116,7 +116,7 @@ type DashboardApi = {
 
 type ResourceMetric = { title: string; value: string; detail: string; percent: number; icon: string; cls: string };
 type UserItem = { id: number; telegram_id: number; username?: string; full_name?: string; wallet_total: number; purchases: number; referral_code?: string; joined_at?: string; is_blocked?: boolean; is_reseller?: boolean };
-type ServerItem = { rebecca_subscription_formats?: string[]; rebecca_default_service_id?: number; nx_subscription_formats?: string[]; reseller_billing_modes?: string[]; reseller_payg_rate_irt?: number; id: number; name: string; display_name?: string; server_type: string; server_type_label?: string; panel_url: string; panel_base_url?: string; panel_path?: string; subscription_url?: string; username: string; auth_username?: string; scope?: string; inbound_ids?: unknown[]; inbounds?: { id: number; remark?: string; protocol?: string; enable?: boolean }[]; client_groups?: { name: string; client_count?: number | null }[]; last_inbound_sync_at?: string; is_active: boolean; user_count?: number; router_name?: string; router_host?: string; router_port?: string | number; router_online?: boolean; router_identity?: string; router_version?: string; router_uptime?: string; router_secrets?: number; router_active?: number; router_error?: string; last_router_sync_at?: string; default_protocol?: string; openvpn_profile_id?: number; l2tp_server?: string; l2tp_ipsec_secret?: string; badge_color?: string; badge_emoji?: string; badge_label?: string; pasarguard_role_name?: string; pasarguard_restricted?: boolean; pasarguard_group_source?: string; pasarguard_group_ids?: number[]; pasarguard_require_template?: boolean; pasarguard_capabilities?: Record<string, any>; pasarguard_limits?: Record<string, any>; pasarguard_warnings?: string[] };
+type ServerItem = { rebecca_default_service_id?: number; nx_subscription_formats?: string[]; reseller_billing_modes?: string[]; reseller_payg_rate_irt?: number; id: number; name: string; display_name?: string; server_type: string; server_type_label?: string; panel_url: string; panel_base_url?: string; panel_path?: string; subscription_url?: string; username: string; auth_username?: string; scope?: string; inbound_ids?: unknown[]; inbounds?: { id: number; remark?: string; protocol?: string; enable?: boolean }[]; client_groups?: { name: string; client_count?: number | null }[]; last_inbound_sync_at?: string; is_active: boolean; user_count?: number; router_name?: string; router_host?: string; router_port?: string | number; router_online?: boolean; router_identity?: string; router_version?: string; router_uptime?: string; router_secrets?: number; router_active?: number; router_error?: string; last_router_sync_at?: string; default_protocol?: string; openvpn_profile_id?: number; l2tp_server?: string; l2tp_ipsec_secret?: string; badge_color?: string; badge_emoji?: string; badge_label?: string; pasarguard_role_name?: string; pasarguard_restricted?: boolean; pasarguard_group_source?: string; pasarguard_group_ids?: number[]; pasarguard_require_template?: boolean; pasarguard_capabilities?: Record<string, any>; pasarguard_limits?: Record<string, any>; pasarguard_warnings?: string[] };
 type CategoryItem = { service_type_key?: string; service_type_name?: string; id: number; name: string; server_id?: number | null; server_ids?: number[]; server_names?: string[]; is_active?: boolean; bot_visibility?: { status: string; detail: string; providers: string[]; provider_labels: string[]; active_public_server_ids: number[]; inactive_public_server_ids: number[] } };
 type PlanItem = { custom_tariff?:Record<string,number|boolean>; id: number; title: string; volume_gb: number; duration_days: number; price_irt: number; pricing_currency?: 'IRT' | 'USD'; price_usd?: string; category_id?: number; server_id?: number; inbound_ids?: unknown[]; inbound_mode?: 'automatic' | 'manual'; group_name?: string; hwid_limit?: number; happ_encrypted_sub?: boolean; is_active: boolean; is_unlimited?: boolean };
 type ServerGroupsApi = { ok: boolean; items: { server_id: number; groups: { name: string; client_count?: number | null }[]; error?: string }[] };
@@ -2119,8 +2119,6 @@ function serverOptions(items: ServerItem[]) { return [{ value: 0, label: 'Select
 function categoryOptions(items: CategoryItem[]) { return [{ value: 0, label: 'Select category' }, ...items.map((c) => ({ value: c.id, label: `${c.name}${c.server_names?.length ? ` (${c.server_names.join(', ')})` : (c.server_id ? ` (Server #${c.server_id})` : '')}` }))]; }
 function commonScopeOptions() { return [{ value: 'public', label: 'Public sales' }, { value: 'reseller', label: 'Reseller sales' }, {value:'all',label:'Public + Reseller'}]; }
 
-const rebeccaDefaultFormats = ["v2ray", "clash-meta", "sing-box", "xray-json"];
-const rebeccaFormatOptions = [{"value": "v2ray", "label": "V2Ray / Base64"}, {"value": "clash-meta", "label": "Mihomo / Clash Meta"}, {"value": "clash", "label": "Clash YAML"}, {"value": "sing-box", "label": "sing-box JSON"}, {"value": "xray-json", "label": "Xray JSON"}, {"value": "v2ray-json", "label": "V2Ray JSON"}, {"value": "happ", "label": "Happ"}, {"value": "outline", "label": "Outline"}, {"value": "shadowrocket", "label": "Shadowrocket"}, {"value": "v2raytun", "label": "v2rayTun"}, {"value": "throne", "label": "Throne"}, {"value": "karing", "label": "Karing"}, {"value": "hiddify", "label": "Hiddify"}, {"value": "clash-mi", "label": "Clash Mi"}, {"value": "incy", "label": "Incy"}, {"value": "passwall", "label": "PassWall"}, {"value": "nekobox", "label": "NekoBox"}];
 
 function serverForm(s?: ServerItem): ModalForm {
   const isCustom = s?.server_type === 'mikrotik';
@@ -2135,7 +2133,6 @@ function serverForm(s?: ServerItem): ModalForm {
     panel_path: (isCustom || s.server_type === 'pasarguard') ? '/' : (s.panel_path || '/'),
     subscription_url: isCustom ? '' : (s.subscription_url || ''),
     nx_subscription_formats: s.nx_subscription_formats || ['v2ray'],
-    rebecca_subscription_formats: s.rebecca_subscription_formats || rebeccaDefaultFormats,
     rebecca_default_service_id: s.rebecca_default_service_id || 0,
     username: isCustom ? (s.auth_username || '') : (s.username || ''),
     name: isCustom ? (s.name || 'custom-panel') : (s.name || ''),
@@ -2156,7 +2153,6 @@ function serverForm(s?: ServerItem): ModalForm {
     panel_path: '/',
     subscription_url: '',
     nx_subscription_formats: ['v2ray'],
-    rebecca_subscription_formats: rebeccaDefaultFormats,
     rebecca_default_service_id: 0,
     username: '',
     password: '',
@@ -2192,7 +2188,6 @@ function serverForm(s?: ServerItem): ModalForm {
       {name:'nx_subscription_formats',label:'NX subscription formats (each selected format gets its own link and QR)',type:'checkbox-group',full:true,options:[{value:'v2ray',label:'V2Ray / Base64 (v2rayN, v2rayNG, Happ)'},{value:'clash',label:'Clash / mihomo YAML'},{value:'singbox',label:'sing-box JSON (Hiddify, Karing)'},{value:'xray',label:'Xray JSON'},{value:'plain',label:'Plain share links'}],showWhen:{name:'server_type',value:'nx'}},
       { name: 'subscription_url', label: 'Rebecca public subscription origin (optional)', full: true, placeholder: 'https://sub.example.com', showWhen: { name: 'server_type', value: 'rebecca' } },
       { name: 'rebecca_default_service_id', label: 'Default Rebecca Service ID (0 = auto if only one)', full: true, type: 'number', min: 0, showWhen: { name: 'server_type', value: 'rebecca' } },
-      { name: 'rebecca_subscription_formats', label: 'Rebecca subscription formats and QR codes', full: true, type: 'checkbox-group', required: true, options: rebeccaFormatOptions, showWhen: { name: 'server_type', value: 'rebecca' } },
       { name: 'api_key', label: 'Rebecca personal API key', type: 'password', full: true, required: !s, placeholder: s ? 'Leave blank to keep the existing key' : 'My Account → API Keys (rk_…)', showWhen: { name: 'server_type', value: 'rebecca' } },
       { name: 'username', label: 'Username', required: false, showWhen: { name: 'server_type', values: ['xui','nx','pasarguard','mikrotik'] } },
       { name: 'password', label: s ? 'New password / login password' : 'Password / login password', type: 'password', required: false, showWhen: { name: 'server_type', values: ['xui','nx','pasarguard','mikrotik'] } },

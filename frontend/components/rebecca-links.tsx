@@ -6,9 +6,10 @@ import { useMiniAppCopy } from '@/lib/miniapp-copy';
 type Link = { id: string; label: string; format: string; url: string };
 type LinkList = { subscriptions: Link[]; configs: Link[]; page: string };
 
-export function RebeccaLinks({serviceId, api}: {
+export function RebeccaLinks({serviceId, api, openLink}: {
   serviceId: number;
   api: <T,>(path: string, body?: unknown) => Promise<T>;
+  openLink: (url: string) => void;
 }) {
   const [links, setLinks] = useState<LinkList>();
   const [qr, setQr] = useState<{ label: string; png: string }>();
@@ -40,6 +41,8 @@ export function RebeccaLinks({serviceId, api}: {
       setLinks(previous => previous && ({
         ...previous,
         subscriptions: previous.subscriptions.map(row => row.id === link.id ? {...row, url} : row),
+        configs: previous.configs.map(row => row.id === link.id ? {...row, url} : row),
+        page: link.id === 'primary' ? url : previous.page,
       }));
     } catch (error) {
       setStatus((error as Error).message);
@@ -64,7 +67,9 @@ export function RebeccaLinks({serviceId, api}: {
       <div className="ma-grid">
         <button className="ma-secondary" onClick={() => void copy(link)}>{text('profiles.button.rebecca_copy')}</button>
         <button className="ma-secondary" disabled={busy} onClick={() => void showQr(link)}>QR</button>
-        {link.format === 'file' && <a className="ma-secondary" href={link.url} target="_blank" rel="noreferrer">{text('profiles.button.rebecca_download')}</a>}
+        {link.format === 'file' && <button className="ma-secondary" onClick={() => openLink(link.url)}>{text('profiles.button.rebecca_download')}</button>}
+        {link.id !== 'primary' && !link.id.startsWith('config-') &&
+          <button className="ma-secondary" onClick={() => openLink(link.url)}>{text('profiles.button.rebecca_page')}</button>}
       </div>
     </div>;
   }
@@ -73,7 +78,7 @@ export function RebeccaLinks({serviceId, api}: {
     <button className="ma-secondary" disabled={busy} onClick={() => void load()}>{busy ? text('profiles.button.rebecca_loading') : text('profiles.button.rebecca_links')}</button>
     {status && <p role="status">{status}</p>}
     {qr && <figure><img src={`data:image/png;base64,${qr.png}`} width={200} height={200} alt={`${qr.label} QR`} /><figcaption>{qr.label}</figcaption></figure>}
-    {links?.page && <a className="ma-secondary" href={links.page} target="_blank" rel="noreferrer">{text('profiles.button.rebecca_page')}</a>}
+    {links?.page && <button className="ma-secondary" onClick={() => openLink(links.page)}>{text('profiles.button.rebecca_page')}</button>}
     {links?.subscriptions.map(renderLink)}
     {!!links?.configs.length && <h3>{text('profiles.text.rebecca_configs')}</h3>}
     {links?.configs.map(renderLink)}
