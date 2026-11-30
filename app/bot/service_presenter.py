@@ -167,7 +167,8 @@ def happ_guide_text(sub_link: str) -> str:
 
 
 def _rebecca_subscription_line(link: str) -> str:
-    return f'\n\n🔗 <a href="{escape(link)}">باز کردن لینک اشتراک Rebecca</a>'
+    url = escape(link)
+    return f'\n\n<a href="{url}">{url}</a>'
 
 
 def build_service_caption(*, username: str, title: str, volume_gb, duration_days, sub_link: str | None, is_test: bool = False, server_type: str = 'xui', password: str | None = None, l2tp_server: str | None = None, l2tp_ipsec_secret: str | None = None) -> str:

@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "version": "1.5.0",
-  "build": 4,
+  "build": 5,
   "channel": "main",
   "notes": {
-    "en": "Rebecca links and QR codes use the original subscription addresses returned by the panel.",
-    "fa": "ارسال لینک و کد QR بر اساس آدرس اصلی اشتراک صادرشده توسط پنل Rebecca"
+    "en": "Telegram displays the original Rebecca subscription URL as the clickable link text.",
+    "fa": "نمایش خود آدرس اشتراک Rebecca به‌صورت قابل کلیک در پیام تلگرام"
   }
 }

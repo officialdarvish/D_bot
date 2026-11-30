@@ -299,6 +299,7 @@ async def test_telegram_link_and_qr_use_the_same_unchanged_url(monkeypatch, tmp_
     from html.parser import HTMLParser
     from unittest.mock import AsyncMock
     from app.bot import service_presenter
+    from app.bot.config_delivery import plain_html
     from app.services import delivery_templates, user_content
 
     primary = 'https://example.com:8443/private/alias%2Fvalue/?x=%26&name=buyer#mine'
@@ -322,5 +323,7 @@ async def test_telegram_link_and_qr_use_the_same_unchanged_url(monkeypatch, tmp_
 
     await service_presenter.send_service_info(bot, 1, 'mine', 'Rebecca plan', 4, 15, primary, server_type='rebecca')
     bot.send_photo.assert_awaited_once()
-    Links().feed(bot.send_photo.await_args.kwargs['caption'])
+    caption = bot.send_photo.await_args.kwargs['caption']
+    Links().feed(caption)
     assert captured == [primary, primary]
+    assert plain_html(caption).splitlines()[-1] == primary
