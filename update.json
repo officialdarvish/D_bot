@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "version": "1.5.0",
-  "build": 6,
+  "build": 7,
   "channel": "main",
   "notes": {
-    "en": "Unified admin panel styles and responsive layouts, with lighter initial loading and fewer background requests.",
-    "fa": "یکپارچگی ظاهر وب‌پنل، بهبود چیدمان موبایل و کاهش حجم بارگذاری و درخواست‌های پس‌زمینه"
+    "en": "A unified glass theme for the D Bot web panel, with updated dashboard charts, sign-in screens, and mobile dialogs.",
+    "fa": "تم شیشه‌ای یکپارچهٔ وب‌پنل D Bot همراه با طراحی تازهٔ نمودارهای داشبورد، صفحات ورود و پنجره‌های موبایل"
   }
 }

@@ -1694,9 +1694,6 @@ body.sidebar-open { overflow: hidden; }
   overflow: hidden;
   isolation: isolate;
   color: var(--dbot-text);
-  background:
-    radial-gradient(ellipse at 50% 15%, #203958 0%, transparent 62%),
-    #0a1422;
 }
 
 .dbot-topbar {

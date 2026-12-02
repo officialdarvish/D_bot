@@ -2,4 +2,4 @@
 2:I[31204,["6760","static/chunks/app/miniapp/layout-cb8c5249111c6e29.js"],""]
 3:I[84472,[],""]
 4:I[60046,[],""]
-0:{"rsc":["$","$1","c",{"children":[null,[["$","$L2",null,{"src":"https://telegram.org/js/telegram-web-app.js","strategy":"beforeInteractive"}],["$","$L3",null,{"parallelRouterKey":"children","template":["$","$L4",null,{}]}]]]}],"isPartial":false,"staleTime":300,"varyParams":null,"buildId":"sniMzs738ZRofJq7j93bE"}
+0:{"rsc":["$","$1","c",{"children":[null,[["$","$L2",null,{"src":"https://telegram.org/js/telegram-web-app.js","strategy":"beforeInteractive"}],["$","$L3",null,{"parallelRouterKey":"children","template":["$","$L4",null,{}]}]]]}],"isPartial":false,"staleTime":300,"varyParams":null,"buildId":"Sck_PKIwj6pegjFrEIUlv"}

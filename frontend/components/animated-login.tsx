@@ -3,6 +3,7 @@
 import { useState, type FormEvent } from 'react';
 import { ArrowLeft, Bot, Eye, EyeOff, LockKeyhole, UserRound } from 'lucide-react';
 import { LanguageSwitch } from '@/lib/ui-language';
+import './admin-workspace.css';
 
 type LoginNotice = { kind: 'error' | 'info'; text: string } | null;
 
