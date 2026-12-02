@@ -10,15 +10,13 @@ import { DiskCleanup } from '@/components/disk-cleanup';
 import { ResellerOnboardingSettings } from '@/components/reseller-onboarding-settings';
 import { ErrorLogSettings } from '@/components/error-log-settings';
 import { BackupProtectionSettings } from '@/components/backup-protection-settings';
-import { UserHistory } from '@/components/user-history';
 import { InstallationCount } from '@/components/installation-count';
 import { BotHomeSettings } from '@/components/bot-home-settings';
-import { ResellerFinanceManager } from '@/components/reseller-finance-manager';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AdminDialog } from '@/components/admin-dialog';
 import {useUiLanguage} from '@/lib/ui-language';
-import { motion } from 'framer-motion';
+import './admin-workspace.css';
 import {
   Activity,
   Archive,
@@ -73,12 +71,15 @@ import { publicWebPath } from '@/lib/web-path';
 import { ResellerBillingHistory } from '@/components/reseller-billing';
 import { AccessRuleCards } from '@/components/miniapp-settings';
 import { WebsiteDomain } from '@/components/website-domain';
-import { MiniAppCustomization } from '@/components/miniapp-customization';
-import { CustomSection } from '@/components/custom-section';
 import { LanguageSwitch } from '@/lib/ui-language';
 import { useSettingsLanguage } from '@/lib/settings-language';
 
 import { gbFromBytes, money, pct, shortDate, toman } from '@/lib/format';
+
+const CustomSection = dynamic(() => import('@/components/custom-section').then(module => module.CustomSection), { loading: SkeletonGrid });
+const MiniAppCustomization = dynamic(() => import('@/components/miniapp-customization').then(module => module.MiniAppCustomization), { loading: SkeletonGrid });
+const UserHistory = dynamic(() => import('@/components/user-history').then(module => module.UserHistory));
+const ResellerFinanceManager = dynamic(() => import('@/components/reseller-finance-manager').then(module => module.ResellerFinanceManager), { loading: SkeletonGrid });
 
 function adminCsrfHeaders(): HeadersInit {
   const raw = typeof document === 'undefined' ? '' : (document.cookie.split('; ').find((x) => x.startsWith('dbot_csrf_token=')) || '');
@@ -221,7 +222,7 @@ const navGroups: { label: string; items: { key: SectionKey; title: string; href:
       { key: 'discounts', title: 'Discount Codes', href: '/admin/discounts', icon: Tag },
       { key: 'test-account', title: 'Test Account', href: '/admin/test-account', icon: ShieldCheck },
       { key: 'openvpn-profiles', title: 'Profile OpenVPN', href: '/admin/openvpn-profiles', icon: FileText },
-      { key: 'pasarguard-panel-sales', title: 'Resseller Map and options', href: '/admin/pasarguard-panel-sales', icon: Wallet }
+      { key: 'pasarguard-panel-sales', title: 'Reseller Panel Sales', href: '/admin/pasarguard-panel-sales', icon: Wallet }
     ]
   },
   { label: 'Users', items: [{ key: 'users', title: 'Users', href: '/admin/users', icon: Users }, { key: 'resellers', title: 'Resellers', href: '/admin/resellers', icon: UserCog }] },
@@ -238,7 +239,7 @@ const sectionTitles: Record<SectionKey, { title: string; subtitle: string }> = {
   'service-types': { title: 'Service Types', subtitle: 'Create and manage the service categories visible inside the bot.' },
   'test-account': { title: 'Test Account', subtitle: 'Configure the trial account users can receive from the Telegram bot.' },
   'openvpn-profiles': { title: 'Profile OpenVPN', subtitle: 'Upload, edit, view and bind .ovpn server profiles for MikroTik / Custom plans.' },
-  'pasarguard-panel-sales': { title: 'Resseller Map and options', subtitle: 'Initial sale price, PAYG wallet tariffs, user limits, server, and reseller panel orders.' },
+  'pasarguard-panel-sales': { title: 'Reseller Panel Sales', subtitle: 'Initial sale price, PAYG wallet tariffs, user limits, server, and reseller panel orders.' },
   plans: { title: 'Plans', subtitle: 'Public plans and reseller packages with real server bindings.' },
   payments: { title: 'Payments', subtitle: 'Card-to-card and account destinations for public and reseller payments.' },
   discounts: { title: 'Discount Codes', subtitle: 'Percentage and fixed Toman discount codes with per-user limits.' },
@@ -249,15 +250,15 @@ const sectionTitles: Record<SectionKey, { title: string; subtitle: string }> = {
   connection: { title: 'Connection', subtitle: 'Route Telegram traffic through direct, proxy, MikroTik SOCKS, or V2/Xray connections.' },
   backup: { title: 'Backup & Restore', subtitle: 'Configure website and bot backups, test Telegram delivery, and restore local backup files safely.' },
   custom: { title: 'Custom', subtitle: 'Customize Telegram bot messages and Mini App texts, buttons and settings.' },
-  miniapp: { title: 'MINI APP', subtitle: '' },
+  miniapp: { title: 'Mini App', subtitle: '' },
   settings: { title: 'Settings', subtitle: 'Website access, installation tools and reset controls.' }
 };
 
 function statusClass(status?: string) {
   const s = String(status || '').toLowerCase();
-  if (['paid', 'approved', 'completed', 'active', 'success'].some((x) => s.includes(x))) return 'green';
+  if (['failed', 'rejected', 'deleted', 'inactive', 'blocked', 'unpaid'].some((x) => s.includes(x))) return 'red';
   if (['pending', 'waiting'].some((x) => s.includes(x))) return 'yellow';
-  if (['failed', 'rejected', 'deleted', 'inactive', 'blocked'].some((x) => s.includes(x))) return 'red';
+  if (['paid', 'approved', 'completed', 'active', 'success'].some((x) => s.includes(x))) return 'green';
   return 'purple';
 }
 
@@ -318,7 +319,7 @@ export function AdminDashboard({ initialSection }: { initialSection: SectionKey 
     document.addEventListener('input',changed,true);document.addEventListener('change',changed,true);
     return ()=>{document.removeEventListener('input',changed,true);document.removeEventListener('change',changed,true);document.documentElement.classList.remove('setup-embedded')};
   },[]);
-  useUiLanguage(); // Keep locale-sensitive display values in sync without remounting forms.
+  const { t } = useUiLanguage();
   const [section, setSection] = useState<SectionKey>(initialSection);
   const [sidebarHovered, setSidebarHovered] = useState(false);
   const [sidebarFocused,setSidebarFocused]=useState(false);
@@ -341,9 +342,11 @@ export function AdminDashboard({ initialSection }: { initialSection: SectionKey 
   const [profileOpen, setProfileOpen] = useState(false);
   const [profileAvatar, setProfileAvatar] = useState<string>('');
   const [reloadKey, setReloadKey] = useState(0);
-  const [features,setFeatures]=useState<Record<string,boolean>>({});
-  useEffect(()=>{void fetchJson<{features:Record<string,boolean>}>('/admin/api/v2/capabilities').then(r=>setFeatures(r.features)).catch(()=>{})},[reloadKey]);
   const [authRequired, setAuthRequired] = useState(false);
+  const capabilities = useApi<{ features: Record<string, boolean> }>('/admin/api/v2/capabilities', reloadKey, setAuthRequired, true);
+  const features = capabilities.data?.features;
+  const [navPrefix, setNavPrefix] = useState('');
+  useEffect(() => { setNavPrefix(publicWebPath('/admin').slice(0, -'/admin'.length)); }, []);
   const { toast, show } = useToast();
 
   useEffect(() => setSection(initialSection), [initialSection]);
@@ -371,18 +374,32 @@ export function AdminDashboard({ initialSection }: { initialSection: SectionKey 
     };
   }, [mobileOpen]);
 
-  useEffect(()=>{if((section==='openvpn-profiles'&&features.openvpn===false)||(['resellers','pasarguard-panel-sales'].includes(section)&&features.resellers===false))setSection('dashboard')},[section,features]);
+  useEffect(()=>{if((section==='openvpn-profiles'&&features?.openvpn===false)||(['resellers','pasarguard-panel-sales'].includes(section)&&features?.resellers===false))setSection('dashboard')},[section,features]);
   const title = sectionTitles[section];
+  const currentGroup = navGroups.find(group => group.items.some(item => item.key === section));
+  const SectionIcon = currentGroup?.items.find(item => item.key === section)?.icon || Bot;
+  const heading = useRef<HTMLHeadingElement>(null);
+  const moveFocus = useRef(false);
 
-  function openSection(item: { key: SectionKey; href: string }, event?: any) {
-    event?.preventDefault();
-    setSection(item.key);
+  useEffect(() => {
+    if (!moveFocus.current) return;
+    moveFocus.current = false;
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    heading.current?.focus({ preventScroll: true });
+  }, [section]);
+
+  function openSection(item: { key: SectionKey; href: string }, event: React.MouseEvent<HTMLAnchorElement>) {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
     setSidebarFocused(false);
-    event?.currentTarget?.blur?.();
     setMobileOpen(false);
-    if (typeof window !== 'undefined') {
-      const target = publicWebPath(item.href);
-      if (window.location.pathname !== target) window.history.pushState({}, '', target);
+    const target = publicWebPath(item.href);
+    if (window.location.pathname !== target) window.history.pushState({}, '', target);
+    if (section !== item.key) {
+      moveFocus.current = true;
+      setSection(item.key);
+    } else {
+      heading.current?.focus();
     }
   }
 
@@ -448,12 +465,7 @@ export function AdminDashboard({ initialSection }: { initialSection: SectionKey 
   }
 
   return (
-    <div className={`shell section-${section}`}>
-      <div className="admin-ambient" aria-hidden="true">
-        <span className="admin-ambient-glow" />
-        <span className="admin-ambient-wave one" />
-        <span className="admin-ambient-wave two" />
-      </div>
+    <div className={`shell admin-workspace section-${section}`}>
       <aside
         className={`sidebar ${collapsed ? 'collapsed' : ''} ${mobileOpen ? 'mobile-open' : ''}`}
         onMouseEnter={() => setSidebarHovered(true)}
@@ -464,7 +476,7 @@ export function AdminDashboard({ initialSection }: { initialSection: SectionKey 
         }}
       >
         <div className="sidebar-head">
-          <a className="brand" href={publicWebPath('/admin')} onClick={(event) => openSection({ key: 'dashboard', href: '/admin' }, event)}>
+          <a className="brand" href={navPrefix + '/admin'} onClick={(event) => openSection({ key: 'dashboard', href: '/admin' }, event)}>
             <div className="logo-mark"><span>D</span></div>
             <div className="brand-copy"><strong>D BOT</strong></div>
           </a>
@@ -476,10 +488,10 @@ export function AdminDashboard({ initialSection }: { initialSection: SectionKey 
           {navGroups.map((group) => (
             <div className="nav-section" key={group.label}>
               <div className="nav-section-title">{group.label}</div>
-              {group.items.filter(item=>!(item.key==='openvpn-profiles'&&features.openvpn===false)&&!(['resellers','pasarguard-panel-sales'].includes(item.key)&&features.resellers===false)).map((item) => {
+              {group.items.filter(item=>!(item.key==='openvpn-profiles'&&features?.openvpn===false)&&!(['resellers','pasarguard-panel-sales'].includes(item.key)&&features?.resellers===false)).map((item) => {
                 const Icon = item.icon;
                 return (
-                  <a key={item.key} className={`nav-link ${section === item.key ? 'active' : ''}`} title={item.title} aria-label={item.title} aria-current={section === item.key ? 'page' : undefined} href={item.href} onClick={(event) => openSection(item, event)}>
+                  <a key={item.key} className={`nav-link ${section === item.key ? 'active' : ''}`} title={item.title} aria-label={item.title} aria-current={section === item.key ? 'page' : undefined} href={navPrefix + item.href} onClick={(event) => openSection(item, event)}>
                     <Icon /> <span className="nav-title">{item.title}</span>
                   </a>
                 );
@@ -519,7 +531,10 @@ export function AdminDashboard({ initialSection }: { initialSection: SectionKey 
         <header className="topbar">
           <div className="top-left">
             <button className="menu-btn" type="button" aria-label="Open navigation" aria-controls="admin-navigation" aria-expanded={mobileOpen} onClick={() => setMobileOpen((x) => !x)}><Menu /></button>
-            {searchable && <label className="searchbox"><Search size={18} /><input ref={searchInput} aria-label="Search admin panel" value={globalQuery} onChange={(e) => setGlobalQuery(e.target.value)} placeholder="Search anything..." /><span className="kbd" aria-hidden="true">Ctrl / ⌘ K</span></label>}
+            <div className="workspace-location" data-no-i18n="true">
+              <strong>D BOT</strong>
+              {currentGroup && <span>{t(currentGroup.label)}</span>}
+            </div>
           </div>
           <div className="top-actions only-profile">
             <button className="profile profile-button" onClick={() => setProfileOpen(true)}>
@@ -530,14 +545,25 @@ export function AdminDashboard({ initialSection }: { initialSection: SectionKey 
         </header>
 
         <div className="content">
-          <div className="page-title">
-            <div><h1>{title.title}</h1>{title.subtitle ? <p>{title.subtitle}</p> : null}</div>
-            <div className="actions">
-              {section !== 'dashboard' && <button className="btn" onClick={() => setReloadKey((x) => x + 1)}><RefreshCw size={16} /> Refresh</button>}
+          <header className="page-title workspace-heading">
+            <div className="workspace-heading-copy">
+              <span className="workspace-heading-icon" aria-hidden="true"><SectionIcon size={24} /></span>
+              <div>
+                <h1 ref={heading} tabIndex={-1} data-no-i18n="true">{t(title.title)}</h1>
+                {title.subtitle && <p data-no-i18n="true">{t(title.subtitle)}</p>}
+              </div>
             </div>
-          </div>
+            {section !== 'dashboard' && <div className="actions workspace-heading-actions">
+              {searchable && <label className="searchbox">
+                <Search size={17} aria-hidden="true" />
+                <input ref={searchInput} type="search" dir="auto" aria-label="Search admin panel" value={globalQuery} onChange={(e) => setGlobalQuery(e.target.value)} placeholder={section === 'users' ? 'Search users…' : 'Search resellers…'} />
+                <span className="kbd" aria-hidden="true">Ctrl / ⌘ K</span>
+              </label>}
+              <button className="btn" type="button" onClick={() => setReloadKey((x) => x + 1)}><RefreshCw size={16} aria-hidden="true" /> Refresh</button>
+            </div>}
+          </header>
 
-          <SectionRenderer section={section} query={searchable ? globalQuery : ''} reloadKey={reloadKey} setAuthRequired={setAuthRequired} openModal={setModal} runAction={runAction} show={show} />
+          <SectionRenderer section={section} query={searchable ? globalQuery : ''} reloadKey={reloadKey} setAuthRequired={setAuthRequired} openModal={setModal} runAction={runAction} show={show} features={features} featuresError={capabilities.error} />
         </div>
       </main>
       {modal && <FormModal onAuthRequired={() => setAuthRequired(true)} modal={modal} onClose={() => setModal(null)} onSubmit={submitModal} show={show} />}
@@ -562,19 +588,19 @@ function ProfileModal({ avatar, setAvatar, onClose, show }: { avatar: string; se
   }
   return (
     <AdminDialog label="Admin Profile" onClose={onClose}>
-      <motion.div className="modal-card profile-modal" initial={{ scale: .96, opacity: 0 }} animate={{ scale: 1, opacity: 1 }}>
+      <div className="modal-card profile-modal">
         <div className="modal-head"><h2>Admin Profile</h2><button type="button" className="icon-btn" aria-label="Close dialog" onClick={onClose}><X size={18} /></button></div>
         <div className="profile-preview avatar">{avatar ? <img src={avatar} alt="Admin" /> : 'A'}</div>
         <p className="muted">Role: <b>Owner</b></p>
         <label className="btn primary file-btn"><Upload size={16} /> Upload profile image<input type="file" accept="image/*" onChange={(e) => upload(e.target.files?.[0])} /></label>
         <button className="btn" onClick={() => { localStorage.removeItem('dbot_admin_avatar'); setAvatar(''); show('Profile photo removed', true); }}>Remove photo</button>
         <a className="btn danger" href={publicWebPath('/logout')}><LogOut size={16} /> Logout</a>
-      </motion.div>
+      </div>
     </AdminDialog>
   );
 }
 
-function SectionRenderer(props: { section: SectionKey; query: string; reloadKey: number; setAuthRequired: (v: boolean) => void; openModal: (form: ModalForm) => void; runAction: (path: string, message?: string) => void; show: (message: string, good?: boolean) => void }) {
+function SectionRenderer(props: { features?: Record<string, boolean>; featuresError: string; section: SectionKey; query: string; reloadKey: number; setAuthRequired: (v: boolean) => void; openModal: (form: ModalForm) => void; runAction: (path: string, message?: string) => void; show: (message: string, good?: boolean) => void }) {
   switch (props.section) {
     case 'dashboard': return <DashboardSection {...props} />;
     case 'users': return <UsersSection {...props} />;
@@ -604,7 +630,8 @@ function useApi<T>(path: string, reloadKey: number, setAuthRequired: (v: boolean
   useEffect(() => {
     let cancelled = false;
     const controller = new AbortController();
-    if (!backgroundRefresh) setLoading(true); setError('');
+    if (!backgroundRefresh) setLoading(true);
+    setError('');
     fetchJson<T>(path, controller.signal)
       .then((json) => { if (!cancelled) setData(json); })
       .catch((err) => {
@@ -624,7 +651,9 @@ function DashboardSection({ reloadKey, setAuthRequired, show }: any) {
   const [refreshCycle, setRefreshCycle] = useState(0);
   const { data, loading, error } = useApi<DashboardApi>('/admin/api/v2/dashboard', reloadKey + refreshCycle, setAuthRequired, true);
   useEffect(() => {
-    const interval = window.setInterval(() => setRefreshCycle((v) => v + 1), 60_000);
+    const interval = window.setInterval(() => {
+      if (document.visibilityState !== 'hidden') setRefreshCycle((v) => v + 1);
+    }, 60_000);
     return () => window.clearInterval(interval);
   }, []);
   const rawChartData = data?.chart_ranges?.[0]?.data || [];
@@ -644,7 +673,7 @@ function DashboardSection({ reloadKey, setAuthRequired, show }: any) {
   return (
     <>
       <div className="cards4">
-        {statCards.map((card, index) => <StatCard key={card.label} {...card} index={index} />)}
+        {statCards.map(card => <StatCard key={card.label} {...card} />)}
       </div>
       <div className="dashboard-status-row">
         <SystemStatus resources={data.resources} setAuthRequired={setAuthRequired} />
@@ -667,11 +696,11 @@ function DashboardSection({ reloadKey, setAuthRequired, show }: any) {
   );
 }
 
-function StatCard({ label, value, trend, icon: Icon, cls, index }: any) {
+function StatCard({ label, value, trend, icon: Icon, cls }: any) {
   return (
-    <motion.div className={`card stat-card ${cls}`} initial={{ opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: index * .06 }} tabIndex={0}>
+    <div className={`card stat-card ${cls}`}>
       <div className="stat-head"><div><div className="stat-label">{label}</div><div className="stat-value">{value}</div><div className="stat-trend">{pct(trend)} <span className="muted">vs previous range</span></div></div><div className="stat-icon"><Icon size={22} /></div></div>
-    </motion.div>
+    </div>
   );
 }
 
@@ -726,18 +755,23 @@ function RecentOrders({ orders }: { orders: OrderItem[] }) {
 }
 
 function UsersSection({ query, reloadKey, setAuthRequired }: any) {
-  const [page, setPage] = useState(1);
+  const [{ page, search }, setRequest] = useState({ page: 1, search: '' });
   const [historyUser, setHistoryUser] = useState<UserItem | null>(null);
   const pageSize = 100;
-  useEffect(() => { setPage(1); }, [query]);
-  const q = encodeURIComponent(query || '');
+  useEffect(() => {
+    const next = String(query || '').trim();
+    if (next === search) return;
+    const timeout = window.setTimeout(() => setRequest({ page: 1, search: next }), 275);
+    return () => window.clearTimeout(timeout);
+  }, [query, search]);
+  const q = encodeURIComponent(search);
   const { data, loading, error } = useApi<ApiList<UserItem>>(`/admin/api/v2/users?page=${page}&page_size=${pageSize}&q=${q}`, reloadKey, setAuthRequired);
   if (loading) return <SkeletonGrid />;
   if (error || !data) return <EmptyState message={error || 'Users could not be loaded.'} />;
   const total = Number(data.total || data.items.length || 0);
   const totalPages = Math.max(1, Math.ceil(total / Number(data.page_size || pageSize)));
   const table = <DataTable title={`Users (${money(total)})`} columns={['User', 'Telegram ID', 'Reseller', 'Referral', 'Purchases', 'Wallet', 'Status', 'Joined', 'Actions']} rows={data.items.map((u) => [<div className="row-left" key="u"><span className="tiny-avatar">{firstLetter(u.full_name || u.username)}</span><div><b>{u.full_name || u.username || 'Unknown'}</b><div className="muted">@{u.username || '-'}</div></div></div>, u.telegram_id, <span key="r" className={`status-icon ${u.is_reseller ? 'ok' : 'no'}`}>{u.is_reseller ? <CheckCircle2 size={18} /> : <XCircle size={18} />}</span>, u.referral_code || '-', u.purchases, toman(u.wallet_total), <span key="s" className={`badge ${u.is_blocked ? 'red' : 'green'}`}>{u.is_blocked ? 'Blocked' : 'Active'}</span>, shortDate(u.joined_at), <button key="list" className="btn mini" onClick={() => setHistoryUser(u)}>List</button>] )} />;
-  return <>{historyUser && <UserHistory user={historyUser} onClose={() => setHistoryUser(null)} setAuthRequired={setAuthRequired}/ >}{table}{totalPages > 1 && <div className="pagination-card"><button className="btn" disabled={page <= 1} onClick={() => setPage((x) => Math.max(1, x - 1))}>Previous</button><span className="badge">Page {page} / {totalPages}</span><button className="btn primary" disabled={page >= totalPages} onClick={() => setPage((x) => Math.min(totalPages, x + 1))}>Next</button></div>}</>;
+  return <>{historyUser && <UserHistory user={historyUser} onClose={() => setHistoryUser(null)} setAuthRequired={setAuthRequired}/ >}{table}{totalPages > 1 && <div className="pagination-card"><button className="btn" disabled={page <= 1} onClick={() => setRequest(current => ({ ...current, page: Math.max(1, current.page - 1) }))}>Previous</button><span className="badge">Page {page} / {totalPages}</span><button className="btn primary" disabled={page >= totalPages} onClick={() => setRequest(current => ({ ...current, page: Math.min(totalPages, current.page + 1) }))}>Next</button></div>}</>;
 }
 
 
@@ -1493,7 +1527,7 @@ function ConnectionSection({ reloadKey, setAuthRequired, show }: any) {
 }
 
 
-function SettingsSection({ reloadKey, setAuthRequired, openModal, show }: any) {
+function SettingsSection({ reloadKey, setAuthRequired, openModal, show, features, featuresError }: any) {
   const {s, language, failure} = useSettingsLanguage();
   const [appliedLogin, setAppliedLogin] = useState('');
   const { data, loading, error } = useApi<ApiList<SettingItem> & { web_session_timeout: WebSessionTimeout }>('/admin/api/v2/settings', reloadKey, setAuthRequired);
@@ -1506,7 +1540,7 @@ function SettingsSection({ reloadKey, setAuthRequired, openModal, show }: any) {
   const loginUrl = activeUrl || (domain ? `${baseUrl}/${map.web_path || 'dbot'}/login` : '-');
 
   return <div className="section-grid settings-grid" data-no-i18n="true" dir={language === 'fa' ? 'rtl' : 'ltr'}>
-    <ModuleSettings/>
+    <ModuleSettings features={features} loadError={featuresError} />
     <BotHomeSettings map={map} show={show} setAuthRequired={setAuthRequired} section="panel" />
 
     <EntityCard
@@ -1970,7 +2004,7 @@ function ServiceTypesSection({ reloadKey, setAuthRequired, openModal, runAction,
 
 function EntityCard({ title, icon, badge, badgeClass = 'purple', badgeColor, kvs, actions, headingLevel = 2 }: { title: string; icon: React.ReactNode; badge?: string; badgeClass?: string; badgeColor?: string; kvs: [string, any][]; actions?: React.ReactNode; headingLevel?: 2 | 3 }) {
   const Heading = headingLevel === 3 ? 'h3' : 'h2';
-  return <motion.section className="card entity-card" initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} tabIndex={0}><div className="panel-head"><Heading className="row-left"><span className="tiny-avatar">{icon}</span><span data-no-i18n="true" dir="auto">{title}</span></Heading>{badge && <span className={`badge ${badgeClass}`} style={badgeColor ? { color: badgeColor, background: `${badgeColor}18`, borderColor: `${badgeColor}55` } : undefined}>{badge}</span>}</div><div className="kvs">{kvs.map(([k, v]) => <div className="kv" key={k}><span>{k}</span><b>{String(v ?? '-')}</b></div>)}</div>{actions && <div className="card-actions">{actions}</div>}</motion.section>;
+  return <section className="card entity-card"><div className="panel-head"><Heading className="row-left"><span className="tiny-avatar">{icon}</span><span data-no-i18n="true" dir="auto">{title}</span></Heading>{badge && <span className={`badge ${badgeClass}`} style={badgeColor ? { color: badgeColor, background: `${badgeColor}18`, borderColor: `${badgeColor}55` } : undefined}>{badge}</span>}</div><div className="kvs">{kvs.map(([k, v]) => <div className="kv" key={k}><span>{k}</span><b>{String(v ?? '-')}</b></div>)}</div>{actions && <div className="card-actions">{actions}</div>}</section>;
 }
 
 function DataTable({ title, columns, rows }: { title: string; columns: string[]; rows: React.ReactNode[][] }) {
@@ -2076,7 +2110,7 @@ function FormModal({ modal, onClose, onSubmit, show, onAuthRequired }: { onAuthR
     } finally { setTesting(false); }
   }
   const isNewServer = modal.action === '/admin/servers/add' || modal.action.startsWith('/admin/servers/');
-  return <AdminDialog label={modal.title} onClose={onClose} busy={saving}><motion.div className="modal-card" initial={{ scale: .96, opacity: 0 }} animate={{ scale: 1, opacity: 1 }}><div className="modal-head"><h2>{modal.title}</h2><button type="button" className="icon-btn" aria-label="Close dialog" disabled={saving} onClick={onClose}><X size={18} /></button></div><form className={`form-grid ${modal.action.startsWith('/admin/plans')?'plan-form':''}`} aria-busy={saving} onSubmit={submitCurrentForm}>{modal.fields.filter((f) => !f.hidden).filter(visible).map((field) => { const grouped = ['user-search','reseller-inbounds','checkbox-group','multiselect'].includes(field.type || ''); const FieldTag = grouped ? 'div' : 'label'; return <FieldTag role={grouped ? 'group' : undefined} aria-label={grouped ? field.label : undefined} key={field.name} className={`form-field field-${field.name} ${field.full ? 'full' : ''}`}><span>{field.label}</span>{field.type === 'user-search' ? <UserSearchField onPick={mergeUser} /> : field.type === 'textarea' ? <textarea required={field.required} placeholder={field.placeholder} value={values[field.name] || ''} onChange={(e) => change(field.name, e.target.value)} /> : field.type === 'reseller-inbounds' ? <div className="multi-picker">{csvValues('allowed_server_ids').map((sid) => {
+  return <AdminDialog label={modal.title} onClose={onClose} busy={saving}><div className="modal-card"><div className="modal-head"><h2>{modal.title}</h2><button type="button" className="icon-btn" aria-label="Close dialog" disabled={saving} onClick={onClose}><X size={18} /></button></div><form className={`form-grid ${modal.action.startsWith('/admin/plans')?'plan-form':''}`} aria-busy={saving} onSubmit={submitCurrentForm}>{modal.fields.filter((f) => !f.hidden).filter(visible).map((field) => { const grouped = ['user-search','reseller-inbounds','checkbox-group','multiselect'].includes(field.type || ''); const FieldTag = grouped ? 'div' : 'label'; return <FieldTag role={grouped ? 'group' : undefined} aria-label={grouped ? field.label : undefined} key={field.name} className={`form-field field-${field.name} ${field.full ? 'full' : ''}`}><span>{field.label}</span>{field.type === 'user-search' ? <UserSearchField onPick={mergeUser} /> : field.type === 'textarea' ? <textarea required={field.required} placeholder={field.placeholder} value={values[field.name] || ''} onChange={(e) => change(field.name, e.target.value)} /> : field.type === 'reseller-inbounds' ? <div className="multi-picker">{csvValues('allowed_server_ids').map((sid) => {
     const configs = field.optionsBy?.map[sid] || [];
     const groupOptions=field.groupOptionsBy?.[sid]||[];
     if (!configs.length&&!groupOptions.length) return <div key={sid} className="muted" style={{padding:8}}>Server #{sid}: no inbound/group selection available (OpenVPN or not synchronized)</div>;
@@ -2090,7 +2124,7 @@ function FormModal({ modal, onClose, onSubmit, show, onAuthRequired }: { onAuthR
     }} /><span className="checkmark" aria-hidden="true">{checked ? '✓' : ''}</span><span className="checktext">{opt.label}</span></label>; })}</div>
     {groupOptions.length>0&&<label className="form-field" style={{marginTop:12}}><span>Sanaei client group</span><select value={policy.group_name||''} onChange={e=>change('inbound_policies_json',JSON.stringify({...resellerPolicies(),[sid]:{...policy,group_name:e.target.value}}))}>{groupOptions.map(option=><option key={String(option.value)} value={option.value}>{option.label}</option>)}</select></label>}
     {policy.mode === 'manual' && !selected.length && <p className="muted">Select at least one inbound/group or choose automatic.</p>}</div>;
-  })}<input type="hidden" value={values[field.name] || '{}'} readOnly /></div> : field.type === 'checkbox-group' ? <div className="checkbox-grid">{fieldOptions(field).filter((o) => String(o.value) !== '0').map((o) => { const value = String(o.value); const checked = csvValues(field.name).includes(value); return <label key={value} className={`checkline ${checked ? 'checked' : ''}`}><input type="checkbox" checked={checked} onChange={(e) => toggleCsvValue(field.name, value, e.currentTarget.checked)} /><span className="checkmark" aria-hidden="true">{checked ? '✓' : ''}</span><span className="checktext">{o.label}</span></label>; })}</div> : field.type === 'multiselect' ? <div className="multi-picker"><div className="multi-picker-toolbar"><span className="multi-picker-count">{csvValues(field.name).length} selected</span><div className="multi-picker-actions"><button type="button" className="btn mini" onClick={() => setAllMultiValues(field)}>Select all</button><button type="button" className="btn mini" onClick={() => change(field.name, '')}>Clear all</button></div></div><div className="checkbox-grid multi-checkbox-grid">{fieldOptions(field).filter((o) => String(o.value) !== '0').map((o) => { const value = String(o.value); const checked = csvValues(field.name).includes(value); return <button type="button" key={value} role="checkbox" aria-checked={checked} className={`checkline multi-checkline ${checked ? 'checked' : ''}`} onClick={() => toggleCsvValue(field.name, value, !checked)}><span className="checkmark" aria-hidden="true">{checked ? '✓' : ''}</span><span className="checktext">{o.label}</span></button>; })}</div>{fieldOptions(field).length === 0 && <p className="muted multi-picker-empty">No inbound is available for the selected server. Run Servers → Test &amp; Auto Fill first.</p>}<input type="hidden" value={values[field.name] || ''} readOnly /></div> : field.type === 'select' ? <select required={field.required} value={values[field.name] || ''} onChange={(e) => change(field.name, e.target.value)}>{fieldOptions(field).map((o) => <option key={String(o.value)} value={String(o.value)}>{o.label}</option>)}</select> : field.type === 'file' ? <input type="file" required={field.required} accept={field.placeholder || '.ovpn'} onChange={(e) => change(field.name, e.target.files?.[0] || null)} /> : <input type={field.type || 'text'} required={field.required} placeholder={field.placeholder} step={field.step} min={field.min} value={values[field.name] || ''} onChange={(e) => change(field.name, e.target.value)} />}</FieldTag>; })}<div className="form-actions">{isNewServer && <button type="button" className="btn success" disabled={testing || saving} onClick={testServerConnection}><CheckCircle2 size={16} /> {testing ? 'Testing...' : 'Test & Auto Fill'}</button>}<button type="button" className="btn" disabled={saving} onClick={onClose}>Cancel</button><button className="btn primary" type="submit" disabled={saving || testing}>{saving ? 'Saving...' : 'Save'}</button></div></form></motion.div></AdminDialog>;
+  })}<input type="hidden" value={values[field.name] || '{}'} readOnly /></div> : field.type === 'checkbox-group' ? <div className="checkbox-grid">{fieldOptions(field).filter((o) => String(o.value) !== '0').map((o) => { const value = String(o.value); const checked = csvValues(field.name).includes(value); return <label key={value} className={`checkline ${checked ? 'checked' : ''}`}><input type="checkbox" checked={checked} onChange={(e) => toggleCsvValue(field.name, value, e.currentTarget.checked)} /><span className="checkmark" aria-hidden="true">{checked ? '✓' : ''}</span><span className="checktext">{o.label}</span></label>; })}</div> : field.type === 'multiselect' ? <div className="multi-picker"><div className="multi-picker-toolbar"><span className="multi-picker-count">{csvValues(field.name).length} selected</span><div className="multi-picker-actions"><button type="button" className="btn mini" onClick={() => setAllMultiValues(field)}>Select all</button><button type="button" className="btn mini" onClick={() => change(field.name, '')}>Clear all</button></div></div><div className="checkbox-grid multi-checkbox-grid">{fieldOptions(field).filter((o) => String(o.value) !== '0').map((o) => { const value = String(o.value); const checked = csvValues(field.name).includes(value); return <button type="button" key={value} role="checkbox" aria-checked={checked} className={`checkline multi-checkline ${checked ? 'checked' : ''}`} onClick={() => toggleCsvValue(field.name, value, !checked)}><span className="checkmark" aria-hidden="true">{checked ? '✓' : ''}</span><span className="checktext">{o.label}</span></button>; })}</div>{fieldOptions(field).length === 0 && <p className="muted multi-picker-empty">No inbound is available for the selected server. Run Servers → Test &amp; Auto Fill first.</p>}<input type="hidden" value={values[field.name] || ''} readOnly /></div> : field.type === 'select' ? <select required={field.required} value={values[field.name] || ''} onChange={(e) => change(field.name, e.target.value)}>{fieldOptions(field).map((o) => <option key={String(o.value)} value={String(o.value)}>{o.label}</option>)}</select> : field.type === 'file' ? <input type="file" required={field.required} accept={field.placeholder || '.ovpn'} onChange={(e) => change(field.name, e.target.files?.[0] || null)} /> : <input type={field.type || 'text'} required={field.required} placeholder={field.placeholder} step={field.step} min={field.min} value={values[field.name] || ''} onChange={(e) => change(field.name, e.target.value)} />}</FieldTag>; })}<div className="form-actions">{isNewServer && <button type="button" className="btn success" disabled={testing || saving} onClick={testServerConnection}><CheckCircle2 size={16} /> {testing ? 'Testing...' : 'Test & Auto Fill'}</button>}<button type="button" className="btn" disabled={saving} onClick={onClose}>Cancel</button><button className="btn primary" type="submit" disabled={saving || testing}>{saving ? 'Saving...' : 'Save'}</button></div></form></div></AdminDialog>;
 }
 
 function UserSearchField({ onPick }: { onPick: (user: UserItem) => void }) {
@@ -2394,6 +2428,6 @@ function settingsWebsiteForm(map: Record<string, string>, language: 'en' | 'fa' 
 function openvpnProfileForm(serverOptionsList: any[], p?: OpenVPNProfileItem): ModalForm { return { title: p ? 'Edit OpenVPN Profile' : 'Add OpenVPN Profile', action: p ? `/admin/openvpn-profiles/${p.id}/edit` : '/admin/openvpn-profiles/add', defaults: p || { server_id: 0, file_name: 'profile.ovpn' }, fields: [{ name: 'name', label: 'Profile name', required: true }, { name: 'server_id', label: 'Bind to MikroTik / Custom server', type: 'select', options: serverOptionsList }, { name: 'file_name', label: 'File name', required: true }, { name: 'file', label: 'Upload .ovpn file', type: 'file', placeholder: '.ovpn', full: true }, { name: 'content', label: 'OVPN content', type: 'textarea', required: !p, full: true, placeholder: 'Paste .ovpn file content here or upload a file above' }] }; }
 function backupForm(): ModalForm { return { title: 'Backup Settings', action: '/admin/backup/save', defaults: { channel: '@dbot_backup_channel', time: '03:00' }, fields: [{ name: 'channel', label: 'Backup channel', required: true }, { name: 'time', label: 'Backup time', type: 'time', required: true }] }; }
 
-function SkeletonGrid() { return <div className="cards4"><div className="skeleton" /><div className="skeleton" /><div className="skeleton" /><div className="skeleton" /></div>; }
-function EmptyState({ message }: { message: string }) { return <div className="empty" role="status">{message}</div>; }
+function SkeletonGrid() { return <div className="cards4 workspace-loading" role="status" aria-label="Loading" aria-busy="true"><div className="skeleton" /><div className="skeleton" /><div className="skeleton" /><div className="skeleton" /></div>; }
+function EmptyState({ message }: { message: string }) { return <div className="empty workspace-empty" role="status"><Archive size={20} aria-hidden="true" /><span>{message}</span></div>; }
 function EmptyInline() { return <div className="muted">No items found.</div>; }

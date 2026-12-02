@@ -1,5 +1,5 @@
 'use client';
-import {useEffect,useState} from 'react';
+import {useCallback,useEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import {PackageCheck,Download,RefreshCw,X,Server} from 'lucide-react';
 import {AdminDialog} from '@/components/admin-dialog';
@@ -15,10 +15,46 @@ export function updateText(value:string|undefined,fa:boolean){
 export function SystemUpdate(){
  const {language}=useUiLanguage(),fa=language==='fa';
  const [info,setInfo]=useState<Info|null>(null),[open,setOpen]=useState(false),[busy,setBusy]=useState(false),[checking,setChecking]=useState(false),[error,setError]=useState(''),[fetchError,setFetchError]=useState('');
- async function load(force=false){if(force)setChecking(true);try{setInfo(await fetchJson<Info>('/admin/api/v2/update'+(force?'?force=true':'')));setFetchError('')}catch(e){setFetchError(e instanceof Error?e.message:String(e))}finally{if(force)setChecking(false)}}
- useEffect(()=>{void load();const t=setInterval(()=>void load(),5000);return()=>clearInterval(t)},[]);
- async function start(){if(!info?.commit||busy)return;setBusy(true);setError('');try{const result=await submitForm('/admin/update/start',{commit:info.commit});setInfo(previous=>previous?{...previous,job:result.job}:previous)}catch(e){setError(e instanceof Error?e.message:String(e));await load(true)}finally{setBusy(false)}}
+ const request=useRef<AbortController|null>(null);
+ const load=useCallback(async(force=false)=>{
+  if(request.current && !force)return;
+  request.current?.abort();
+  const controller=new AbortController();
+  request.current=controller;
+  if(force)setChecking(true);
+  try{
+   const next=await fetchJson<Info>('/admin/api/v2/update'+(force?'?force=true':''),controller.signal);
+   if(!controller.signal.aborted){setInfo(next);setFetchError('')}
+  }catch(e){if(!controller.signal.aborted)setFetchError(e instanceof Error?e.message:String(e))}
+  finally{
+   if(request.current===controller){
+    request.current=null;
+    if(force)setChecking(false);
+   }
+  }
+ },[]);
+ useEffect(()=>{
+  if(document.visibilityState!=='hidden')void load();
+  return()=>{request.current?.abort();request.current=null};
+ },[load]);
+ async function start(){
+  if(!info?.commit||busy)return;
+  request.current?.abort();
+  request.current=null;
+  setBusy(true);setError('');
+  try{
+   const result=await submitForm('/admin/update/start',{commit:info.commit});
+   setInfo(previous=>previous?{...previous,job:result.job}:previous);
+  }catch(e){setError(e instanceof Error?e.message:String(e));await load(true)}
+  finally{setBusy(false)}
+ }
  const running=!!info&&['queued','checking','preparing_recovery','switching_source','backing_up','building','restarting','refreshing_agent'].includes(info.job.state);
+ useEffect(()=>{
+  const refresh=()=>{if(!busy&&document.visibilityState!=='hidden')void load()};
+  const timer=window.setInterval(refresh,running||open?5000:60000);
+  document.addEventListener('visibilitychange',refresh);
+  return()=>{window.clearInterval(timer);document.removeEventListener('visibilitychange',refresh)};
+ },[load,running,open,busy]);
  const problem=error||fetchError||info?.check_error;
  const state=running?(fa?'در حال به‌روزرسانی':'Updating'):problem?(fa?'نیاز به بررسی':'Needs attention'):info?.available?(fa?'آپدیت جدید موجود است':'Update available'):info?(fa?'به‌روز است':'Up to date'):(fa?'در حال بررسی':'Checking');
  const jobLabels:Record<string,string>={switching_source:fa?'در حال تعویض سورس با نسخه تأییدشده':'Switching to the verified source',preparing_recovery:fa?'در حال نگهداری ایمیج سالم قبلی برای بازیابی':'Retaining healthy images for recovery',refreshing_agent:fa?'در حال به‌روزرسانی اجراکننده میزبان':'Refreshing the host worker',queued:fa?'درخواست تأیید و برای VPS ثبت شد؛ در صف اجرا است.':'Update confirmed and sent to the VPS; queued for execution.',checking:fa?'VPS در حال بررسی نسخه است.':'VPS is checking the update.',backing_up:fa?'VPS در حال پشتیبان‌گیری دیتابیس است.':'VPS is backing up the database.',building:fa?'VPS در حال ساخت نسخه جدید است.':'VPS is building the update.',restarting:fa?'VPS در حال راه‌اندازی مجدد ربات است.':'VPS is restarting the bot.',completed:fa?'آپدیت VPS کامل شد.':'VPS update completed.',failed:fa?'آپدیت VPS ناموفق بود.':'VPS update failed.'};

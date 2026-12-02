@@ -50,7 +50,8 @@ async def test_static_assets_skip_database_and_are_compressed_and_cached(monkeyp
  from app.api import main
  lookup=AsyncMock(side_effect=AssertionError('static assets must not query WEB_PATH'))
  monkeypatch.setattr(main,'read_web_path',lookup)
- chunk=next((main.FRONTEND_OUT/'_next/static/chunks').glob('*.js'))
+ # Choose a chunk above the gzip middleware's minimum size.
+ chunk=max((main.FRONTEND_OUT/'_next/static/chunks').glob('*.js'), key=lambda path: path.stat().st_size)
  relative='/'+chunk.relative_to(main.FRONTEND_OUT).as_posix()
  async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app),base_url='http://test') as c:
   response=await c.get(relative,headers={'Accept-Encoding':'gzip'})

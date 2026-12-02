@@ -1,7 +1,8 @@
 1:"$Sreact.fragment"
-2:I[79314,["417","static/chunks/417-b6884fe06baad775.js","300","static/chunks/300-faae8d3d4ad04a87.js","959","static/chunks/959-bf26660c2596d516.js","599","static/chunks/599-82cd168f6be0e5bc.js","284","static/chunks/284-61e0d5eedcd5c1ed.js","722","static/chunks/app/admin/resellers/page-f42fb18edc581acf.js"],"AdminDashboard"]
+2:I[46444,["5317","static/chunks/5317-6b1919116a52694b.js","9959","static/chunks/9959-f33d33ce920fddc4.js","4284","static/chunks/4284-0fb968d9756b3beb.js","8722","static/chunks/app/admin/resellers/page-ebeaafcb986b8ccc.js"],"AdminDashboard"]
 3:I[13077,[],"OutletBoundary"]
 4:"$Sreact.suspense"
+:HL["/_next/static/css/4a6fb98abd2f48f9.css","style"]
 :HL["/_next/static/css/450d8eab9ff385dc.css","style"]
-0:{"rsc":["$","$1","c",{"children":[["$","$L2",null,{"initialSection":"resellers"}],[["$","link","0",{"rel":"stylesheet","href":"/_next/static/css/450d8eab9ff385dc.css","precedence":"next"}]],["$","$L3",null,{"children":["$","$4",null,{"name":"Next.MetadataOutlet","children":"$@5"}]}]]}],"isPartial":false,"staleTime":300,"varyParams":null,"buildId":"VRjPWe9fNHkvDPcw9F9Av"}
+0:{"rsc":["$","$1","c",{"children":[["$","$L2",null,{"initialSection":"resellers"}],[["$","link","0",{"rel":"stylesheet","href":"/_next/static/css/4a6fb98abd2f48f9.css","precedence":"next"}],["$","link","1",{"rel":"stylesheet","href":"/_next/static/css/450d8eab9ff385dc.css","precedence":"next"}]],["$","$L3",null,{"children":["$","$4",null,{"name":"Next.MetadataOutlet","children":"$@5"}]}]]}],"isPartial":false,"staleTime":300,"varyParams":null,"buildId":"sniMzs738ZRofJq7j93bE"}
 5:null

@@ -1688,8 +1688,6 @@ body.sidebar-open { overflow: hidden; }
 }
 
 .dbot-login-page {
-  --mx: 0px;
-  --my: 0px;
   position: relative;
   width: 100%;
   min-height: 100svh;
@@ -1697,131 +1695,8 @@ body.sidebar-open { overflow: hidden; }
   isolation: isolate;
   color: var(--dbot-text);
   background:
-    radial-gradient(circle at 50% 12%, rgba(79, 110, 153, 0.19), transparent 34%),
-    linear-gradient(180deg, #091524 0%, #06101d 48%, #071321 100%);
-}
-
-.dbot-bg {
-  position: absolute;
-  inset: 0;
-  z-index: -3;
-  overflow: hidden;
-  transform: translate3d(calc(var(--mx) * -0.18), calc(var(--my) * -0.18), 0);
-  transition: transform 700ms cubic-bezier(.2,.75,.2,1);
-}
-
-.dbot-bg::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background:
-    linear-gradient(90deg, rgba(2, 8, 16, .18), transparent 28%, transparent 72%, rgba(2, 8, 16, .24)),
-    radial-gradient(circle at 50% 55%, transparent 0 22%, rgba(1, 7, 14, .18) 64%, rgba(1, 6, 12, .58) 100%);
-  pointer-events: none;
-}
-
-.dbot-aurora {
-  position: absolute;
-  border-radius: 50%;
-  filter: blur(68px);
-  opacity: .22;
-  will-change: transform, opacity;
-}
-
-.dbot-aurora--a {
-  width: 46vw;
-  height: 36vw;
-  left: 23%;
-  top: -22%;
-  background: rgba(99, 157, 239, .7);
-  animation: dbotAuroraA 15s ease-in-out infinite alternate;
-}
-
-.dbot-aurora--b {
-  width: 37vw;
-  height: 31vw;
-  right: -9%;
-  top: 18%;
-  background: rgba(48, 102, 181, .52);
-  animation: dbotAuroraB 18s ease-in-out infinite alternate;
-}
-
-.dbot-aurora--c {
-  width: 32vw;
-  height: 24vw;
-  left: -7%;
-  bottom: -12%;
-  background: rgba(58, 108, 178, .42);
-  animation: dbotAuroraC 20s ease-in-out infinite alternate;
-}
-
-.dbot-wave {
-  position: absolute;
-  width: 72vw;
-  height: 72vw;
-  border: 1px solid rgba(137, 181, 244, .32);
-  border-radius: 48% 52% 63% 37% / 38% 55% 45% 62%;
-  background:
-    linear-gradient(130deg, rgba(102, 154, 228, .11), rgba(31, 72, 129, .02) 55%, rgba(120, 171, 237, .08));
-  box-shadow:
-    inset 0 0 44px rgba(106, 160, 239, .06),
-    0 0 28px rgba(76, 133, 216, .03);
-  will-change: transform;
-  pointer-events: none;
-}
-
-.dbot-wave--1 {
-  left: -46vw;
-  top: 2vh;
-  transform: rotate(23deg);
-  animation: dbotWave1 21s ease-in-out infinite alternate;
-}
-
-.dbot-wave--2 {
-  right: -37vw;
-  top: 7vh;
-  width: 69vw;
-  height: 69vw;
-  transform: rotate(-18deg);
-  animation: dbotWave2 24s ease-in-out infinite alternate;
-}
-
-.dbot-wave--3 {
-  right: 4vw;
-  bottom: -54vw;
-  width: 85vw;
-  height: 72vw;
-  opacity: .55;
-  transform: rotate(11deg);
-  animation: dbotWave3 28s ease-in-out infinite alternate;
-}
-
-.dbot-horizon {
-  position: absolute;
-  left: -10%;
-  right: -10%;
-  bottom: -11%;
-  height: 28%;
-  background:
-    linear-gradient(180deg, rgba(116, 157, 212, .13), rgba(8, 19, 33, .12) 18%, rgba(3, 10, 18, .88)),
-    repeating-linear-gradient(
-      90deg,
-      transparent 0 92px,
-      rgba(132, 170, 218, .025) 93px 94px
-    );
-  border-top: 1px solid rgba(143, 183, 235, .11);
-  transform: perspective(620px) rotateX(70deg) scaleX(1.23);
-  box-shadow: 0 -18px 45px rgba(119, 164, 222, .08);
-}
-
-.dbot-star {
-  position: absolute;
-  display: block;
-  border-radius: 50%;
-  background: #8fc1ff;
-  box-shadow: 0 0 8px 2px rgba(94, 159, 255, .8);
-  opacity: .15;
-  animation: dbotTwinkle 4.4s ease-in-out infinite;
+    radial-gradient(ellipse at 50% 15%, #203958 0%, transparent 62%),
+    #0a1422;
 }
 
 .dbot-topbar {
@@ -1865,7 +1740,6 @@ body.sidebar-open { overflow: hidden; }
   border-radius: 50%;
   background: #72b5ff;
   box-shadow: 0 0 16px 5px rgba(92, 163, 255, .36);
-  animation: dbotStatusPulse 2.6s ease-in-out infinite;
 }
 
 .dbot-side-copy {
@@ -1902,50 +1776,16 @@ body.sidebar-open { overflow: hidden; }
   width: min(690px, calc(100vw - 48px));
   min-height: 690px;
   padding: 48px 56px 42px;
-  transform:
-    translate(-50%, -50%)
-    translate3d(calc(var(--mx) * .1), calc(var(--my) * .1), 0);
-  border: 1px solid rgba(186, 213, 250, .52);
-  border-radius: 34px;
-  background:
-    linear-gradient(145deg, rgba(53, 72, 99, .34), rgba(17, 31, 50, .56) 52%, rgba(14, 26, 44, .74)),
-    rgba(14, 28, 46, .38);
-  box-shadow:
-    0 36px 80px rgba(0, 0, 0, .34),
-    inset 0 1px 0 rgba(255, 255, 255, .14),
-    0 0 42px rgba(72, 125, 202, .12);
-  backdrop-filter: blur(22px) saturate(118%);
-  -webkit-backdrop-filter: blur(22px) saturate(118%);
-  transition: transform 700ms cubic-bezier(.2,.75,.2,1), border-color 300ms ease;
+  transform: translate(-50%, -50%);
+  border: 1px solid #2a405a;
+  border-radius: 22px;
+  background: #111f31;
+  box-shadow: 0 26px 68px rgba(0,0,0,.30);
+  transition: border-color 300ms ease;
 }
 
 .dbot-login-card:hover {
   border-color: rgba(189, 218, 255, .65);
-}
-
-.dbot-card-shine {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-  border-radius: inherit;
-  pointer-events: none;
-}
-
-.dbot-card-shine::before {
-  content: "";
-  position: absolute;
-  width: 44%;
-  height: 170%;
-  left: -62%;
-  top: -34%;
-  background: linear-gradient(
-    90deg,
-    transparent,
-    rgba(176, 211, 255, .07),
-    transparent
-  );
-  transform: rotate(17deg);
-  animation: dbotGlassSweep 10s ease-in-out infinite;
 }
 
 .dbot-bot-icon {
@@ -2201,53 +2041,6 @@ body.sidebar-open { overflow: hidden; }
   direction: rtl;
 }
 
-@keyframes dbotWave1 {
-  from { transform: rotate(19deg) translate3d(-1.5%, -1%, 0) scale(.99); }
-  to   { transform: rotate(27deg) translate3d(5%, 2.5%, 0) scale(1.045); }
-}
-
-@keyframes dbotWave2 {
-  from { transform: rotate(-20deg) translate3d(1%, -1%, 0) scale(1.02); }
-  to   { transform: rotate(-13deg) translate3d(-5%, 3%, 0) scale(.97); }
-}
-
-@keyframes dbotWave3 {
-  from { transform: rotate(9deg) translate3d(-1%, 0, 0) scale(1); }
-  to   { transform: rotate(15deg) translate3d(3%, -4%, 0) scale(1.035); }
-}
-
-@keyframes dbotAuroraA {
-  from { transform: translate3d(-3%, 0, 0) scale(.92); opacity: .15; }
-  to   { transform: translate3d(7%, 9%, 0) scale(1.12); opacity: .27; }
-}
-
-@keyframes dbotAuroraB {
-  from { transform: translate3d(3%, -4%, 0) scale(1); opacity: .16; }
-  to   { transform: translate3d(-10%, 8%, 0) scale(1.14); opacity: .26; }
-}
-
-@keyframes dbotAuroraC {
-  from { transform: translate3d(0, 1%, 0) scale(.95); }
-  to   { transform: translate3d(8%, -10%, 0) scale(1.15); }
-}
-
-@keyframes dbotTwinkle {
-  0%, 100% { opacity: .09; transform: scale(.8); }
-  48% { opacity: .82; transform: scale(1.45); }
-  58% { opacity: .34; transform: scale(1); }
-}
-
-@keyframes dbotStatusPulse {
-  0%, 100% { opacity: .65; transform: scale(.88); }
-  50% { opacity: 1; transform: scale(1.08); }
-}
-
-@keyframes dbotGlassSweep {
-  0%, 58% { left: -62%; opacity: 0; }
-  68% { opacity: 1; }
-  88%, 100% { left: 122%; opacity: 0; }
-}
-
 @media (max-width: 1100px) {
   .dbot-side-copy {
     display: none;
@@ -2334,9 +2127,6 @@ body.sidebar-open { overflow: hidden; }
     display: none;
   }
 
-  .dbot-wave {
-    opacity: .78;
-  }
 }
 
 @media (max-width: 460px) {
@@ -2369,10 +2159,6 @@ body.sidebar-open { overflow: hidden; }
     scroll-behavior: auto !important;
   }
 
-  .dbot-bg,
-  .dbot-login-card {
-    transform: none !important;
-  }
 }
 
 .dbot-links a {
@@ -2462,11 +2248,6 @@ p { line-height: 1.7; }
 
 .shell, .main, .content, .topbar, .sidebar { position: relative; }
 .shell { isolation: isolate; z-index: 1; }
-.admin-ambient { position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
-.admin-ambient-wave { position: absolute; border: 1px solid rgba(137,181,244,.12); border-radius: 48% 52% 63% 37% / 38% 55% 45% 62%; background: linear-gradient(130deg, rgba(102,154,228,.06), rgba(31,72,129,.01) 55%, rgba(120,171,237,.04)); will-change: transform; }
-.admin-ambient-wave.one { width: 60vw; height: 60vw; right: -38vw; top: 5vh; animation: dbotPanelWave 28s ease-in-out infinite alternate; }
-.admin-ambient-wave.two { width: 54vw; height: 54vw; left: -34vw; top: 32vh; animation: dbotPanelWave2 31s ease-in-out infinite alternate; }
-.admin-ambient-glow { position: absolute; width: 34vw; height: 28vw; left: 31%; top: -18%; border-radius: 50%; background: rgba(99,157,239,.13); filter: blur(72px); animation: dbotAuroraA 18s ease-in-out infinite alternate; }
 
 .sidebar {
   background: linear-gradient(180deg, rgba(15, 31, 51, .88), rgba(8, 20, 35, .9));
@@ -2658,13 +2439,8 @@ tbody tr:hover { background: rgba(79,130,194,.055); }
   from { transform: rotate(7deg) translate3d(-1%, 0, 0) scale(1); }
   to { transform: rotate(13deg) translate3d(3%, -3%, 0) scale(1.035); }
 }
-@keyframes dbotPanelWave2 {
-  from { transform: rotate(-14deg) translate3d(0, 0, 0) scale(.98); }
-  to { transform: rotate(-8deg) translate3d(4%, 2%, 0) scale(1.03); }
-}
 
 @media (max-width: 860px) {
-  .admin-ambient-wave { opacity: .7; }
   .topbar { height: 66px; }
   .content { padding-top: 18px; }
   .card, .panel, .table-card, .entity-card, .plan-order-panel { border-radius: 13px; }
@@ -2672,7 +2448,7 @@ tbody tr:hover { background: rgba(79,130,194,.055); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  body:after, .admin-ambient-wave, .admin-ambient-glow { animation: none !important; }
+  body:after { animation: none !important; }
 }
 
 

@@ -21,5 +21,5 @@ export function AdminDialog({label,onClose,children,busy=false}:{label:string;on
   document.addEventListener('keydown',onKey,true);
   return()=>{cancelAnimationFrame(frame);document.removeEventListener('keydown',onKey,true);document.body.style.overflow=overflow;if(previous?.isConnected)previous.focus();};
  },[]);
- return <div ref={root} className="modal-backdrop" role="dialog" aria-modal="true" aria-label={label} tabIndex={-1}>{children}</div>;
+ return <div ref={root} className="modal-backdrop admin-dialog-backdrop" role="dialog" aria-modal="true" aria-label={label} tabIndex={-1}>{children}</div>;
 }

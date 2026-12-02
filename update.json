@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "version": "1.5.0",
-  "build": 5,
+  "build": 6,
   "channel": "main",
   "notes": {
-    "en": "Telegram displays the original Rebecca subscription URL as the clickable link text.",
-    "fa": "نمایش خود آدرس اشتراک Rebecca به‌صورت قابل کلیک در پیام تلگرام"
+    "en": "Unified admin panel styles and responsive layouts, with lighter initial loading and fewer background requests.",
+    "fa": "یکپارچگی ظاهر وب‌پنل، بهبود چیدمان موبایل و کاهش حجم بارگذاری و درخواست‌های پس‌زمینه"
   }
 }
