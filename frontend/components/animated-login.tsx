@@ -1,9 +1,8 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useMemo, useRef, useState, type FormEvent, type PointerEvent } from 'react';
 import { ArrowLeft, Bot, Eye, EyeOff, LockKeyhole, UserRound } from 'lucide-react';
 import { LanguageSwitch } from '@/lib/ui-language';
-import './admin-workspace.css';
 
 type LoginNotice = { kind: 'error' | 'info'; text: string } | null;
 
@@ -16,6 +15,49 @@ type AnimatedLoginProps = {
   subtitle?: string;
 };
 
+const STAR_COUNT = 22;
+
+function AnimatedBackdrop() {
+  const stars = useMemo(
+    () =>
+      Array.from({ length: STAR_COUNT }, (_, i) => ({
+        id: i,
+        left: `${(i * 37 + 11) % 97}%`,
+        top: `${(i * 53 + 7) % 92}%`,
+        delay: `${((i * 0.37) % 4).toFixed(2)}s`,
+        duration: `${(3.5 + ((i * 0.29) % 3)).toFixed(2)}s`,
+        size: `${1 + (i % 3)}px`,
+      })),
+    [],
+  );
+
+  return (
+    <div className="dbot-bg" aria-hidden="true">
+      <div className="dbot-aurora dbot-aurora--a" />
+      <div className="dbot-aurora dbot-aurora--b" />
+      <div className="dbot-aurora dbot-aurora--c" />
+      <div className="dbot-wave dbot-wave--1" />
+      <div className="dbot-wave dbot-wave--2" />
+      <div className="dbot-wave dbot-wave--3" />
+      <div className="dbot-horizon" />
+      {stars.map((star) => (
+        <span
+          className="dbot-star"
+          key={star.id}
+          style={{
+            left: star.left,
+            top: star.top,
+            width: star.size,
+            height: star.size,
+            animationDelay: star.delay,
+            animationDuration: star.duration,
+          }}
+        />
+      ))}
+    </div>
+  );
+}
+
 export default function AnimatedLogin({
   nextUrl,
   notice = null,
@@ -24,8 +66,25 @@ export default function AnimatedLogin({
   title = 'Sign in to Admin Panel',
   subtitle = 'Professional bot management in a simple and secure workspace',
 }: AnimatedLoginProps) {
+  const pageRef = useRef<HTMLElement | null>(null);
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+
+  const handlePointerMove = (event: PointerEvent<HTMLElement>) => {
+    const node = pageRef.current;
+    if (!node || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const x = event.clientX / window.innerWidth - 0.5;
+    const y = event.clientY / window.innerHeight - 0.5;
+    node.style.setProperty('--mx', `${x * 18}px`);
+    node.style.setProperty('--my', `${y * 12}px`);
+  };
+
+  const handlePointerLeave = () => {
+    const node = pageRef.current;
+    if (!node) return;
+    node.style.setProperty('--mx', '0px');
+    node.style.setProperty('--my', '0px');
+  };
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     if (loading) {
@@ -36,7 +95,14 @@ export default function AnimatedLogin({
   };
 
   return (
-    <main className="dbot-login-page">
+    <main
+      ref={pageRef}
+      className="dbot-login-page"
+      onPointerMove={handlePointerMove}
+      onPointerLeave={handlePointerLeave}
+    >
+      <AnimatedBackdrop />
+
       <header className="dbot-topbar">
         <div className="dbot-brand" aria-label="D Bot Panel">
           <span className="dbot-brand-mark">D</span>
@@ -58,6 +124,7 @@ export default function AnimatedLogin({
       </aside>
 
       <section className="dbot-login-card" aria-labelledby="dbot-login-title">
+        <div className="dbot-card-shine" aria-hidden="true" />
         <div className="dbot-bot-icon" aria-hidden="true">
           <Bot size={49} strokeWidth={1.75} />
         </div>

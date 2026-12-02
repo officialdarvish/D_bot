@@ -16,7 +16,7 @@ import { BotHomeSettings } from '@/components/bot-home-settings';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AdminDialog } from '@/components/admin-dialog';
 import {useUiLanguage} from '@/lib/ui-language';
-import './admin-workspace.css';
+import { motion } from 'framer-motion';
 import {
   Activity,
   Archive,
@@ -222,7 +222,7 @@ const navGroups: { label: string; items: { key: SectionKey; title: string; href:
       { key: 'discounts', title: 'Discount Codes', href: '/admin/discounts', icon: Tag },
       { key: 'test-account', title: 'Test Account', href: '/admin/test-account', icon: ShieldCheck },
       { key: 'openvpn-profiles', title: 'Profile OpenVPN', href: '/admin/openvpn-profiles', icon: FileText },
-      { key: 'pasarguard-panel-sales', title: 'Reseller Panel Sales', href: '/admin/pasarguard-panel-sales', icon: Wallet }
+      { key: 'pasarguard-panel-sales', title: 'Resseller Map and options', href: '/admin/pasarguard-panel-sales', icon: Wallet }
     ]
   },
   { label: 'Users', items: [{ key: 'users', title: 'Users', href: '/admin/users', icon: Users }, { key: 'resellers', title: 'Resellers', href: '/admin/resellers', icon: UserCog }] },
@@ -239,7 +239,7 @@ const sectionTitles: Record<SectionKey, { title: string; subtitle: string }> = {
   'service-types': { title: 'Service Types', subtitle: 'Create and manage the service categories visible inside the bot.' },
   'test-account': { title: 'Test Account', subtitle: 'Configure the trial account users can receive from the Telegram bot.' },
   'openvpn-profiles': { title: 'Profile OpenVPN', subtitle: 'Upload, edit, view and bind .ovpn server profiles for MikroTik / Custom plans.' },
-  'pasarguard-panel-sales': { title: 'Reseller Panel Sales', subtitle: 'Initial sale price, PAYG wallet tariffs, user limits, server, and reseller panel orders.' },
+  'pasarguard-panel-sales': { title: 'Resseller Map and options', subtitle: 'Initial sale price, PAYG wallet tariffs, user limits, server, and reseller panel orders.' },
   plans: { title: 'Plans', subtitle: 'Public plans and reseller packages with real server bindings.' },
   payments: { title: 'Payments', subtitle: 'Card-to-card and account destinations for public and reseller payments.' },
   discounts: { title: 'Discount Codes', subtitle: 'Percentage and fixed Toman discount codes with per-user limits.' },
@@ -250,7 +250,7 @@ const sectionTitles: Record<SectionKey, { title: string; subtitle: string }> = {
   connection: { title: 'Connection', subtitle: 'Route Telegram traffic through direct, proxy, MikroTik SOCKS, or V2/Xray connections.' },
   backup: { title: 'Backup & Restore', subtitle: 'Configure website and bot backups, test Telegram delivery, and restore local backup files safely.' },
   custom: { title: 'Custom', subtitle: 'Customize Telegram bot messages and Mini App texts, buttons and settings.' },
-  miniapp: { title: 'Mini App', subtitle: '' },
+  miniapp: { title: 'MINI APP', subtitle: '' },
   settings: { title: 'Settings', subtitle: 'Website access, installation tools and reset controls.' }
 };
 
@@ -319,7 +319,7 @@ export function AdminDashboard({ initialSection }: { initialSection: SectionKey 
     document.addEventListener('input',changed,true);document.addEventListener('change',changed,true);
     return ()=>{document.removeEventListener('input',changed,true);document.removeEventListener('change',changed,true);document.documentElement.classList.remove('setup-embedded')};
   },[]);
-  const { t } = useUiLanguage();
+  useUiLanguage(); // Keep locale-sensitive display values in sync without remounting forms.
   const [section, setSection] = useState<SectionKey>(initialSection);
   const [sidebarHovered, setSidebarHovered] = useState(false);
   const [sidebarFocused,setSidebarFocused]=useState(false);
@@ -376,8 +376,6 @@ export function AdminDashboard({ initialSection }: { initialSection: SectionKey 
 
   useEffect(()=>{if((section==='openvpn-profiles'&&features?.openvpn===false)||(['resellers','pasarguard-panel-sales'].includes(section)&&features?.resellers===false))setSection('dashboard')},[section,features]);
   const title = sectionTitles[section];
-  const currentGroup = navGroups.find(group => group.items.some(item => item.key === section));
-  const SectionIcon = currentGroup?.items.find(item => item.key === section)?.icon || Bot;
   const heading = useRef<HTMLHeadingElement>(null);
   const moveFocus = useRef(false);
 
@@ -465,7 +463,12 @@ export function AdminDashboard({ initialSection }: { initialSection: SectionKey 
   }
 
   return (
-    <div className={`shell admin-workspace section-${section}`}>
+    <div className={`shell section-${section}`}>
+      <div className="admin-ambient" aria-hidden="true">
+        <span className="admin-ambient-glow" />
+        <span className="admin-ambient-wave one" />
+        <span className="admin-ambient-wave two" />
+      </div>
       <aside
         className={`sidebar ${collapsed ? 'collapsed' : ''} ${mobileOpen ? 'mobile-open' : ''}`}
         onMouseEnter={() => setSidebarHovered(true)}
@@ -531,10 +534,7 @@ export function AdminDashboard({ initialSection }: { initialSection: SectionKey 
         <header className="topbar">
           <div className="top-left">
             <button className="menu-btn" type="button" aria-label="Open navigation" aria-controls="admin-navigation" aria-expanded={mobileOpen} onClick={() => setMobileOpen((x) => !x)}><Menu /></button>
-            <div className="workspace-location" data-no-i18n="true">
-              <strong>D BOT</strong>
-              {currentGroup && <span>{t(currentGroup.label)}</span>}
-            </div>
+            {searchable && <label className="searchbox"><Search size={18} /><input ref={searchInput} aria-label="Search admin panel" value={globalQuery} onChange={(e) => setGlobalQuery(e.target.value)} placeholder="Search anything..." /><span className="kbd" aria-hidden="true">Ctrl / ⌘ K</span></label>}
           </div>
           <div className="top-actions only-profile">
             <button className="profile profile-button" onClick={() => setProfileOpen(true)}>
@@ -545,23 +545,12 @@ export function AdminDashboard({ initialSection }: { initialSection: SectionKey 
         </header>
 
         <div className="content">
-          <header className="page-title workspace-heading">
-            <div className="workspace-heading-copy">
-              <span className="workspace-heading-icon" aria-hidden="true"><SectionIcon size={24} /></span>
-              <div>
-                <h1 ref={heading} tabIndex={-1} data-no-i18n="true">{t(title.title)}</h1>
-                {title.subtitle && <p data-no-i18n="true">{t(title.subtitle)}</p>}
-              </div>
+          <div className="page-title">
+            <div><h1 ref={heading} tabIndex={-1}>{title.title}</h1>{title.subtitle ? <p>{title.subtitle}</p> : null}</div>
+            <div className="actions">
+              {section !== 'dashboard' && <button className="btn" onClick={() => setReloadKey((x) => x + 1)}><RefreshCw size={16} /> Refresh</button>}
             </div>
-            {section !== 'dashboard' && <div className="actions workspace-heading-actions">
-              {searchable && <label className="searchbox">
-                <Search size={17} aria-hidden="true" />
-                <input ref={searchInput} type="search" dir="auto" aria-label="Search admin panel" value={globalQuery} onChange={(e) => setGlobalQuery(e.target.value)} placeholder={section === 'users' ? 'Search users…' : 'Search resellers…'} />
-                <span className="kbd" aria-hidden="true">Ctrl / ⌘ K</span>
-              </label>}
-              <button className="btn" type="button" onClick={() => setReloadKey((x) => x + 1)}><RefreshCw size={16} aria-hidden="true" /> Refresh</button>
-            </div>}
-          </header>
+          </div>
 
           <SectionRenderer section={section} query={searchable ? globalQuery : ''} reloadKey={reloadKey} setAuthRequired={setAuthRequired} openModal={setModal} runAction={runAction} show={show} features={features} featuresError={capabilities.error} />
         </div>
@@ -588,14 +577,14 @@ function ProfileModal({ avatar, setAvatar, onClose, show }: { avatar: string; se
   }
   return (
     <AdminDialog label="Admin Profile" onClose={onClose}>
-      <div className="modal-card profile-modal">
+      <motion.div className="modal-card profile-modal" initial={{ scale: .96, opacity: 0 }} animate={{ scale: 1, opacity: 1 }}>
         <div className="modal-head"><h2>Admin Profile</h2><button type="button" className="icon-btn" aria-label="Close dialog" onClick={onClose}><X size={18} /></button></div>
         <div className="profile-preview avatar">{avatar ? <img src={avatar} alt="Admin" /> : 'A'}</div>
         <p className="muted">Role: <b>Owner</b></p>
         <label className="btn primary file-btn"><Upload size={16} /> Upload profile image<input type="file" accept="image/*" onChange={(e) => upload(e.target.files?.[0])} /></label>
         <button className="btn" onClick={() => { localStorage.removeItem('dbot_admin_avatar'); setAvatar(''); show('Profile photo removed', true); }}>Remove photo</button>
         <a className="btn danger" href={publicWebPath('/logout')}><LogOut size={16} /> Logout</a>
-      </div>
+      </motion.div>
     </AdminDialog>
   );
 }
@@ -673,7 +662,7 @@ function DashboardSection({ reloadKey, setAuthRequired, show }: any) {
   return (
     <>
       <div className="cards4">
-        {statCards.map(card => <StatCard key={card.label} {...card} />)}
+        {statCards.map((card, index) => <StatCard key={card.label} {...card} index={index} />)}
       </div>
       <div className="dashboard-status-row">
         <SystemStatus resources={data.resources} setAuthRequired={setAuthRequired} />
@@ -696,11 +685,11 @@ function DashboardSection({ reloadKey, setAuthRequired, show }: any) {
   );
 }
 
-function StatCard({ label, value, trend, icon: Icon, cls }: any) {
+function StatCard({ label, value, trend, icon: Icon, cls, index }: any) {
   return (
-    <div className={`card stat-card ${cls}`}>
+    <motion.div className={`card stat-card ${cls}`} initial={{ opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: index * .06 }}>
       <div className="stat-head"><div><div className="stat-label">{label}</div><div className="stat-value">{value}</div><div className="stat-trend">{pct(trend)} <span className="muted">vs previous range</span></div></div><div className="stat-icon"><Icon size={22} /></div></div>
-    </div>
+    </motion.div>
   );
 }
 
@@ -2004,7 +1993,7 @@ function ServiceTypesSection({ reloadKey, setAuthRequired, openModal, runAction,
 
 function EntityCard({ title, icon, badge, badgeClass = 'purple', badgeColor, kvs, actions, headingLevel = 2 }: { title: string; icon: React.ReactNode; badge?: string; badgeClass?: string; badgeColor?: string; kvs: [string, any][]; actions?: React.ReactNode; headingLevel?: 2 | 3 }) {
   const Heading = headingLevel === 3 ? 'h3' : 'h2';
-  return <section className="card entity-card"><div className="panel-head"><Heading className="row-left"><span className="tiny-avatar">{icon}</span><span data-no-i18n="true" dir="auto">{title}</span></Heading>{badge && <span className={`badge ${badgeClass}`} style={badgeColor ? { color: badgeColor, background: `${badgeColor}18`, borderColor: `${badgeColor}55` } : undefined}>{badge}</span>}</div><div className="kvs">{kvs.map(([k, v]) => <div className="kv" key={k}><span>{k}</span><b>{String(v ?? '-')}</b></div>)}</div>{actions && <div className="card-actions">{actions}</div>}</section>;
+  return <motion.section className="card entity-card" initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }}><div className="panel-head"><Heading className="row-left"><span className="tiny-avatar">{icon}</span><span data-no-i18n="true" dir="auto">{title}</span></Heading>{badge && <span className={`badge ${badgeClass}`} style={badgeColor ? { color: badgeColor, background: `${badgeColor}18`, borderColor: `${badgeColor}55` } : undefined}>{badge}</span>}</div><div className="kvs">{kvs.map(([k, v]) => <div className="kv" key={k}><span>{k}</span><b>{String(v ?? '-')}</b></div>)}</div>{actions && <div className="card-actions">{actions}</div>}</motion.section>;
 }
 
 function DataTable({ title, columns, rows }: { title: string; columns: string[]; rows: React.ReactNode[][] }) {
@@ -2110,7 +2099,7 @@ function FormModal({ modal, onClose, onSubmit, show, onAuthRequired }: { onAuthR
     } finally { setTesting(false); }
   }
   const isNewServer = modal.action === '/admin/servers/add' || modal.action.startsWith('/admin/servers/');
-  return <AdminDialog label={modal.title} onClose={onClose} busy={saving}><div className="modal-card"><div className="modal-head"><h2>{modal.title}</h2><button type="button" className="icon-btn" aria-label="Close dialog" disabled={saving} onClick={onClose}><X size={18} /></button></div><form className={`form-grid ${modal.action.startsWith('/admin/plans')?'plan-form':''}`} aria-busy={saving} onSubmit={submitCurrentForm}>{modal.fields.filter((f) => !f.hidden).filter(visible).map((field) => { const grouped = ['user-search','reseller-inbounds','checkbox-group','multiselect'].includes(field.type || ''); const FieldTag = grouped ? 'div' : 'label'; return <FieldTag role={grouped ? 'group' : undefined} aria-label={grouped ? field.label : undefined} key={field.name} className={`form-field field-${field.name} ${field.full ? 'full' : ''}`}><span>{field.label}</span>{field.type === 'user-search' ? <UserSearchField onPick={mergeUser} /> : field.type === 'textarea' ? <textarea required={field.required} placeholder={field.placeholder} value={values[field.name] || ''} onChange={(e) => change(field.name, e.target.value)} /> : field.type === 'reseller-inbounds' ? <div className="multi-picker">{csvValues('allowed_server_ids').map((sid) => {
+  return <AdminDialog label={modal.title} onClose={onClose} busy={saving}><motion.div className="modal-card" initial={{ scale: .96, opacity: 0 }} animate={{ scale: 1, opacity: 1 }}><div className="modal-head"><h2>{modal.title}</h2><button type="button" className="icon-btn" aria-label="Close dialog" disabled={saving} onClick={onClose}><X size={18} /></button></div><form className={`form-grid ${modal.action.startsWith('/admin/plans')?'plan-form':''}`} aria-busy={saving} onSubmit={submitCurrentForm}>{modal.fields.filter((f) => !f.hidden).filter(visible).map((field) => { const grouped = ['user-search','reseller-inbounds','checkbox-group','multiselect'].includes(field.type || ''); const FieldTag = grouped ? 'div' : 'label'; return <FieldTag role={grouped ? 'group' : undefined} aria-label={grouped ? field.label : undefined} key={field.name} className={`form-field field-${field.name} ${field.full ? 'full' : ''}`}><span>{field.label}</span>{field.type === 'user-search' ? <UserSearchField onPick={mergeUser} /> : field.type === 'textarea' ? <textarea required={field.required} placeholder={field.placeholder} value={values[field.name] || ''} onChange={(e) => change(field.name, e.target.value)} /> : field.type === 'reseller-inbounds' ? <div className="multi-picker">{csvValues('allowed_server_ids').map((sid) => {
     const configs = field.optionsBy?.map[sid] || [];
     const groupOptions=field.groupOptionsBy?.[sid]||[];
     if (!configs.length&&!groupOptions.length) return <div key={sid} className="muted" style={{padding:8}}>Server #{sid}: no inbound/group selection available (OpenVPN or not synchronized)</div>;
@@ -2124,7 +2113,7 @@ function FormModal({ modal, onClose, onSubmit, show, onAuthRequired }: { onAuthR
     }} /><span className="checkmark" aria-hidden="true">{checked ? '✓' : ''}</span><span className="checktext">{opt.label}</span></label>; })}</div>
     {groupOptions.length>0&&<label className="form-field" style={{marginTop:12}}><span>Sanaei client group</span><select value={policy.group_name||''} onChange={e=>change('inbound_policies_json',JSON.stringify({...resellerPolicies(),[sid]:{...policy,group_name:e.target.value}}))}>{groupOptions.map(option=><option key={String(option.value)} value={option.value}>{option.label}</option>)}</select></label>}
     {policy.mode === 'manual' && !selected.length && <p className="muted">Select at least one inbound/group or choose automatic.</p>}</div>;
-  })}<input type="hidden" value={values[field.name] || '{}'} readOnly /></div> : field.type === 'checkbox-group' ? <div className="checkbox-grid">{fieldOptions(field).filter((o) => String(o.value) !== '0').map((o) => { const value = String(o.value); const checked = csvValues(field.name).includes(value); return <label key={value} className={`checkline ${checked ? 'checked' : ''}`}><input type="checkbox" checked={checked} onChange={(e) => toggleCsvValue(field.name, value, e.currentTarget.checked)} /><span className="checkmark" aria-hidden="true">{checked ? '✓' : ''}</span><span className="checktext">{o.label}</span></label>; })}</div> : field.type === 'multiselect' ? <div className="multi-picker"><div className="multi-picker-toolbar"><span className="multi-picker-count">{csvValues(field.name).length} selected</span><div className="multi-picker-actions"><button type="button" className="btn mini" onClick={() => setAllMultiValues(field)}>Select all</button><button type="button" className="btn mini" onClick={() => change(field.name, '')}>Clear all</button></div></div><div className="checkbox-grid multi-checkbox-grid">{fieldOptions(field).filter((o) => String(o.value) !== '0').map((o) => { const value = String(o.value); const checked = csvValues(field.name).includes(value); return <button type="button" key={value} role="checkbox" aria-checked={checked} className={`checkline multi-checkline ${checked ? 'checked' : ''}`} onClick={() => toggleCsvValue(field.name, value, !checked)}><span className="checkmark" aria-hidden="true">{checked ? '✓' : ''}</span><span className="checktext">{o.label}</span></button>; })}</div>{fieldOptions(field).length === 0 && <p className="muted multi-picker-empty">No inbound is available for the selected server. Run Servers → Test &amp; Auto Fill first.</p>}<input type="hidden" value={values[field.name] || ''} readOnly /></div> : field.type === 'select' ? <select required={field.required} value={values[field.name] || ''} onChange={(e) => change(field.name, e.target.value)}>{fieldOptions(field).map((o) => <option key={String(o.value)} value={String(o.value)}>{o.label}</option>)}</select> : field.type === 'file' ? <input type="file" required={field.required} accept={field.placeholder || '.ovpn'} onChange={(e) => change(field.name, e.target.files?.[0] || null)} /> : <input type={field.type || 'text'} required={field.required} placeholder={field.placeholder} step={field.step} min={field.min} value={values[field.name] || ''} onChange={(e) => change(field.name, e.target.value)} />}</FieldTag>; })}<div className="form-actions">{isNewServer && <button type="button" className="btn success" disabled={testing || saving} onClick={testServerConnection}><CheckCircle2 size={16} /> {testing ? 'Testing...' : 'Test & Auto Fill'}</button>}<button type="button" className="btn" disabled={saving} onClick={onClose}>Cancel</button><button className="btn primary" type="submit" disabled={saving || testing}>{saving ? 'Saving...' : 'Save'}</button></div></form></div></AdminDialog>;
+  })}<input type="hidden" value={values[field.name] || '{}'} readOnly /></div> : field.type === 'checkbox-group' ? <div className="checkbox-grid">{fieldOptions(field).filter((o) => String(o.value) !== '0').map((o) => { const value = String(o.value); const checked = csvValues(field.name).includes(value); return <label key={value} className={`checkline ${checked ? 'checked' : ''}`}><input type="checkbox" checked={checked} onChange={(e) => toggleCsvValue(field.name, value, e.currentTarget.checked)} /><span className="checkmark" aria-hidden="true">{checked ? '✓' : ''}</span><span className="checktext">{o.label}</span></label>; })}</div> : field.type === 'multiselect' ? <div className="multi-picker"><div className="multi-picker-toolbar"><span className="multi-picker-count">{csvValues(field.name).length} selected</span><div className="multi-picker-actions"><button type="button" className="btn mini" onClick={() => setAllMultiValues(field)}>Select all</button><button type="button" className="btn mini" onClick={() => change(field.name, '')}>Clear all</button></div></div><div className="checkbox-grid multi-checkbox-grid">{fieldOptions(field).filter((o) => String(o.value) !== '0').map((o) => { const value = String(o.value); const checked = csvValues(field.name).includes(value); return <button type="button" key={value} role="checkbox" aria-checked={checked} className={`checkline multi-checkline ${checked ? 'checked' : ''}`} onClick={() => toggleCsvValue(field.name, value, !checked)}><span className="checkmark" aria-hidden="true">{checked ? '✓' : ''}</span><span className="checktext">{o.label}</span></button>; })}</div>{fieldOptions(field).length === 0 && <p className="muted multi-picker-empty">No inbound is available for the selected server. Run Servers → Test &amp; Auto Fill first.</p>}<input type="hidden" value={values[field.name] || ''} readOnly /></div> : field.type === 'select' ? <select required={field.required} value={values[field.name] || ''} onChange={(e) => change(field.name, e.target.value)}>{fieldOptions(field).map((o) => <option key={String(o.value)} value={String(o.value)}>{o.label}</option>)}</select> : field.type === 'file' ? <input type="file" required={field.required} accept={field.placeholder || '.ovpn'} onChange={(e) => change(field.name, e.target.files?.[0] || null)} /> : <input type={field.type || 'text'} required={field.required} placeholder={field.placeholder} step={field.step} min={field.min} value={values[field.name] || ''} onChange={(e) => change(field.name, e.target.value)} />}</FieldTag>; })}<div className="form-actions">{isNewServer && <button type="button" className="btn success" disabled={testing || saving} onClick={testServerConnection}><CheckCircle2 size={16} /> {testing ? 'Testing...' : 'Test & Auto Fill'}</button>}<button type="button" className="btn" disabled={saving} onClick={onClose}>Cancel</button><button className="btn primary" type="submit" disabled={saving || testing}>{saving ? 'Saving...' : 'Save'}</button></div></form></motion.div></AdminDialog>;
 }
 
 function UserSearchField({ onPick }: { onPick: (user: UserItem) => void }) {
@@ -2428,6 +2417,6 @@ function settingsWebsiteForm(map: Record<string, string>, language: 'en' | 'fa' 
 function openvpnProfileForm(serverOptionsList: any[], p?: OpenVPNProfileItem): ModalForm { return { title: p ? 'Edit OpenVPN Profile' : 'Add OpenVPN Profile', action: p ? `/admin/openvpn-profiles/${p.id}/edit` : '/admin/openvpn-profiles/add', defaults: p || { server_id: 0, file_name: 'profile.ovpn' }, fields: [{ name: 'name', label: 'Profile name', required: true }, { name: 'server_id', label: 'Bind to MikroTik / Custom server', type: 'select', options: serverOptionsList }, { name: 'file_name', label: 'File name', required: true }, { name: 'file', label: 'Upload .ovpn file', type: 'file', placeholder: '.ovpn', full: true }, { name: 'content', label: 'OVPN content', type: 'textarea', required: !p, full: true, placeholder: 'Paste .ovpn file content here or upload a file above' }] }; }
 function backupForm(): ModalForm { return { title: 'Backup Settings', action: '/admin/backup/save', defaults: { channel: '@dbot_backup_channel', time: '03:00' }, fields: [{ name: 'channel', label: 'Backup channel', required: true }, { name: 'time', label: 'Backup time', type: 'time', required: true }] }; }
 
-function SkeletonGrid() { return <div className="cards4 workspace-loading" role="status" aria-label="Loading" aria-busy="true"><div className="skeleton" /><div className="skeleton" /><div className="skeleton" /><div className="skeleton" /></div>; }
-function EmptyState({ message }: { message: string }) { return <div className="empty workspace-empty" role="status"><Archive size={20} aria-hidden="true" /><span>{message}</span></div>; }
+function SkeletonGrid() { return <div className="cards4" role="status" aria-label="Loading" aria-busy="true"><div className="skeleton" /><div className="skeleton" /><div className="skeleton" /><div className="skeleton" /></div>; }
+function EmptyState({ message }: { message: string }) { return <div className="empty" role="status">{message}</div>; }
 function EmptyInline() { return <div className="muted">No items found.</div>; }
