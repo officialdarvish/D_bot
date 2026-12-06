@@ -1,11 +1,12 @@
 """Telegram front end for the shared reseller checkout (no manual quota entry)."""
 import uuid
+from collections import Counter
 from aiogram import Router,F
 from aiogram.types import CallbackQuery,Message,InlineKeyboardMarkup,InlineKeyboardButton
 from aiogram.fsm.context import FSMContext
 from sqlalchemy import select
 from app.bot.states.public_states import ResellerJoin
-from app.bot.keyboards.common import back_button
+from app.bot.keyboards.common import back_button, reseller_package_label
 from app.bot.utils import edit_or_answer,ui_message
 from app.database.models import User,MiniAppOperation,Server
 from app.database.session import SessionLocal
@@ -92,7 +93,17 @@ async def choose_package(callback,state):
     data=await state.get_data()
     if data.get('join_mode')=='volume':
         async with SessionLocal() as s:cat=await flow.catalog(s,await buyer(s,callback.from_user))
-        rows=[button(f"{p['title']} · {p['volume_gb']} GB · {p['price']}",f"rjoin:package:{p['id']}") for p in cat['packages'] if p['server_id']==data.get('join_server_id')]
+        packages = [p for p in cat['packages'] if p['server_id'] == data.get('join_server_id')]
+        labels = [reseller_package_label(p['volume_gb'], p['price']) for p in packages]
+        counts = Counter(labels)
+        rows = []
+        for p, label in zip(packages, labels):
+            if counts[label] > 1:
+                # Packages with the same volume and price still need distinct choices.
+                title = ' '.join(p['title'].split())
+                short_title = f'{title[:16]}…' if len(title) > 16 else title
+                label = f"{short_title} | {p['days']} روز | بسته {p['id']}"
+            rows.append(button(label, f"rjoin:package:{p['id']}"))
         await edit_or_answer(callback,'بسته حجم نمایندگی را انتخاب کنید:',reply_markup=kb(rows));await callback.answer()
     else:await preview(callback,state)
 
@@ -107,7 +118,19 @@ async def preview(callback,state):
     try:
         async with SessionLocal() as s:q=await flow.quote(s,await buyer(s,callback.from_user),request(await state.get_data()))
         await state.update_data(join_amount=q['amount'])
-        text=f"🧾 {q['title']}\nسرور: {q['server_name']}\nتعرفه: {q['mode']}\nهزینه پنل: {q['setup_amount']:,} تومان\nشارژ اولیه: {q['initial_credit']:,} تومان\nبسته: {q.get('package_title') or '-'}\nهر گیگ: {q['rate']:,} تومان\nحداقل ترافیک اولیه: {q.get('min_initial_gb') or '-'} GB\nمبلغ نهایی: {q['amount']:,} تومان"
+        package_details = ''
+        if q['package_id']:
+            package_details = (
+                f"حجم: {q['volume_bytes'] / flow.GB:g} گیگ\n"
+                f"مدت اعتبار: {q['days']} روز\n"
+            )
+        text = (
+            f"🧾 {q['title']}\nسرور: {q['server_name']}\nتعرفه: {q['mode']}\n"
+            f"هزینه پنل: {q['setup_amount']:,} تومان\nشارژ اولیه: {q['initial_credit']:,} تومان\n"
+            f"بسته: {q.get('package_title') or '-'}\n{package_details}"
+            f"هر گیگ: {q['rate']:,} تومان\nحداقل ترافیک اولیه: {q.get('min_initial_gb') or '-'} GB\n"
+            f"مبلغ نهایی: {q['amount']:,} تومان"
+        )
         await edit_or_answer(callback,text,reply_markup=kb([button('ادامه و پرداخت','rjoin:pay')]))
     except ValueError as exc:await callback.answer(str(exc),show_alert=True);return
     await callback.answer()

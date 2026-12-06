@@ -15,7 +15,7 @@ from qrcode.exceptions import DataOverflowError
 from app.bot.config_delivery import send_config_photo, send_config_text
 from app.database.session import SessionLocal
 from app.database.models import User, Server, Plan, PaymentCard, ResellerAccount, ResellerPackage, ResellerTopupRequest, ResellerAccessRequest, ClientService, ResellerServiceActivity, DiscountCode, DiscountUsage, ResellerUsernameCounter
-from app.bot.keyboards.common import CB_RESELLER, back_button, back_main_inline, main_menu_inline, get_user_button, report_home_inline
+from app.bot.keyboards.common import CB_RESELLER, back_button, back_main_inline, main_menu_inline, get_user_button, report_home_inline, reseller_package_label
 from app.bot.states.public_states import ResellerCreateUser, ResellerTopupFlow, ResellerDiscountInput, ResellerRenewUser, ResellerAddVolume, ResellerAddDays
 from app.bot.utils import send_single_message, edit_or_answer, ui_message, forget_ui_message
 from app.bot.error_reporting import handle_user_facing_error
@@ -261,11 +261,8 @@ def format_irt_dot(amount: int) -> str:
     return f'{int(amount):,}'.replace(',', '.')
 
 def reseller_package_button_text(package: ResellerPackage, is_admin: bool = False) -> str:
-    volume_text = f'{package.volume_gb:g} گیگ'
     price_text = 'رایگان برای مدیر' if is_admin else plan_price_label(package)
-    if is_admin:
-        return f'پلن حجم | {volume_text} | {price_text}'
-    return f'پلن حجم | {volume_text} | {price_text}'
+    return reseller_package_label(package.volume_gb, price_text)
 
 
 def _reseller_pricing_snapshot(data: dict, package: ResellerPackage):

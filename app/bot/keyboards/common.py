@@ -176,6 +176,10 @@ def back_button(callback_data: str = CB_BACK_MAIN):
     return InlineKeyboardButton(text=BTN_BACK, callback_data=callback_data)
 
 
+def reseller_package_label(volume_gb: int | float, price_text: str) -> str:
+    return f'پلن حجم | {volume_gb:g} گیگ | {price_text}'
+
+
 def report_home_inline() -> InlineKeyboardMarkup:
     """Home button for persistent audit/notification messages.
 

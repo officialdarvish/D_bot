@@ -49,6 +49,62 @@ def test_visibility_auth_and_three_enabled_choices(join,monkeypatch):
  assert c.get('/api/miniapp/reseller-join',headers=H).status_code==409
 
 
+def test_telegram_rebecca_packages_match_sanaei_and_show_details_before_payment(join, monkeypatch):
+    from app.bot.handlers.public import reseller_join
+    from app.bot.handlers.public.reseller import reseller_package_button_text
+
+    _, sessions, _ = join
+    monkeypatch.setattr(reseller_join, 'SessionLocal', sessions)
+    edit = AsyncMock()
+    monkeypatch.setattr(reseller_join, 'edit_or_answer', edit)
+    full_title = '۱۰۰۰ گیگ ۶۰ روزه ـ بسته ویژه نمایندگی روبکا'
+    callback = SimpleNamespace(from_user=SimpleNamespace(id=11), answer=AsyncMock(), data='rjoin:package:3')
+    selection = {'join_kind': 'volume', 'join_mode': 'volume', 'join_server_id': 4}
+
+    async def update_data(**values):
+        selection.update(values)
+
+    state = SimpleNamespace(get_data=AsyncMock(return_value=selection), update_data=update_data)
+
+    async def run():
+        async with sessions() as session:
+            sanaei = await session.get(ResellerPackage, 1)
+            sanaei.volume_gb = 1000
+            sanaei.price_irt = 1500000
+            session.add(Server(id=4, name='Rebecca', server_type='rebecca', panel_url='https://rebecca.example', username='private', password_encrypted='private', meta={'scope': 'reseller'}))
+            session.add_all([
+                ResellerPackage(id=3, title=full_title, server_id=4, volume_gb=1000, price_irt=1500000, reseller_validity_days=60),
+                ResellerPackage(id=4, title='روبکا دلاری', server_id=4, volume_gb=500, meta={'pricing_currency': 'USD', 'price_usd': '10.50'}),
+                PaymentCard(server_id=4, server_type='reseller', card_number='3333', owner_name='Rebecca seller'),
+            ])
+            await session.commit()
+            expected = reseller_package_button_text(sanaei)
+
+        await reseller_join.choose_package(callback, state)
+        keyboard = edit.await_args.kwargs['reply_markup'].inline_keyboard
+        assert [(row[0].text, row[0].callback_data) for row in keyboard[:-1]] == [
+            (expected, 'rjoin:package:3'),
+            ('پلن حجم | 500 گیگ | $10.5', 'rjoin:package:4'),
+        ]
+        assert expected == 'پلن حجم | 1000 گیگ | 1,500,000 تومان'
+
+        await reseller_join.package(callback, state)
+        summary = edit.await_args.args[1]
+        assert full_title in summary
+        assert 'حجم: 1000 گیگ' in summary and 'مدت اعتبار: 60 روز' in summary
+        assert selection['join_amount'] == 1500000
+
+        async with sessions() as session:
+            session.add(ResellerPackage(id=5, title='پلن دیگر', server_id=4, volume_gb=1000, price_irt=1500000, reseller_validity_days=90))
+            await session.commit()
+        await reseller_join.choose_package(callback, state)
+        keyboard = edit.await_args.kwargs['reply_markup'].inline_keyboard
+        assert '60 روز' in keyboard[0][0].text and keyboard[0][0].callback_data == 'rjoin:package:3'
+        assert '90 روز' in keyboard[2][0].text and keyboard[2][0].callback_data == 'rjoin:package:5'
+
+    asyncio.run(run())
+
+
 def test_volume_payment_grants_exact_package_once_and_no_access_before_approval(join):
  c,sessions,config=join;b=request()
  q=c.post('/api/miniapp/reseller-join/quote',headers=H,json={'key':str(uuid.uuid4()),**b}).json()
