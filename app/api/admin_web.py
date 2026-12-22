@@ -13,11 +13,13 @@ from decimal import Decimal
 from typing import Any
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response, UploadFile, File, Header
+from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response, UploadFile, File, Header, Query
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse, FileResponse
 from starlette.background import BackgroundTask
 from sqlalchemy import select, func, update, delete, String, text, case
 
+from app.services.discount_history import discount_status, panel_time, parse_expiry, usage_history
+from app.services.discount_service import remove_discount
 from app.core.branding import BRAND_NAME
 from app.core.config import settings
 from app.core.security import encrypt_text, decrypt_text, verify_password
@@ -28,7 +30,7 @@ from app.database.session import SessionLocal
 from app.database.base import Base
 from app.database.models import (
     User, Server, ServerCategory, Plan, PaymentCard, DiscountCode,
-    ResellerAccount, ResellerAccessRequest, Ticket, TicketMessage, Order, ClientService, ResellerPackage, Setting, DiscountUsage,
+    ResellerAccount, ResellerAccessRequest, Ticket, TicketMessage, Order, ClientService, ResellerPackage, Setting, DiscountUsage, DiscountRelease,
     ResellerBillingEntry, ResellerUsageMeter, ResellerWalletReceipt, ResellerBuildConfig, ResellerTopupRequest, PasarGuardPanelOrder, PasarGuardPanelMeter, WalletTransaction, TestAccountUsage, OpenVPNProfile, ResellerServiceActivity,
     TestAccountCounter, ServiceUsernameCounter, ResellerUsernameCounter, ServiceDeletionTask, ServiceConversion,
 )
@@ -3875,11 +3877,29 @@ async def _discount_form_values(request: Request):
     form = await request.form()
     code = str(form.get('code') or '').strip().upper().replace(' ', '')
     discount_type = str(form.get('discount_type') or 'percent')
-    value = int(form.get('value') or 0)
-    max_uses = int(form.get('max_uses') or 1)
-    per_user_limit = int(form.get('per_user_limit') or 1)
+    try:
+        value = int(form.get('value') or 0)
+        max_uses = int(form.get('max_uses') or 1)
+        per_user_limit = int(form.get('per_user_limit') or 1)
+    except ValueError as exc:
+        raise HTTPException(400, 'Invalid discount value or usage limit') from exc
+    if (not code or len(code) > 80 or discount_type not in {'percent', 'fixed'} or
+            not 0 < value < 2**63 or discount_type == 'percent' and value > 100 or
+            not 0 <= max_uses < 2**31 or not 0 <= per_user_limit < 2**31):
+        raise HTTPException(400, 'Invalid discount code, value or usage limit')
     scopes = [_discount_scope_ids(form, name) for name in ('allowed_server_ids', 'allowed_category_ids', 'allowed_plan_ids')]
     return code, discount_type, value, max_uses, per_user_limit, *scopes
+
+
+def _discount_settings(form, discount):
+    try:
+        discount.expires_at = parse_expiry(form, discount.expires_at)
+    except (ValueError, OverflowError) as exc:
+        raise HTTPException(400, f'Invalid expiration date and time ({settings.TZ})') from exc
+    if 'is_active' in form:
+        if form['is_active'] not in {'true', 'false'}:
+            raise HTTPException(400, 'Invalid discount state')
+        discount.is_active = form['is_active'] == 'true'
 
 
 async def _validate_discount_scope(session, server_ids, category_ids, plan_ids):
@@ -3891,7 +3911,8 @@ async def _validate_discount_scope(session, server_ids, category_ids, plan_ids):
 
 
 def _discount_catalog_fields(categories, plans, discount=None):
-    fields = ''
+    expiry = panel_time(discount.expires_at)[:19] if discount and discount.expires_at else ''
+    fields = field('expires_at', f'Expires ({settings.TZ}) · leave empty for no expiration', 'datetime-local', expiry)
     for name, label, items, attr in (
         ('allowed_category_ids', 'Allowed categories', categories, 'name'),
         ('allowed_plan_ids', 'Allowed plans', plans, 'title'),
@@ -4519,30 +4540,40 @@ async def disc_add(request: Request, _: str = Depends(_auth_user)):
     if not code: return fail(request, 'Code required', 400)
     async with SessionLocal() as s:
         await _validate_discount_scope(s, server_ids, category_ids, plan_ids)
-        s.add(DiscountCode(code=code,discount_type=discount_type,value=value,max_uses=max_uses,per_user_limit=per_user_limit,allowed_server_ids=server_ids,allowed_category_ids=category_ids,allowed_plan_ids=plan_ids,is_active=True)); await s.commit()
+        discount = DiscountCode(code=code, discount_type=discount_type, value=value,
+                                max_uses=max_uses, per_user_limit=per_user_limit, is_active=True,
+                                allowed_server_ids=server_ids, allowed_category_ids=category_ids,
+                                allowed_plan_ids=plan_ids)
+        _discount_settings(await request.form(), discount)
+        s.add(discount)
+        await s.commit()
     return ok(request, '/admin/discounts', 'Done')
 
 @router.post('/admin/discounts/{did}/edit')
 async def disc_edit(request: Request, did:int, _: str = Depends(_auth_user)):
     code, discount_type, value, max_uses, per_user_limit, server_ids, category_ids, plan_ids = await _discount_form_values(request)
     async with SessionLocal() as s:
-        obj=await s.get(DiscountCode,did)
-        if obj:
-            await _validate_discount_scope(s, server_ids, category_ids, plan_ids)
-            form = await request.form()
-            if 'allowed_category_ids' in form: obj.allowed_category_ids=category_ids
-            if 'allowed_plan_ids' in form: obj.allowed_plan_ids=plan_ids
-            obj.code=code; obj.discount_type=discount_type; obj.value=value; obj.max_uses=max_uses; obj.per_user_limit=per_user_limit; obj.allowed_server_ids=server_ids
-            await s.commit()
+        obj = await s.get(DiscountCode, did, with_for_update=True)
+        if not obj:
+            raise HTTPException(404, 'Discount not found')
+        await _validate_discount_scope(s, server_ids, category_ids, plan_ids)
+        form = await request.form()
+        _discount_settings(form, obj)
+        if 'allowed_category_ids' in form: obj.allowed_category_ids=category_ids
+        if 'allowed_plan_ids' in form: obj.allowed_plan_ids=plan_ids
+        obj.code=code; obj.discount_type=discount_type; obj.value=value; obj.max_uses=max_uses; obj.per_user_limit=per_user_limit; obj.allowed_server_ids=server_ids
+        await s.commit()
     return ok(request, '/admin/discounts', 'Done')
 @router.post('/admin/discounts/{did}/delete')
 @router.get('/admin/discounts/{did}/delete')
 async def disc_del(request: Request, did:int, _: str = Depends(_auth_user)):
     async with SessionLocal() as s:
-        obj=await s.get(DiscountCode,did)
+        obj = await s.get(DiscountCode, did, with_for_update=True)
         if obj:
-            await s.execute(delete(DiscountUsage).where(DiscountUsage.discount_id==did))
-            await s.delete(obj); await s.commit()
+            deleted = await remove_discount(s, obj)
+            await s.commit()
+            if not deleted:
+                return ok(request, '/admin/discounts', 'Discount disabled to preserve history')
     return ok(request, '/admin/discounts', 'Discount code deleted')
 
 @router.get('/admin-legacy/resellers', response_class=HTMLResponse)
@@ -4768,7 +4799,7 @@ def _backup_models():
     return [
         ('users', User), ('miniapp_operations', MiniAppOperation), ('settings', Setting), ('servers', Server), ('categories', ServerCategory),
         ('payment_cards', PaymentCard), ('plans', Plan), ('discount_codes', DiscountCode),
-        ('discount_usages', DiscountUsage), ('reseller_accounts', ResellerAccount),
+        ('discount_usages', DiscountUsage), ('discount_releases', DiscountRelease), ('reseller_accounts', ResellerAccount),
         ('reseller_usage_meters', ResellerUsageMeter), ('reseller_billing_entries', ResellerBillingEntry), ('reseller_wallet_receipts', ResellerWalletReceipt),
         ('reseller_access_requests', ResellerAccessRequest), ('reseller_packages', ResellerPackage),
         ('reseller_build_configs', ResellerBuildConfig), ('reseller_topup_requests', ResellerTopupRequest),
@@ -4784,7 +4815,7 @@ def _backup_models():
 def _restore_delete_order():
     return [
         MiniAppOperation, ResellerWalletReceipt, ResellerBillingEntry, ResellerUsageMeter, TicketMessage, Ticket, WalletTransaction, Order,
-        ServiceConversion, ResellerServiceActivity, TestAccountUsage, ClientService, ServiceDeletionTask, DiscountUsage, PasarGuardPanelOrder, ResellerTopupRequest, ResellerBuildConfig,
+        ServiceConversion, ResellerServiceActivity, TestAccountUsage, ClientService, ServiceDeletionTask, DiscountRelease, DiscountUsage, PasarGuardPanelOrder, ResellerTopupRequest, ResellerBuildConfig,
         ResellerPackage, ResellerAccessRequest, ResellerAccount, DiscountCode, Plan, PaymentCard,
         TestAccountCounter, ServiceUsernameCounter, ResellerUsernameCounter, ServerCategory, Server, Setting, User,
     ]
@@ -4794,7 +4825,7 @@ def _restore_insert_order():
     return [
         ('users', User), ('miniapp_operations', MiniAppOperation), ('settings', Setting), ('servers', Server), ('categories', ServerCategory),
         ('payment_cards', PaymentCard), ('plans', Plan), ('discount_codes', DiscountCode),
-        ('discount_usages', DiscountUsage), ('reseller_accounts', ResellerAccount),
+        ('discount_usages', DiscountUsage), ('discount_releases', DiscountRelease), ('reseller_accounts', ResellerAccount),
         ('reseller_usage_meters', ResellerUsageMeter), ('reseller_billing_entries', ResellerBillingEntry), ('reseller_wallet_receipts', ResellerWalletReceipt),
         ('reseller_access_requests', ResellerAccessRequest), ('reseller_packages', ResellerPackage),
         ('reseller_build_configs', ResellerBuildConfig), ('reseller_topup_requests', ResellerTopupRequest),
@@ -6867,6 +6898,20 @@ async def api_v2_payments(_: str = Depends(_auth_user)):
         items=(await s.execute(select(PaymentCard).order_by(PaymentCard.id.desc()))).scalars().all()
     return {'ok':True,'items':[{'id':p.id,'server_type':p.server_type,'server_id':p.server_id,'card_number':p.card_number,'owner_name':p.owner_name,'reviewer_telegram_id':getattr(p,'reviewer_telegram_id',None),'is_active':p.is_active} for p in items]}
 
+@router.get('/admin/api/v2/discounts/{did}/history')
+async def discount_history(did: int, response: Response, q: str = Query('', max_length=128),
+                           page: int = Query(1, ge=1, le=1_000_000),
+                           page_size: int = Query(20, ge=1, le=100),
+                           status: str = Query('', pattern='^(approved|pending|awaiting_receipt|rejected|cancelled|failed|unknown)?$'),
+                           _: str = Depends(_auth_user)):
+    response.headers['Cache-Control'] = 'private, no-store'
+    async with SessionLocal() as session:
+        discount = await session.get(DiscountCode, did)
+        if not discount:
+            raise HTTPException(404, 'Discount not found')
+        return await usage_history(session, discount, q, page, page_size, status)
+
+
 @router.get('/admin/api/v2/discounts')
 async def api_v2_discounts(_: str = Depends(_auth_user)):
     async with SessionLocal() as s:
@@ -6878,14 +6923,15 @@ async def api_v2_discounts(_: str = Depends(_auth_user)):
     category_names={c.id:c.name for c in categories}
     plan_names={p.id:p.title for p in plans}
     out=[]
+    now = datetime.utcnow()
     for d in items:
         server_ids=_discount_allowed_server_ids(d)
         server_names=[]
         for sid in server_ids:
             srv=srv_by_id.get(sid)
             server_names.append(((srv.meta or {}).get('display_name') or srv.name) if srv else f'Server #{sid}')
-        out.append({'id':d.id,'code':d.code,'discount_type':d.discount_type,'value':int(d.value or 0),'max_uses':d.max_uses,'per_user_limit':d.per_user_limit,'used_count':d.used_count,'expires_at':dt_iso(d.expires_at),'is_active':d.is_active,'allowed_server_ids':server_ids,'allowed_server_names':server_names,'allowed_category_ids':d.allowed_category_ids or [],'allowed_plan_ids':d.allowed_plan_ids or [],'allowed_category_names':[category_names.get(i,f'Category #{i}') for i in (d.allowed_category_ids or [])],'allowed_plan_names':[plan_names.get(i,f'Plan #{i}') for i in (d.allowed_plan_ids or [])]})
-    return {'ok':True,'items':out,'categories':[{'id':c.id,'name':c.name} for c in categories],'plans':[{'id':p.id,'title':p.title,'category_id':p.category_id} for p in plans]}
+        out.append({'id':d.id,'code':d.code,'discount_type':d.discount_type,'value':int(d.value or 0),'max_uses':d.max_uses,'per_user_limit':d.per_user_limit,'used_count':d.used_count,'expires_at':panel_time(d.expires_at),'status':discount_status(d, now),'is_active':d.is_active,'allowed_server_ids':server_ids,'allowed_server_names':server_names,'allowed_category_ids':d.allowed_category_ids or [],'allowed_plan_ids':d.allowed_plan_ids or [],'allowed_category_names':[category_names.get(i,f'Category #{i}') for i in (d.allowed_category_ids or [])],'allowed_plan_names':[plan_names.get(i,f'Plan #{i}') for i in (d.allowed_plan_ids or [])]})
+    return {'ok':True,'timezone':settings.TZ,'items':out,'categories':[{'id':c.id,'name':c.name} for c in categories],'plans':[{'id':p.id,'title':p.title,'category_id':p.category_id} for p in plans]}
 
 def _parse_reseller_server_selection(raw: str) -> list[int]:
     """Reject malformed IDs instead of silently granting a different server."""

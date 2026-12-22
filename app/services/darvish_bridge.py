@@ -123,7 +123,7 @@ async def receive_event(session,raw,timestamp,signature,event_id):
         if order.status=='waiting_bridge':
             order.status='rejected';order.rejection_reason=str(data.get('reason') or 'Bridge receipt rejected')[:500]
             from app.services.discount_service import release_order_discount_usage
-            await release_order_discount_usage(session,order_id=order.id,user_id=user.id,code=meta.get('discount_code'),source='renew' if meta.get('miniapp_renewal') else 'buy')
+            await release_order_discount_usage(session, order, 'rejected')
     else:raise ValueError('Unsupported Bridge event')
     session.add(Setting(key=seen,value=str(order.id)))
     await session.commit()

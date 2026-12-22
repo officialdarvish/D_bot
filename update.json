@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "version": "1.5.0",
-  "build": 9,
+  "build": 10,
   "channel": "main",
   "notes": {
-    "en": "Matches Rebecca reseller plan buttons to the Sanaei format and shows the full plan name, quota, and validity before payment.",
-    "fa": "یکسان‌سازی دکمه‌های پلن نمایندگی روبکا با قالب سنایی و نمایش نام کامل، حجم و مدت اعتبار پیش از پرداخت"
+    "en": "Keeps discounted renewal payments open, adds optional code expiry and searchable usage history, and releases cancelled or rejected reservations once.",
+    "fa": "رفع مشکل پرداخت تمدید با تخفیف، افزودن زمان انقضا و تاریخچه قابل جست‌وجو و بازگرداندن ظرفیت کد پس از لغو یا رد رسید."
   }
 }

@@ -25,13 +25,13 @@ from app.services.nowpayments_service import NowPaymentsService
 from app.bot.payment_audit import notify_paid_order, date_label
 from app.bot.keyboards.common import CB_BUY, CB_QUERY, back_button, back_main_inline, main_menu_inline, report_home_inline, rules_keyboard
 from app.database.defaults import get_setting_value, WELCOME_TEXT_DEFAULT, RULES_TEXT_DEFAULT
-from app.bot.utils import send_single_message, edit_or_answer, ui_message, ui_callback_message
+from app.bot.utils import send_single_message, edit_or_answer, ui_message, ui_callback_message, ui_page
 from app.bot.error_reporting import handle_user_facing_error, report_bot_error
 from app.bot.service_presenter import send_service_info as send_service_card
 from app.bot.renewal_delivery import send_renewal_confirmation
 from app.services.referral_service import apply_purchase_commission
 from app.services.renewal_scope import renewal_plan_allowed
-from app.services.discount_service import apply_discount_amount, mark_discount_used, release_order_discount_usage
+from app.services.discount_service import apply_discount_amount, mark_discount_used, order_discount_usage_source, release_order_discount_usage
 from app.services.plan_order import saved_category_order, saved_plan_order, sort_by_saved_order, sort_categories_by_saved_order
 from app.services.catalog_settings import category_service_bindings, categories_for_service, service_badges
 from app.services.category_visibility import category_name_key, category_button_label, sellable_category_groups, eligible_category_ids_for_servers, category_group_rows, category_is_enabled, public_provider_servers
@@ -692,7 +692,7 @@ def payment_methods_keyboard(data: dict, *, include_discount: bool = True) -> In
     if include_discount:
         rows.append([InlineKeyboardButton(text='🏷 اعمال کد تخفیف', callback_data='pay:discount')])
     rows.append([InlineKeyboardButton(text='کیف پول', callback_data='pay:wallet'), InlineKeyboardButton(text='کارت به کارت', callback_data='pay:card')])
-    if data.get('bridge_enabled'):rows.append([InlineKeyboardButton(text='🌉 Darvish Bridge',callback_data='pay:bridge')])
+    if data.get('bridge_enabled') and data.get('final_amount') != 0:rows.append([InlineKeyboardButton(text='🌉 Darvish Bridge',callback_data='pay:bridge')])
     plan_id = data.get('plan_id') or 0
     rows.append([back_button(f'buy:plan:{plan_id}')])
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -1041,16 +1041,27 @@ async def buy_password_back_to_username(callback: CallbackQuery, state: FSMConte
     await safe_callback_answer(callback)
 
 
+async def cancel_receipt_draft(state: FSMContext, telegram_id: int) -> None:
+    """Back may restore a UI snapshot instead of calling the old receipt handler."""
+    oid = (await state.get_data()).get('order_id')
+    if not oid:
+        return
+    async with SessionLocal() as session:
+        order = await session.get(Order, int(oid), with_for_update=True)
+        if (not order or order.checkout_key or order.status != 'waiting_receipt'
+                or order.receipt_file_id or not order.payment_method.startswith(('card:', 'renew:'))):
+            return
+        owner = await session.get(User, order.user_id)
+        if not owner or owner.telegram_id != telegram_id:
+            return
+        await release_order_discount_usage(session, order, 'cancelled')
+        order.status = 'cancelled'
+        await session.commit()
+
+
 @router.callback_query(F.data == 'pay:back_methods_from_receipt')
 async def buy_receipt_back(callback: CallbackQuery, state: FSMContext):
-    data = await state.get_data()
-    order_id = data.get('order_id')
-    if order_id:
-        async with SessionLocal() as session:
-            order = await session.get(Order, int(order_id))
-            if order and order.status == 'waiting_receipt':
-                order.status = 'cancelled'
-                await session.commit()
+    await cancel_receipt_draft(state, callback.from_user.id)
     await state.update_data(order_id=None)
     await show_buy_payment_methods_callback(callback, state, 'یک مرحله برگشتید. روش پرداخت را انتخاب کنید:')
 
@@ -1070,7 +1081,7 @@ async def buy_discount_apply(message: Message, state: FSMContext):
     data = await state.get_data()
     quote = _pricing_snapshot(data, plan)
     pricing_extra = (f'\n💵 قیمت پایه: ${quote.price_usd}\n💱 نرخ لحظه‌ای والکس: {int(quote.usd_rate_tmn or 0):,} تومان' if quote.currency == 'USD' else '')
-    await ui_message(message, f'✅ کد تخفیف اعمال شد.\n\nمبلغ قبلی: {quote.amount_irt:,} تومان{pricing_extra}\nمبلغ جدید: {final:,} تومان\n\nحالا روش پرداخت را انتخاب کنید:', reply_markup=payment_methods_keyboard(await payment_state(state), include_discount=False))
+    await ui_page(message, f'✅ کد تخفیف اعمال شد.\n\nمبلغ قبلی: {quote.amount_irt:,} تومان{pricing_extra}\nمبلغ جدید: {final:,} تومان\n\nحالا روش پرداخت را انتخاب کنید:', reply_markup=payment_methods_keyboard(await payment_state(state), include_discount=False))
 
 def is_duplicate_service_username_error(exc: BaseException) -> bool:
     tokens = (
@@ -1234,7 +1245,7 @@ async def buy_payment(callback: CallbackQuery, state: FSMContext):
             final_amount, err, discount_obj = await apply_discount_amount(session, discount_code, quote.amount_irt, user.id, 'buy', server.id if server else None, plan_id=plan.id)
             if err:
                 await ui_callback_message(callback, '❌ ' + err, reply_markup=InlineKeyboardMarkup(inline_keyboard=[[back_button('pay:discount')]])); await safe_callback_answer(callback); return
-        if callback.data == 'pay:crypto':
+        if callback.data == 'pay:crypto' and final_amount > 0:
             order = Order(user_id=user.id, plan_id=plan.id, amount_irt=final_amount, payment_method=f'crypto:{data["username"]}' + (f':discount:{discount_code}' if discount_code else ''), status='waiting_crypto', pricing_meta=_order_pricing_meta(data, plan, final_amount, discount_code))
             session.add(order)
             await session.flush()
@@ -1246,7 +1257,7 @@ async def buy_payment(callback: CallbackQuery, state: FSMContext):
                 await safe_callback_answer(callback); return
             order.external_payment_id = str(pay.get('payment_id') or '')
             order.external_invoice_url = pay.get('invoice_url') or pay.get('payment_url') or None
-            await mark_discount_used(session, discount_obj, user.id, 'buy')
+            await mark_discount_used(session, discount_obj, user.id, order_discount_usage_source(order.id, 'buy'))
             await session.commit(); await state.clear()
             pay_amount = pay.get('pay_amount') or '-'
             pay_currency = (pay.get('pay_currency') or settings.NOWPAYMENTS_PAY_CURRENCY).upper()
@@ -1262,7 +1273,7 @@ async def buy_payment(callback: CallbackQuery, state: FSMContext):
             await ui_callback_message(callback, text, reply_markup=InlineKeyboardMarkup(inline_keyboard=[[back_button('pay:back_methods')]]))
             await safe_callback_answer(callback); return
 
-        if callback.data == 'pay:wallet':
+        if callback.data == 'pay:wallet' or final_amount == 0:
             field=wallet_field(server.server_type); balance=getattr(user, field, 0) or 0
             if balance < final_amount:
                 await ui_callback_message(callback, 'موجودی کیف پول اصلی کافی نیست. لطفاً کیف پول را شارژ کنید و دوباره تلاش کنید.', reply_markup=InlineKeyboardMarkup(inline_keyboard=[[back_button('pay:back_methods')]])); await safe_callback_answer(callback); return
@@ -1273,11 +1284,11 @@ async def buy_payment(callback: CallbackQuery, state: FSMContext):
             except Exception as e:
                 await session.rollback(); await handle_user_facing_error(callback, e, context='Public buy wallet service creation failed', reply_markup=back_main_inline()); await state.clear(); await safe_callback_answer(callback); return
             
-            await mark_discount_used(session, discount_obj, user.id, 'buy')
             paid_order = Order(user_id=user.id, plan_id=plan.id, service_id=service.id, amount_irt=final_amount, payment_method=('wallet' + (f':discount:{discount_code}' if discount_code else '')), status='paid', pricing_meta=_order_pricing_meta(data, plan, final_amount, discount_code))
             session.add(paid_order)
             await session.flush()
             paid_order_id = paid_order.id
+            await mark_discount_used(session, discount_obj, user.id, order_discount_usage_source(paid_order_id, 'buy'))
             commission_amount = await apply_purchase_commission(session, user, int(final_amount or 0), callback.message.bot, server.server_type)
             await session.commit(); await state.clear(); await safe_callback_answer(callback)
             await notify_paid_order(callback.message.bot, paid_order_id, event='✅ خرید کانفیگ با کیف پول')
@@ -1288,7 +1299,6 @@ async def buy_payment(callback: CallbackQuery, state: FSMContext):
         if not card:
             await ui_callback_message(callback, 'برای این سرور هنوز شماره کارت ثبت نشده است.', reply_markup=InlineKeyboardMarkup(inline_keyboard=[[back_button('pay:back_methods')]])); await safe_callback_answer(callback); return
         
-        await mark_discount_used(session, discount_obj, user.id, 'buy')
         order=Order(
             user_id=user.id,
             plan_id=plan.id,
@@ -1300,7 +1310,11 @@ async def buy_payment(callback: CallbackQuery, state: FSMContext):
             external_invoice_url=(('mtpass:' + data.get('password', '')) if server.server_type == 'mikrotik' and data.get('password') else None),
             pricing_meta=_order_pricing_meta(data, plan, final_amount, discount_code),
         )
-        session.add(order); await session.commit(); await state.update_data(order_id=order.id)
+        session.add(order)
+        await session.flush()
+        await mark_discount_used(session, discount_obj, user.id, order_discount_usage_source(order.id, 'buy'))
+        await session.commit()
+        await state.update_data(order_id=order.id)
     await state.set_state(BuyFlow.receipt)
     quote = _pricing_snapshot(await state.get_data(), plan)
     live_lines = ''
@@ -1312,7 +1326,12 @@ async def buy_payment(callback: CallbackQuery, state: FSMContext):
 async def buy_receipt(message: Message, state: FSMContext):
     data=await state.get_data(); file_id=message.photo[-1].file_id
     async with SessionLocal() as session:
-        order=await session.get(Order,data['order_id']); order.receipt_file_id=file_id
+        order = await session.get(Order, data['order_id'], with_for_update=True)
+        if not order or order.status != 'waiting_receipt' or order.receipt_file_id:
+            await state.clear()
+            await message.answer('این سفارش دیگر در مرحله ارسال رسید نیست.')
+            return
+        order.receipt_file_id = file_id
         plan=await session.get(Plan, order.plan_id); server=await session.get(Server, plan.server_id)
         renew_service = await session.get(ClientService, order.service_id) if (order.service_id and (order.payment_method or '').startswith('renew:')) else None
         await session.commit()
@@ -1400,6 +1419,8 @@ async def process_approved_order_background(
                     await edit_admin_receipt_keyboard(bot, admin_receipt_chat_id, admin_receipt_message_id, approved_only_keyboard('✅ رسید تایید شد.', order_id=order_id))
                     await send_admin_notice(bot, admin_chat_id, f'✅ سفارش #{order_id} قبلاً پرداخت‌شده ثبت شده است.')
                     return
+                if order.status in {'rejected', 'cancelled'}:
+                    return
                 if order.status != 'processing':
                     # The callback handler normally sets this before scheduling the task.
                     # Keeping this fallback makes direct/retry calls safe too.
@@ -1412,16 +1433,16 @@ async def process_approved_order_background(
                     raise RuntimeError(f'Order #{order_id} is missing user or plan')
 
                 service = None
-                if order.payment_method and order.payment_method.startswith('renew:') and order.service_id:
-                    service = await session.get(ClientService, order.service_id)
-                    server = await session.get(Server, service.server_id) if service else None
+                if (order.payment_method or '').startswith('renew:'):
+                    service = await session.get(ClientService, order.service_id, with_for_update=True) if order.service_id else None
+                    if not service or service.user_id != order.user_id:
+                        raise RuntimeError(f'Order #{order_id} renewal target missing or transferred')
+                    server = await session.get(Server, service.server_id)
                 else:
                     server = await session.get(Server, plan.server_id) if plan else None
 
                 if not server:
                     raise RuntimeError(f'Order #{order_id} is missing server')
-                if order.payment_method and order.payment_method.startswith('renew:') and order.service_id and not service:
-                    raise RuntimeError(f'Order #{order_id} renewal service not found')
                 if service and not ((order.pricing_meta or {}).get('miniapp_renewal') == service.id and service.server_id == plan.server_id) and not await renewal_plan_allowed(session, service, plan, persist_fallback=True):
                     raise RuntimeError(
                         f'Order #{order_id} renewal plan does not belong to the service purchase category'
@@ -1624,7 +1645,7 @@ async def approve_order_cb(callback: CallbackQuery):
             await safe_callback_answer(callback, 'شما مسئول تایید این سفارش نیستید.', show_alert=True)
             return
 
-        if order.checkout_key and order.status=='waiting_receipt' and not order.receipt_file_id:
+        if order.status == 'waiting_receipt' and not order.receipt_file_id:
             await safe_callback_answer(callback, 'هنوز رسیدی برای این سفارش ارسال نشده است.', show_alert=True)
             return
 
@@ -1753,16 +1774,11 @@ async def reject_order_reason(message: Message, state: FSMContext):
             return
         user = await session.get(User, order.user_id)
         plan = await session.get(Plan, order.plan_id) if order.plan_id else None
-        if (order.payment_method or '').startswith('renew:') and ':discount:' in (order.payment_method or ''):
-            await release_order_discount_usage(
-                session,
-                order_id=order.id,
-                user_id=order.user_id,
-                code=order.payment_method.split(':discount:', 1)[1],
-                source='renew',
-            )
-        if order.checkout_key:
-            await release_order_discount_usage(session, order_id=order.id, user_id=order.user_id, code=(order.pricing_meta or {}).get('discount_code'), source='buy')
+        if order.status == 'cancelled':
+            await state.clear()
+            await message.answer('این سفارش قبلاً لغو شده است.')
+            return
+        await release_order_discount_usage(session, order, 'rejected')
         order.status = 'rejected'
         order.rejection_reason = reason
         order.rejected_by = message.from_user.id

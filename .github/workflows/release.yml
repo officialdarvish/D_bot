@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - VERSION
+      - 'docs/releases/v*-build.*.md'
       - .github/workflows/release.yml
 permissions:
   contents: write
@@ -27,30 +28,36 @@ jobs:
           from pathlib import Path
           version=Path('VERSION').read_text().strip()
           assert re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+',version), 'Invalid release version'
-          assert json.loads(Path('update.json').read_text())['version']==version
+          metadata=json.loads(Path('update.json').read_text())
+          assert metadata['version']==version
+          build=metadata['build']
+          assert type(build) is int and build > 0
+          tag=f'v{version}-build.{build}'
+          if not Path(f'docs/releases/{tag}.md').is_file():
+              tag=f'v{version}'
           assert json.loads(Path('frontend/package.json').read_text())['version']==version
           lock=json.loads(Path('frontend/package-lock.json').read_text())
           assert lock['version']==lock['packages']['']['version']==version
-          assert Path(f'docs/releases/v{version}.md').is_file(), 'Release notes missing'
-          with open(os.environ['GITHUB_OUTPUT'],'a') as out:out.write(f'version={version}\n')
+          assert Path(f'docs/releases/{tag}.md').is_file(), 'Release notes missing'
+          with open(os.environ['GITHUB_OUTPUT'],'a') as out:out.write(f'tag={tag}\n')
           PY
       - name: Package and publish exact source
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.version.outputs.version }}
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          tag="v${VERSION}"
+          tag="$RELEASE_TAG"
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "Release $tag already exists; keeping the published release unchanged."
             exit 0
           fi
-          archive="D-Bot-v${VERSION}.zip"
-          git archive --format=zip --prefix="D-Bot-v${VERSION}/" --output="$archive" HEAD
+          archive="D-Bot-${tag}.zip"
+          git archive --format=zip --prefix="D-Bot-${tag}/" --output="$archive" HEAD
           sha256sum "$archive" > SHA256SUMS.txt
           gh release create "$tag" "$archive" SHA256SUMS.txt \
             --target "$GITHUB_SHA" \
-            --title "D BOT v${VERSION}" \
+            --title "D BOT ${tag}" \
             --notes-file "docs/releases/${tag}.md" \
             --latest

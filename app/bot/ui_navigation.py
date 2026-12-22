@@ -652,6 +652,16 @@ class UnifiedUiMiddleware(BaseMiddleware):
                 await _expired_callback(bot,event,record,'این فرآیند تکمیل شده و دکمه‌های آن منقضی است.');return
             elif route!=RESTART and (event.message.message_id in record.get('retired',[]) or (active and event.message.message_id==active['id'] and active.get('nonce'))):
                 await _expired_callback(bot,event,record,'این دکمه قدیمی است؛ از دکمه‌های پیام فعلی استفاده کنید.');return
+        # A snapshot restore skips the business Back callback. Cancel only the
+        # owner's unsubmitted card draft, after validating the button nonce.
+        leaving = route in (BACK, RESTART) or (
+            isinstance(event, Message) and (event.text or '').split('@')[0].split(' ')[0] == '/start'
+        )
+        if leaving and initial_state:
+            from app.bot.states.public_states import BuyFlow
+            if initial_state == BuyFlow.receipt.state:
+                from app.bot.handlers.public.buy import cancel_receipt_draft
+                await cancel_receipt_draft(state, event.from_user.id)
         if (isinstance(event,CallbackQuery) and route.startswith(RECEIPT_ACTIONS)) or (isinstance(event,Message) and initial_state and 'receipt' in initial_state.lower()):
             # Receipts are immutable artifacts, not navigation pages. Follow-up
             # prompts/results get new messages; only their keyboard may change.

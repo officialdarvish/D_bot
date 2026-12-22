@@ -23,8 +23,8 @@ from app.bot.profile_delivery import send_openvpn_profile_document
 from app.bot.renewal_delivery import renewal_confirmation_text, renewal_keyboard
 from app.bot.service_presenter import config_restart_keyboard
 from app.bot.states.public_states import BuyFlow, RenewDiscountInput, ServiceOwnershipTransfer
-from app.services.discount_service import apply_discount_amount, mark_discount_used, order_discount_usage_source, release_order_discount_usage
-from app.bot.utils import edit_or_answer, ui_message
+from app.services.discount_service import apply_discount_amount, mark_discount_used, order_discount_usage_source
+from app.bot.utils import edit_or_answer, ui_message, ui_page
 from app.bot.error_reporting import handle_user_facing_error
 from app.services.plan_order import saved_plan_order, sort_by_saved_order
 from app.services.renewal_scope import renewal_plan_allowed, service_purchase_category_id
@@ -1017,7 +1017,7 @@ def renewal_checkout_text(
         text += f'💰 مبلغ: {base_amount:,} تومان\n'
     if current_plan:
         text += f'\nتعرفه فعلی شما: {current_plan.title}\n'
-    if not is_admin:
+    if not is_admin and not discount_code:
         text += '\nاگر کد تخفیف دارید، قبل از پرداخت آن را اعمال کنید.'
     text += '\nتمدید فقط بعد از پرداخت موفق یا تأیید رسید انجام می‌شود.'
     return text
@@ -1188,7 +1188,8 @@ async def renew_discount_apply(message: Message, state: FSMContext):
             price_quote=price_quote,
         )
     )
-    await ui_message(message, text, reply_markup=renew_payment_methods_keyboard(sid, pid, code))
+    # This is an editable checkout even when the acknowledgement sounds final.
+    await ui_page(message, text, reply_markup=renew_payment_methods_keyboard(sid, pid, code))
 
 
 async def _apply_service_renewal(session, svc: ClientService, user: User, plan: Plan, server: Server, *, amount_irt: int, payment_method: str, pricing_meta: dict | None = None) -> Order:
@@ -1330,24 +1331,8 @@ async def change_plan(callback: CallbackQuery, state: FSMContext):
 @router.callback_query(F.data.startswith('svc:renew_back_methods:'))
 async def renew_receipt_back(callback: CallbackQuery, state: FSMContext):
     _, _, sid, pid = callback.data.split(':')
-    data = await state.get_data()
-    order_id = data.get('order_id')
-    if order_id:
-        async with SessionLocal() as session:
-            order = await session.get(Order, int(order_id))
-            if order and order.status == 'waiting_receipt':
-                discount_code = None
-                if ':discount:' in (order.payment_method or ''):
-                    discount_code = order.payment_method.split(':discount:', 1)[1]
-                await release_order_discount_usage(
-                    session,
-                    order_id=order.id,
-                    user_id=order.user_id,
-                    code=discount_code,
-                    source='renew',
-                )
-                order.status = 'cancelled'
-                await session.commit()
+    from app.bot.handlers.public.buy import cancel_receipt_draft
+    await cancel_receipt_draft(state, callback.from_user.id)
     await state.update_data(order_id=None)
     ok = await show_renew_payment_methods(callback, int(sid), int(pid), state, prefix='یک مرحله برگشتید.\n\n')
     if ok:
@@ -1466,7 +1451,7 @@ async def renew_pay(callback: CallbackQuery, state: FSMContext):
                     payment_method='discount_renew' + payment_suffix,
                     pricing_meta=pricing_meta,
                 )
-                await mark_discount_used(session, discount_obj, user.id, 'renew')
+                await mark_discount_used(session, discount_obj, user.id, order_discount_usage_source(order_discount.id))
                 await session.commit()
             except Exception as exc:
                 await session.rollback()
@@ -1602,7 +1587,7 @@ async def renew_pay(callback: CallbackQuery, state: FSMContext):
                 pricing_meta=pricing_meta,
             )
             setattr(user, wallet_type, balance - final_amount)
-            await mark_discount_used(session, discount_obj, user.id, 'renew')
+            await mark_discount_used(session, discount_obj, user.id, order_discount_usage_source(renewed_order.id))
             await session.commit()
         except Exception as exc:
             await session.rollback()

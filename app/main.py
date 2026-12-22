@@ -307,6 +307,7 @@ async def create_tables():
             ("plans", "id"),
             ("payment_cards", "id"),
             ("discount_usages", "id"),
+            ("discount_releases", "id"),
             ("service_deletion_tasks", "id"),
             ("service_conversions", "id"),
         ]

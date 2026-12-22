@@ -90,10 +90,10 @@ async def quote_checkout(body:QuoteInput,user=Depends(customer)):
         plan,server,name,quote,amount,discount,card,code=await validate_purchase(s,user,body)
         balance=int((await s.get(User,user.id)).wallet_balance or 0)
         from app.services import darvish_bridge as bridge
-        try:bridge_quote=await bridge.quote(s,amount) if user.telegram_id not in settings.admin_ids else None
+        try:bridge_quote=await bridge.quote(s,amount) if amount > 0 and user.telegram_id not in settings.admin_ids else None
         except Exception:bridge_quote=None
     return dict(amount_irt=amount,base_amount_irt=quote.amount_irt,username=name,plan_title=plan.title,
-        balance=balance,methods=['admin_free'] if user.telegram_id in settings.admin_ids else ['wallet']+(['card'] if card else [])+(['bridge'] if bridge_quote else []),pricing=quote.as_meta(),bridge=bridge.public_quote(bridge_quote))
+        balance=balance,methods=['admin_free'] if user.telegram_id in settings.admin_ids else ['wallet']+(['card'] if card and amount > 0 else [])+(['bridge'] if bridge_quote else []),pricing=quote.as_meta(),bridge=bridge.public_quote(bridge_quote))
 
 async def order_view(s,order):
     plan=await s.get(Plan,order.plan_id) if order.plan_id else None
@@ -135,6 +135,8 @@ async def create_checkout(body,user):
         if count>=10:raise HTTPException(409,'ابتدا سفارش‌های باز قبلی را تکمیل یا لغو کنید.')
         plan,server,name,quote,amount,discount,card,code=await validate_purchase(s,user,body,lock_discount=True)
         if amount!=body.expected_amount_irt:raise HTTPException(409,'قیمت تغییر کرده است؛ مبلغ جدید را دوباره بررسی کنید.')
+        if amount == 0 and body.method not in {'wallet', 'admin_free'}:
+            raise HTTPException(409, 'برای سفارش رایگان، گزینه کیف پول را انتخاب کنید. مبلغی کسر نمی‌شود.')
         if body.method=='wallet' and int(locked.wallet_balance or 0)<amount:raise HTTPException(409,'موجودی کیف پول کافی نیست؛ کارت به کارت را انتخاب کنید.')
         if body.method=='card' and not card:raise HTTPException(409,'کارت پرداخت فعالی برای این تعرفه ثبت نشده است.')
         bridge_quote=None
@@ -159,7 +161,7 @@ async def create_checkout(body,user):
             receipt_reviewer_telegram_id=card.reviewer_telegram_id if body.method=='card' and card.reviewer_telegram_id else None)
         s.add(order);await s.flush()
         await mark_discount_used(s,discount,user.id,order_discount_usage_source(order.id,'renew' if body.service_id else 'buy'))
-        if body.method=='wallet':
+        if body.method=='wallet' and amount > 0:
             locked.wallet_balance=int(locked.wallet_balance or 0)-amount
             s.add(WalletTransaction(user_id=user.id,amount_irt=-amount,tx_type='purchase',description=f'Mini App purchase #{order.id}'))
         await s.commit()
@@ -259,7 +261,7 @@ async def cancel_order(oid:int,user=Depends(customer)):
         meta=order.pricing_meta or {}
         if order.status not in {'waiting_receipt','cancelled'} or order.receipt_file_id or meta.get('miniapp_method')!='card':
             raise HTTPException(409,'این سفارش دیگر قابل لغو نیست.')
-        await release_order_discount_usage(s,order_id=order.id,user_id=user.id,code=meta.get('discount_code'),source='renew' if meta.get('miniapp_renewal') else 'buy')
+        await release_order_discount_usage(s, order, 'cancelled')
         await s.delete(order)
         await s.commit()
         return {'id':oid,'status':'cancelled','deleted':True}

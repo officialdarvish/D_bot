@@ -2075,9 +2075,13 @@ async def discount_delete(callback: CallbackQuery):
     if not admin(callback.from_user.id): return
     did = int(callback.data.split(':')[-1])
     async with SessionLocal() as session:
-        d = await session.get(DiscountCode, did)
+        from app.services.discount_service import remove_discount
+        d = await session.get(DiscountCode, did, with_for_update=True)
         if d:
-            await session.delete(d); await session.commit()
+            deleted = await remove_discount(session, d)
+            await session.commit()
+            if not deleted:
+                await callback.message.answer('برای حفظ تاریخچه، کد تخفیف غیرفعال شد.')
     await discount_list(callback)
 
 

@@ -5736,3 +5736,30 @@ html.setup-embedded body::before, html.setup-embedded body::after { display: non
   .cj-miniapp-filters, .cj-miniapp-results, .cj-miniapp-fields, .cj-miniapp-shortcut { grid-template-columns:minmax(0,1fr); }
   .cj-miniapp-shortcut > .btn { justify-self:end; }
 }
+
+.shell .modal-card.discount-history { width:min(940px,100%); overflow:auto; overflow-wrap:anywhere; }
+.discount-stats,.discount-filters,.discount-rows article { display:grid; gap:12px; align-items:center; }
+.discount-stats { align-items:stretch; grid-template-columns:repeat(4,minmax(0,1fr)); }
+.discount-stats>div,.discount-rows article { padding:12px; border:1px solid var(--line); border-radius:12px; }
+.discount-stats>div { background:rgba(127,153,196,.08); font-size:13px; }
+.discount-stats b { display:block; font-size:20px; margin-top:4px; }
+.discount-filters { grid-template-columns:minmax(0,1fr) minmax(160px,30%); margin-block:16px; }
+.discount-filters :is(input,select,label) { width:100%; min-width:0; }
+.discount-filters .inline-input { min-width:0; }
+.discount-history .discount-filters .inline-input input { min-height:0; padding-block:0; }
+.discount-rows article { grid-template-columns:1.35fr 1fr 1.15fr auto; margin-block:8px; font-size:14px; }
+.discount-rows small { display:block; margin-top:4px; color:var(--muted); font-size:12px; text-align:match-parent; }
+.discount-rows time { display:inline-block; font-variant-numeric:tabular-nums; font-size:13px; }
+.discount-rows .badge { justify-self:start; white-space:normal; }
+.shell .form-grid input[type="datetime-local"] { min-width:0; width:100%; direction:ltr; color-scheme:dark; }
+@media (max-width:760px) {
+  .discount-stats,.discount-rows article { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+  .discount-filters { grid-template-columns:minmax(0,1fr); gap:8px; }
+  .discount-rows article>div:first-child,.discount-rows article>div:nth-child(3) { grid-column:1/-1; }
+  .discount-rows .badge { grid-row:2; grid-column:2; }
+}
+
+@media (max-width:760px) {
+  .shell.section-discounts .modal-card:has(.field-expiry_mode) { scroll-padding-block:72px 124px; }
+  .shell.section-discounts .modal-card:has(.field-expiry_mode) .form-actions { position:static; }
+}

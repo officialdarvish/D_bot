@@ -98,6 +98,19 @@ class DiscountUsage(Base):
     source: Mapped[str] = mapped_column(String(32), default='buy')
     used_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
+class DiscountRelease(Base):
+    """Preserve the exact reservation when a receipt is rejected or a draft is deleted."""
+    __tablename__ = 'discount_releases'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    discount_id: Mapped[int] = mapped_column(ForeignKey('discount_codes.id'), index=True)
+    user_id: Mapped[int] = mapped_column(Integer)
+    source: Mapped[str] = mapped_column(String(32))
+    used_at: Mapped[datetime] = mapped_column(DateTime)
+    order_id: Mapped[int] = mapped_column(Integer)
+    amount_irt: Mapped[int] = mapped_column(BigInteger)
+    status: Mapped[str] = mapped_column(String(16))
+
+
 class PaymentCard(Base):
     __tablename__ = 'payment_cards'
     id: Mapped[int] = mapped_column(primary_key=True)

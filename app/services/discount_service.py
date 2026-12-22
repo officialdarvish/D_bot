@@ -4,7 +4,7 @@ from datetime import datetime
 
 from sqlalchemy import func, select
 
-from app.database.models import DiscountCode, DiscountUsage, Plan
+from app.database.models import DiscountCode, DiscountRelease, DiscountUsage, Order, Plan
 
 
 async def apply_discount_amount(
@@ -37,7 +37,7 @@ async def apply_discount_amount(
 
     if not discount:
         return int(amount or 0), 'کد تخفیف معتبر نیست.', None
-    if discount.expires_at and discount.expires_at < datetime.utcnow():
+    if discount.expires_at and discount.expires_at <= datetime.utcnow():
         return int(amount or 0), 'کد تخفیف منقضی شده است.', None
     if discount.max_uses and discount.used_count >= discount.max_uses:
         return int(amount or 0), 'ظرفیت استفاده از این کد تکمیل شده است.', None
@@ -85,7 +85,7 @@ async def apply_discount_amount(
 
     base_amount = max(int(amount or 0), 0)
     if discount.discount_type == 'percent':
-        discount_amount = int(base_amount * min(max(discount.value, 0), 100) / 100)
+        discount_amount = base_amount * min(max(discount.value, 0), 100) // 100
     else:
         discount_amount = int(discount.value or 0)
 
@@ -114,39 +114,37 @@ def order_discount_usage_source(order_id: int, source: str = 'renew') -> str:
     return f'{source}_order:{int(order_id)}'
 
 
-async def release_order_discount_usage(
-    session,
-    *,
-    order_id: int,
-    user_id: int,
-    code: str | None,
-    source: str = 'renew',
-) -> bool:
-    """Release a discount reservation tied to a cancelled/rejected order."""
-    if not code:
-        return False
-    clean = str(code).strip().upper().replace(' ', '')
-    discount = (
-        await session.execute(
-            select(DiscountCode).where(func.upper(DiscountCode.code) == clean)
-        )
-    ).scalar_one_or_none()
-    if not discount:
-        return False
-    usage_source = order_discount_usage_source(order_id, source)
-    usage = (
-        await session.execute(
-            select(DiscountUsage)
-            .where(
-                DiscountUsage.discount_id == discount.id,
-                DiscountUsage.user_id == user_id,
-                DiscountUsage.source == usage_source,
-            )
-            .order_by(DiscountUsage.id.desc())
-        )
-    ).scalars().first()
+async def release_order_discount_usage(session, order: Order, status: str) -> bool:
+    """Caller locks the order first. Release only this order's exact reservation."""
+    if status not in {'cancelled', 'rejected'}:
+        raise ValueError('Unsupported discount release status')
+    kind = 'renew' if order.payment_method.startswith('renew:') else 'buy'
+    source = order_discount_usage_source(order.id, kind)
+    usage = await session.scalar(select(DiscountUsage).where(
+        DiscountUsage.user_id == order.user_id, DiscountUsage.source == source,
+    ).with_for_update())
     if not usage:
         return False
+    # Match the original ID even if an administrator renamed or disabled the code.
+    discount = await session.get(DiscountCode, usage.discount_id, with_for_update=True, populate_existing=True)
+    if not discount:
+        return False
+    session.add(DiscountRelease(
+        discount_id=usage.discount_id, user_id=usage.user_id, source=kind, used_at=usage.used_at,
+        order_id=order.id, amount_irt=order.amount_irt, status=status,
+    ))
     await session.delete(usage)
     discount.used_count = max(int(discount.used_count or 0) - 1, 0)
+    await session.flush()
+    return True
+
+
+async def remove_discount(session, discount: DiscountCode) -> bool:
+    """Only unused codes may be deleted. Used codes keep their ID and audit trail."""
+    if (discount.used_count or
+            await session.scalar(select(DiscountUsage.id).where(DiscountUsage.discount_id == discount.id).limit(1)) or
+            await session.scalar(select(DiscountRelease.id).where(DiscountRelease.discount_id == discount.id).limit(1))):
+        discount.is_active = False
+        return False
+    await session.delete(discount)
     return True
