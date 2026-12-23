@@ -95,7 +95,7 @@ def test_export_sidebar_and_receipt_activation_paths():
     assert '<AdminDashboard initialSection="licence"' in (root/'frontend/app/admin/licence/page.tsx').read_text()
     assert 'https://t.me/officialdarvish_bot' in (root/'frontend/components/licence-section.tsx').read_text()
 
-async def test_unprovisioned_fails_closed_and_legacy_checks_preserve_scope(monkeypatch,tmp_path):
+async def test_discovery_preserves_legacy_scope_but_never_uses_binding_for_new_codes(monkeypatch,tmp_path):
     import time
     from hashlib import sha256
     import app.core.config as config_module
@@ -113,8 +113,10 @@ async def test_unprovisioned_fails_closed_and_legacy_checks_preserve_scope(monke
     monkeypatch.setattr(settings,"RECEIPTS_LICENSE_PUBLIC_KEY",pin)
     monkeypatch.setattr(settings,"PUBLIC_BASE_URL","https://panel.example.org")
     monkeypatch.setattr(lic,"bot_identity",AsyncMock(return_value=(123,"fixture_bot")))
-    assert await lic.status()=={"state":"unconfigured"}
-    assert not lic.activation_configured()
+    assert await lic.status()=={"state":"unused"}
+    assert lic.activation_configured()
+    with pytest.raises(lic.LicenseFailure):
+        await lic.remote("/v1/activation/start",{})
     lic.write_state("binding.json",{"id":"1234567890abcdef","ip":"8.8.8.8","issuer":"https://evil.example.org"})
     with pytest.raises(lic.LicenseFailure): lic.issuer_url()
     lic.write_state("binding.json",{"id":"1234567890abcdef","ip":"127.0.0.1","issuer":fixture_url})
@@ -132,14 +134,12 @@ async def test_unprovisioned_fails_closed_and_legacy_checks_preserve_scope(monke
     assert active["state"]=="active"
     scope=lic.scope_for(active)
     assert scope
-    with pytest.raises(lic.LicenseFailure) as failure:
-        await lic.activate("DBR1-"+"A"*43)
-    assert failure.value.state=="unconfigured"
-    assert check.await_count==1
+    assert (await lic.activate("DBR1-"+"A"*43))==active
+    assert check.await_count==2
     monkeypatch.setattr(settings,"RECEIPTS_LICENSE_URL",fixture_url)
     assert lic.activation_configured() and lic.scope_for(active)==scope
 
-async def test_old_and_new_activation_endpoints_refuse_unprovisioned_issuer(monkeypatch,tmp_path):
+async def test_old_and_new_activation_endpoints_refuse_unpinned_issuer(monkeypatch,tmp_path):
     from app.api import admin_web
     app=FastAPI();app.include_router(panel.licence_router);app.include_router(panel.router)
     monkeypatch.setattr(admin_web,'db_setting',AsyncMock(return_value=''))
@@ -147,7 +147,7 @@ async def test_old_and_new_activation_endpoints_refuse_unprovisioned_issuer(monk
     monkeypatch.setattr(settings,'RECEIPTS_ENABLED',True)
     monkeypatch.setattr(settings,'PUBLIC_BASE_URL','https://panel.example.org')
     monkeypatch.setattr(settings,'RECEIPTS_LICENSE_URL','')
-    monkeypatch.setattr(settings,'RECEIPTS_LICENSE_PUBLIC_KEY',OFFICIAL_RECEIPTS_PUBLIC_KEY)
+    monkeypatch.setattr(settings,'RECEIPTS_LICENSE_PUBLIC_KEY','')
     monkeypatch.setattr(license_client,'STATE_DIR',tmp_path)
     check=AsyncMock()
     monkeypatch.setattr(license_client,'remote',check)

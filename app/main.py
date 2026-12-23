@@ -348,6 +348,9 @@ async def main():
     from app.bot.miniapp import sync_menu_safely
     await sync_menu_safely(bot)
     dp = Dispatcher(storage=RedisStorage(redis=redis))
+    if settings.RECEIPTS_ENABLED:
+        from app.receipts.issuer_discovery import RouteInbox
+        dp.message.outer_middleware(RouteInbox(redis))
     dp.message.outer_middleware(UnifiedUiMiddleware())
     dp.callback_query.outer_middleware(UnifiedUiMiddleware())
     dp.message.middleware(UserSafeErrorMiddleware())

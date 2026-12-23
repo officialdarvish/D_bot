@@ -44,14 +44,14 @@ async function change(field,value) {
 }
 
 for (const [file, name] of [['licence-section','LicenceSection'],['receipt-app-settings','ReceiptAppSettings']]) {
-  for (const scenario of ['single','multiple','suspended','foreign','conflict']) {
+  for (const scenario of ['single','multiple','owner','suspended','foreign','conflict']) {
     test(name + ' activation: ' + scenario, async()=>{
-      const reviewers = scenario==='multiple' ? [10,20] : [10];
+      const reviewers = ['multiple','owner'].includes(scenario) ? [10,20] : [10];
       const calls = [];
       let state = 'unused';
       const api = {
         fetchJson:async()=>({ok:true,enabled:true,live_enabled:true,panel_ready:true,activation_configured:true,
-          reviewers,license:{state},cards:[],devices:[]}),
+          reviewers,default_reviewer:scenario==='owner'?20:scenario==='multiple'?null:10,license:{state},cards:[],devices:[]}),
         submitForm:async(url,data)=>{
           calls.push({url,data});
           if(url.endsWith('/tokens')) {
@@ -79,7 +79,7 @@ for (const [file, name] of [['licence-section','LicenceSection'],['receipt-app-s
         }
         await act(async()=>query('form').requestSubmit());
         assert.deepEqual(calls[0].data,{code:'synthetic-key'});
-        if(separate){
+        if(separate&&['multiple','suspended'].includes(scenario)){
           assert.equal(calls.length,1);
           if(scenario==='multiple'){
             assert.equal(query('select').value,'');
@@ -92,9 +92,9 @@ for (const [file, name] of [['licence-section','LicenceSection'],['receipt-app-s
         assert.equal(calls.length,scenario==='suspended'?1:2);
         if(calls.length===2){
           assert.equal(calls[1].url,'/admin/api/v2/receipt-app/tokens');
-          assert.deepEqual(calls[1].data,{role:'review',reviewer_id:scenario==='multiple'?'20':'10'});
+          assert.deepEqual(calls[1].data,{role:'review',reviewer_id:['multiple','owner'].includes(scenario)?'20':'10'});
         }
-        if(['single','multiple'].includes(scenario)) {
+        if(['single','multiple','owner'].includes(scenario)) {
           assert.equal(query('input[readonly]').value,link);
           if(scenario==='multiple'){
             await change(query('select[required]'),'10');
@@ -130,7 +130,7 @@ for (const reason of ['unconfigured','wrong-host','unavailable']) {
       await act(async()=>root.render(React.createElement(View,{reloadKey:1})));
       const key=container.querySelector('input[type=password]');
       assert.ok(key);
-      if(reason==='unconfigured')assert.match(container.textContent,/sudo dbot licence-setup/);
+      assert.doesNotMatch(container.textContent,/sudo dbot|RECEIPTS_LICENSE_URL/);
       if(reason==='wrong-host')assert.match(container.textContent,/۴۴۳/);
       await change(key,'synthetic-key');
       assert.ok(container.querySelector('button[type=submit]').disabled);

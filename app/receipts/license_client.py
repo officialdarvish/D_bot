@@ -15,12 +15,14 @@ from fastapi import HTTPException
 import httpx
 
 from app.core.config import OFFICIAL_RECEIPTS_PUBLIC_KEY, is_legacy_receipts_issuer, settings
+from .issuer_discovery import discover, prepare_bot
 from .license_protocol import TOKEN, bot_username, decode, encode, hostname, message, public_ip, verify
 
 STATE_DIR = Path("/var/lib/dbot/receipt-license")
 TOKEN_RE = re.compile(r"DBR1-[A-Za-z0-9_-]{43}\Z")
 LICENSE_ID = re.compile(r"[a-f0-9]{16}\Z")
 TEXT = {
+    "discovery_failed": "تأیید کد از D Licence دریافت نشد. کد خرید را بررسی و دوباره تلاش کنید.",
     "unconfigured": "سرویس لایسنس اپ رسید روی سرور تنظیم نشده است.",
     "unused": "لایسنس اپ رسید هنوز فعال نشده است.",
     "expired": "لایسنس اپ رسید منقضی شده است.",
@@ -30,7 +32,7 @@ TEXT = {
     "signature_invalid": "کلید نصب یا ساعت VPS معتبر نیست.",
     "invalid_code": "کد لایسنس معتبر نیست.",
     "code_unavailable": "این کد قبلاً مصرف شده یا در دسترس نیست.",
-    "telegram_proof_pending": "تأیید تلگرام نرسید. ارتباط ربات‌به‌ربات را در BotFather بررسی و دوباره تلاش کنید.",
+    "telegram_proof_pending": "تأیید تلگرام هنوز نرسیده است. دوباره تلاش کنید.",
     "challenge_expired": "مهلت این درخواست تمام شد. فعال‌سازی را دوباره بزنید.",
     "domain_proof_failed": "دامنهٔ پنل با HTTPS معتبر روی پورت 443 قابل تأیید نیست.",
     "telegram_unavailable": "ارتباط با ربات در تلگرام برقرار نشد. تنظیم ارتباط ربات‌به‌ربات را بررسی کنید.",
@@ -80,11 +82,15 @@ def issuer_url() -> str:
         raise LicenseFailure("unconfigured", 503) from exc
 
 
+def automatic_issuer():
+    return (settings.RECEIPTS_ENABLED and not settings.RECEIPTS_LICENSE_URL.strip()
+            and settings.RECEIPTS_LICENSE_PUBLIC_KEY.strip() == OFFICIAL_RECEIPTS_PUBLIC_KEY)
+
+
 def activation_configured() -> bool:
-    # Never submit customer activation codes to an issuer recovered from local
-    # binding state. A private, explicit server URL is required.
+    # Recovery metadata alone never authorizes sending a new purchase code.
     if not settings.RECEIPTS_LICENSE_URL.strip():
-        return False
+        return automatic_issuer()
     try:
         issuer_url()
         return True
@@ -150,10 +156,17 @@ def sign(private, *fields) -> str:
     return encode(private.sign(message(*fields)))
 
 
-async def remote(path, body):
-    if path != "/v1/check" and not activation_configured():
-        raise LicenseFailure("unconfigured", 503)
-    base = issuer_url()
+async def remote(path, body, *, discovered=None):
+    if path == '/v1/check':
+        base = issuer_url()
+    elif automatic_issuer():
+        if not discovered or not is_legacy_receipts_issuer(discovered):
+            raise LicenseFailure('unconfigured',503)
+        base = discovered
+    else:
+        if not settings.RECEIPTS_LICENSE_URL.strip():
+            raise LicenseFailure('unconfigured',503)
+        base = issuer_url()
     try:
         async with httpx.AsyncClient(timeout=10, trust_env=False, follow_redirects=False) as client:
             response = await client.post(base + path, json=body)
@@ -201,8 +214,10 @@ async def status():
         return {"state": "test" if settings.RECEIPTS_TEST_ENABLED else "disabled"}
     result = {"state": "unavailable"}
     try:
-        issuer = issuer_url()
         binding = read_state("binding.json")
+        if binding is None and automatic_issuer():
+            return {"state": "unused"}
+        issuer = issuer_url()
         if not binding:
             return {"state": "unused"}
         identifier = binding["id"]
@@ -301,7 +316,6 @@ async def activate(code):
     async with _activation:
         if not activation_configured():
             raise LicenseFailure("unconfigured", 503)
-        issuer = issuer_url()
         current = await status()
         if current.get("state") == "active":
             (STATE_DIR / "pending.json").unlink(missing_ok=True)
@@ -310,6 +324,16 @@ async def activate(code):
             raise LicenseFailure(current["state"], 503)
         domain = panel_domain()
         bot_id, username = await bot_identity(refresh=True)
+        automatic = automatic_issuer()
+        try:
+            async with asyncio.timeout(24), telegram_bot() as bot:
+                await prepare_bot(bot)
+                issuer = await discover(bot,code,bot_id,username) if automatic else issuer_url()
+        except LicenseFailure:
+            raise
+        except Exception:
+            raise LicenseFailure("discovery_failed" if automatic else "telegram_unavailable",503) from None
+        routing = {"discovered": issuer} if automatic else {}
         private = key(create=True)
         identity = {"domain": domain, "bot_id": bot_id, "username": username}
         code_hash = sha256(code.encode()).hexdigest()
@@ -318,7 +342,7 @@ async def activate(code):
                 pending["code_hash"] == code_hash and all(pending[name] == value for name, value in identity.items())):
             started = await remote("/v1/activation/start", {
                 **identity, "code": code, "public_key": encode(private.public_key().public_bytes_raw()),
-            })
+            }, **routing)
             if not TOKEN.fullmatch(started["nonce"]) or not LICENSE_ID.fullmatch(started["id"]):
                 raise LicenseFailure("unavailable", 503)
             pending = {
@@ -344,7 +368,7 @@ async def activate(code):
                 try:
                     await remote("/v1/activation/finish", {
                         "nonce": nonce, "code": code, "signature": sign(private, "activate", identifier, nonce),
-                    })
+                    }, **routing)
                     finished = True
                     (STATE_DIR / "pending.json").unlink(missing_ok=True)
                     verified = await status()

@@ -51,6 +51,11 @@ def no_store(**data):
     return JSONResponse({'ok': True, **data}, headers={'Cache-Control': 'no-store'})
 
 
+def primary_reviewer():
+    # Keep installation order. Never default to a seller by sorting staff IDs.
+    return next((uid for uid in settings.owner_ids if uid > 0), None)
+
+
 @router.get('')
 async def config():
     if not settings.receipts_enabled:
@@ -66,7 +71,7 @@ async def config():
             # Revocation must remain available during an issuer outage.
             # Same authenticated reviewer list as /licence for pre-activation selection.
             # No card data or pairing credential is returned here.
-            return no_store(enabled=True, license=license_info, activation_configured=activation_configured(),
+            return no_store(enabled=True, default_reviewer=primary_reviewer(), license=license_info, activation_configured=activation_configured(),
                             reviewers=settings.staff_ids if settings.RECEIPTS_ENABLED else [], cards=[], devices=devices)
         cards = (await session.execute(select(PaymentCard, ReceiptAccount).outerjoin(
             ReceiptAccount, ReceiptAccount.card_id == PaymentCard.id
@@ -87,7 +92,7 @@ async def config():
                               'match_seconds': account.match_seconds if account else 60,
                               'wait_seconds': account.wait_seconds if account else 1800,
                               'ceiling': account.ceiling if account else 0})
-        return no_store(enabled=True, license=license_info, activation_configured=activation_configured(), reviewers=settings.staff_ids, cards=all_cards, devices=devices)
+        return no_store(enabled=True, default_reviewer=primary_reviewer(), license=license_info, activation_configured=activation_configured(), reviewers=settings.staff_ids, cards=all_cards, devices=devices)
 
 
 @router.post('/license')
@@ -118,7 +123,7 @@ async def licence_config(request: Request):
         except (LicenseFailure, ValueError):
             issue = 'domain'
     configured = activation_configured()
-    return no_store(reviewers=sorted(settings.staff_ids), license=await status(), live_enabled=settings.RECEIPTS_ENABLED,
+    return no_store(default_reviewer=primary_reviewer(), reviewers=sorted(settings.staff_ids), license=await status(), live_enabled=settings.RECEIPTS_ENABLED,
                     panel_ready=issue is None, panel_issue=issue, activation_configured=configured,
                     issuer_issue=None if configured else ('invalid' if settings.RECEIPTS_LICENSE_URL.strip() else 'missing'),
                     purchase_url='https://t.me/officialdarvish_bot')

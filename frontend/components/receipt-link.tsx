@@ -2,8 +2,9 @@
 
 import {submitForm} from '@/lib/api';
 
-export function reviewerId(ids: number[] = [], selected = '') {
+export function reviewerId(ids: number[] = [], selected = '', owner?: number|null) {
   if (selected) return ids.some(id => String(id) === selected) ? selected : '';
+  if (owner !== undefined) return owner && ids.includes(owner) ? String(owner) : '';
   return ids.length === 1 ? String(ids[0]) : '';
 }
 

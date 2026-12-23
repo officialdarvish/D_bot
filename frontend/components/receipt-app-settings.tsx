@@ -16,7 +16,7 @@ type BankCard = {id:number; name:string; suffix:string; package:string; title:st
 type License = {state:string; days_left?:number | null; id?:string};
 type Config = {
   license?:License;
-  enabled:boolean; activation_configured?:boolean; reviewers:number[]; cards:BankCard[];
+  enabled:boolean; activation_configured?:boolean; reviewers:number[]; default_reviewer?:number|null; cards:BankCard[];
   devices:{id:number; role:Role; actor:number | null; card_id:number | null}[];
 };
 
@@ -55,7 +55,7 @@ export function ReceiptAppSettings({onClose, onAuthRequired}: {onClose:() => voi
     const controller = new AbortController();
     fetchJson<Config>(apiPath, controller.signal).then(result => {
       setConfig(result);
-      setReviewer(reviewerId(result.reviewers));
+      setReviewer(reviewerId(result.reviewers,'',result.default_reviewer));
     }).catch(error => { if (!controller.signal.aborted) fail(error); });
     return () => controller.abort();
   }, []);
@@ -113,7 +113,7 @@ export function ReceiptAppSettings({onClose, onAuthRequired}: {onClose:() => voi
     try {
       const result = await fetchJson<Config>(apiPath);
       setConfig(result);
-      const actor=reviewerId(result.reviewers,reviewer);
+      const actor=reviewerId(result.reviewers,reviewer,result.default_reviewer);
       setReviewer(actor);
       setCardId('');
       setPackageName('');

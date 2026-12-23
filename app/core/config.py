@@ -4,8 +4,8 @@ from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Public issuer verification key; never include private signing material.
-# Legacy URL fingerprint permits only the known prior issuer to be recovered
-# from local binding state; it is not encryption or a substitute for provisioning.
+# Pin the official HTTPS origin for signed discovery and binding recovery.
+# The fingerprint does not replace signature or TLS verification.
 OFFICIAL_RECEIPTS_ISSUER_FINGERPRINT = "cee6682f7ef064e47da996d1a432358c5af18e3620dc8744ce06dddd1e2373b0"
 OFFICIAL_RECEIPTS_PUBLIC_KEY = "OaPRr3Ym9bsZ7pnmd86ZOchQYACPCwuSTnFdg3GlwIM"
 

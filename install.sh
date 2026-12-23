@@ -597,7 +597,7 @@ show_web_credentials(){
   echo "================================================"
   echo "Login URL          : ${LOGIN_URL}"
   echo "Web Path           : /${WEB_PATH_DISPLAY}"
-  echo "Direct API URL     : http://${DOMAIN_DISPLAY}:${API_PORT:-8000}/${WEB_PATH_DISPLAY}/login"
+  echo "Internal API       : localhost:${API_PORT:-8000} (host Nginx)"
   echo "Web Admin Username : ${USER_DISPLAY}"
   echo "Web Admin Password : ${PASS_DISPLAY}"
   echo "Role               : Owner"
@@ -659,7 +659,6 @@ Control menu:
 Direct commands:
 
   dbot status
-  dbot licence-setup
   dbot logs
   dbot restart
   dbot start

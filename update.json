@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "version": "1.5.0",
-  "build": 21,
+  "build": 22,
   "channel": "main",
   "notes": {
-    "en": "Licence shows separate domain, HTTPS proxy and issuer checks. Older HTTPS installations can use the configured domain. Run sudo dbot licence-setup on a standard host Nginx installation to provision the issuer and proxy.",
-    "fa": "تفکیک خطای دامنه، پراکسی HTTPS و صادرکننده در Licence. استفاده از دامنهٔ ثبت‌شده برای نصب‌های قبلی و فرمان sudo dbot licence-setup برای نصب استاندارد با Nginx روی میزبان."
+    "en": "Activate an official purchase in Licence. The panel verifies D Licence and prepares a private APK link for the primary owner. Managed Nginx installs need no separate licence setup. The internal API port now defaults to loopback.",
+    "fa": "کد خرید را در Licence وارد کنید. پنل پس از تأیید D Licence لینک خصوصی اپ را برای مالک اصلی می‌سازد. نصب استاندارد نیازی به تنظیم جداگانه ندارد. پورت داخلی API به‌صورت پیش‌فرض فقط روی میزبان در دسترس است."
   }
 }

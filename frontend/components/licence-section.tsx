@@ -11,7 +11,7 @@ import './licence-section.css';
 
 const path = '/admin/api/v2/licence';
 type Licence = {state:string; days_left?:number; id?:string; expires?:number};
-type Config = {reviewers:number[];ok:boolean; license:Licence; live_enabled:boolean; panel_ready:boolean; panel_issue?:'host'|'domain'|'https'|null; issuer_issue?:'missing'|'invalid'|null; activation_configured:boolean; purchase_url:string};
+type Config = {reviewers:number[]; default_reviewer?:number|null;ok:boolean; license:Licence; live_enabled:boolean; panel_ready:boolean; panel_issue?:'host'|'domain'|'https'|null; issuer_issue?:'missing'|'invalid'|null; activation_configured:boolean; purchase_url:string};
 const labels:Record<string,[string,string]> = {
   active:['فعال','Active'], unused:['فعال‌نشده','Not activated'], expired:['منقضی','Expired'],
   suspended:['معلق','Suspended'], revoked:['باطل‌شده','Revoked'],
@@ -71,7 +71,7 @@ export function LicenceSection({reloadKey,setAuthRequired}:{reloadKey:number;set
     const controller=new AbortController();
     setBusy(true);setError('');clearLink();setReviewer('');setCode('');setNotice('');setConfig(undefined);
     fetchJson<Config>(path,controller.signal).then(result=>{
-      if(!controller.signal.aborted){setConfig(result);setReviewer(reviewerId(result.reviewers));}
+      if(!controller.signal.aborted){setConfig(result);setReviewer(reviewerId(result.reviewers,'',result.default_reviewer));}
     }).catch(err=>{if(!controller.signal.aborted){setConfig(undefined);fail(err);}}).finally(()=>{if(!controller.signal.aborted)setBusy(false);});
     return ()=>controller.abort();
   },[reloadKey]);
@@ -79,7 +79,7 @@ export function LicenceSection({reloadKey,setAuthRequired}:{reloadKey:number;set
     try {
       const result=await fetchJson<Config>(path);
       setConfig(result);
-      setReviewer(reviewerId(result.reviewers,reviewer));
+      setReviewer(reviewerId(result.reviewers,reviewer,result.default_reviewer));
       if(result.license.state==='active')setCode('');
     }catch(err){setConfig(undefined);fail(err);}
   }
@@ -98,7 +98,14 @@ export function LicenceSection({reloadKey,setAuthRequired}:{reloadKey:number;set
       const result=await submitForm(path+'/activate',{code:submitted}) as {license:Licence};
       setConfig(current=>current&&({...current,license:result.license}));
       if(result.license.state==='active'){
-        setNotice(t('Licence verified. Create the private APK link below.','لایسنس تأیید شد. حالا لینک خصوصی اپ را بسازید.'));
+        setNotice(t('Licence verified.','لایسنس تأیید شد.'));
+        if(reviewer){
+          try { setIssued({actor:reviewer,link:await reviewerLink(reviewer,fa)}); }
+          catch(err){
+            fail(err);
+            if((err as Error).message!=='AUTH_REQUIRED')await loadStatus();
+          }
+        }
       }
     }catch(err){
       fail(err);
@@ -155,23 +162,17 @@ export function LicenceSection({reloadKey,setAuthRequired}:{reloadKey:number;set
       </div>}
       {config?.live_enabled&&(!panelReady||issuerMissing)&&<div role="alert" className="licence-warning">
         {!panelReady&&<p>{panelHint}</p>}
-        {issuerMissing&&<p>{config.issuer_issue==='missing'
-          ?t('The D Licence server address is missing.','نشانی سرور D Licence تنظیم نشده است.')
-          :t('Check the issuer address and public key.','نشانی و کلید عمومی صادرکننده را بررسی کنید.')}</p>}
-        {(config.panel_issue==='https'||config.issuer_issue==='missing')&&<p>
-          {t('For standard host Nginx, run the command below on the VPS. Then check status again.','در نصب استاندارد Nginx، فرمان زیر را روی سرور اجرا کنید و دوباره وضعیت را بررسی کنید.')}
-          <br/><code dir="ltr">sudo dbot licence-setup</code>
-        </p>}
+        {issuerMissing&&<p>{t('The configured issuer could not be verified.','تنظیمات صادرکننده قابل تأیید نیست.')}</p>}
       </div>}
       {error&&<p className="settings-error" role="alert">{error}</p>}
       {notice&&<p className="licence-notice" role="status">{notice}</p>}
       {config?.live_enabled&&<div className="licence-row">
-        <ReviewerField ids={config.reviewers} value={reviewer} busy={busy||!panelReady} fa={fa}
+        <ReviewerField ids={config.reviewers} value={reviewer} busy={busy||!panelReady||state==='unused'} fa={fa}
           onChange={id=>{setReviewer(id);clearLink();setNotice('');setError('');}}/>
         <button type="button" className="btn primary" disabled={!active||!panelReady||busy||!reviewer} onClick={()=>void device(false)}>
           <Link2 size={16}/> {t('Create APK link','ساخت لینک APK')}
         </button>
-        <button type="button" className="btn" disabled={busy||!panelReady||!reviewer} onClick={()=>void device(true)}>
+        <button type="button" className="btn" disabled={busy||!panelReady||!reviewer||state==='unused'} onClick={()=>void device(true)}>
           <RotateCcw size={16}/> {t('Reset device','ریست دستگاه')}
         </button>
       </div>}
@@ -184,7 +185,7 @@ export function LicenceSection({reloadKey,setAuthRequired}:{reloadKey:number;set
       <div className="licence-row licence-footer">
         <p className="muted">{active
           ?t('Paste the private link in the app under Settings → Licence link.','لینک خصوصی را در «تنظیمات ← لینک لایسنس» اپ وارد کنید.')
-          :t('Activate the licence here first. Only the private link goes in the app.','ابتدا کد را همین‌جا فعال کنید. در اپ فقط لینک خصوصی را وارد کنید.')}</p>
+          :t('Enter the purchase key. The panel verifies it and creates a private APK link.','کد خرید را وارد کنید. پنل پس از تأیید، لینک خصوصی اپ را می‌سازد.')}</p>
         {active?<a className="btn" href={publicWebPath('/admin/payments')}><SlidersHorizontal size={16}/> {t('App settings','تنظیمات اپ')}</a>:check}
       </div>
     </section>
