@@ -301,6 +301,9 @@ async def receipt(oid:int,file:UploadFile=File(...),user=Depends(customer)):
             if not message:raise HTTPException(503,'ارسال رسید به مسئول فروش ناموفق بود؛ دوباره تلاش کنید.')
             order.receipt_file_id=message.photo[-1].file_id
             order.pricing_meta={**(order.pricing_meta or {}),'miniapp_submitted_at':datetime.utcnow().isoformat()}
+            if settings.receipts_enabled:
+                from app.receipts.matching import observe
+                await observe(s, order)
             await s.commit()
             kb=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='✅ تایید رسید',callback_data=f'order:approve:{order.id}'),InlineKeyboardButton(text='❌ رد رسید',callback_data=f'order:reject:{order.id}')]])
             try:await bot.edit_message_reply_markup(chat_id=primary,message_id=message.message_id,reply_markup=kb)

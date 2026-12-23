@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Produce a separate offline preview or a certificate-checked official build.
+set -euo pipefail
+umask 077
+src="$(cd "$(dirname "$0")" && pwd)"
+: "${ANDROID_PLATFORM_JAR:?Android 35 android.jar required}"
+: "${ANDROID_BUILD_TOOLS:?Build tools 35.0.0 required}"
+: "${ECJ_JAR:?ECJ 3.38.0 required}"
+mode="${1:?preview, unsigned or release}"
+dest="${2:?absolute APK path required}"
+[[ "$dest" == /*.apk ]] || exit 2
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+tools="$ANDROID_BUILD_TOOLS"
+project="$src/src/main"
+mkdir -p "$tmp/res" "$tmp/classes" "$tmp/dex" "$(dirname "$dest")"
+manifest="$project/AndroidManifest.xml"
+case "$mode" in
+  preview)
+    # No INTERNET permission, no background services, separate application ID.
+    sed -e 's/package="ir.dbot.receipts"/package="ir.dbot.receipts.preview"/' \
+        -e 's/android:name=".MainActivity"/android:name="ir.dbot.receipts.MainActivity"/' \
+        -e 's/مدیریت رسید"/مدیریت رسید (نمونه)"/' \
+        -e '/<uses-permission/d' -e '/<service /,/<\/service>/d' "$manifest" >"$tmp/AndroidManifest.xml"
+    manifest="$tmp/AndroidManifest.xml"
+    export PREVIEW_PASS="$(openssl rand -hex 24)"
+    keytool -genkeypair -keystore "$tmp/preview.p12" -storepass:env PREVIEW_PASS \
+      -alias preview -keyalg RSA -keysize 3072 -validity 365 -dname "CN=D Bot Offline Preview"
+    signing=(--ks "$tmp/preview.p12" --ks-key-alias preview --ks-pass env:PREVIEW_PASS)
+    ;;
+  release)
+    : "${DBOT_RELEASE_KEYSTORE:?missing official keystore}" "${DBOT_RELEASE_ALIAS:?missing alias}"
+    : "${DBOT_RELEASE_PASS:?missing keystore password}" "${DBOT_PREVIOUS_APK:?verified previous APK required}"
+    cert() {
+      "$tools/apksigner" verify --print-certs "$1" | awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $NF}'
+    }
+    previous="$(cert "$DBOT_PREVIOUS_APK")"
+    [[ "$previous" =~ ^[0-9a-f]{64}$ ]] || exit 3
+    previous_info="$("$tools/aapt" dump badging "$DBOT_PREVIOUS_APK")"
+    [[ "$previous_info" == "package: name='ir.dbot.receipts' versionCode='2' versionName='0.2.0'"* ]] || exit 3
+    signing=(--ks "$DBOT_RELEASE_KEYSTORE" --ks-key-alias "$DBOT_RELEASE_ALIAS" --ks-pass env:DBOT_RELEASE_PASS)
+    if [[ -n "${DBOT_RELEASE_KEY_PASS:-}" ]]; then signing+=(--key-pass env:DBOT_RELEASE_KEY_PASS); fi
+    ;;
+  unsigned) ;;
+  *) exit 2 ;;
+esac
+"$tools/aapt2" compile --dir "$project/res" -o "$tmp/res/source.zip"
+"$tools/aapt2" link -I "$ANDROID_PLATFORM_JAR" --manifest "$manifest" -A "$project/assets" \
+    -o "$tmp/raw.apk" "$tmp/res/source.zip"
+mapfile -t sources < <(find "$project/java" -name '*.java' -print | sort)
+java -jar "$ECJ_JAR" -1.8 -proc:none -bootclasspath "$ANDROID_PLATFORM_JAR" -d "$tmp/classes" "${sources[@]}"
+(cd "$tmp/classes" && zip -rq "$tmp/classes.jar" .)
+"$tools/d8" --min-api 26 --lib "$ANDROID_PLATFORM_JAR" --output "$tmp/dex" "$tmp/classes.jar"
+(cd "$tmp/dex" && zip -q "$tmp/raw.apk" classes.dex)
+"$tools/zipalign" -f -p 4 "$tmp/raw.apk" "$tmp/aligned.apk"
+if [[ "$mode" == unsigned ]]; then
+  mv "$tmp/aligned.apk" "$tmp/result.apk"
+else
+  "$tools/apksigner" sign "${signing[@]}" --out "$tmp/result.apk" "$tmp/aligned.apk"
+  "$tools/apksigner" verify --verbose --print-certs "$tmp/result.apk"
+  if [[ "$mode" == release && "$(cert "$tmp/result.apk")" != "$previous" ]]; then
+    echo 'Signing certificate mismatch. No release produced.' >&2
+    exit 3
+  fi
+fi
+"$tools/zipalign" -c -p 4 "$tmp/result.apk"
+mv "$tmp/result.apk" "$dest"
+sha256sum "$dest"

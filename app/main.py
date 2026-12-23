@@ -103,6 +103,7 @@ class FreshCallbackOnlyMiddleware(BaseMiddleware):
         # These callbacks deliberately open a fresh main-menu message and should
         # never be blocked by the stale-message guard.
         'restart:start',
+        'rcmsg:', 'rcresolve:',  # Opaque case links are re-authorized by the receipt router.
         'rjoin:', 'paygwallet:review:', 'order:approve:', 'order:reject:', 'pending_receipts:',
         'wallet_topup:approve:', 'wallet_topup:reject:',
         'resadmin:access_approve:', 'resadmin:access_reject:', 'resadmin:access_payg:', 'resadmin:aw',
@@ -360,6 +361,9 @@ async def main():
     for module,routers in [('resellers',[reseller.router,reseller_join.router,reseller_wallet.router,public_panel_sale.router]),('trials',[test_account.router])]:
         for item in routers:
             install_module_gate(item, module)
+    if settings.receipts_enabled:
+        from app.receipts.bot import router as receipts_case_router
+        dp.include_router(receipts_case_router)
     for r in [
         user_content.router, reseller_wallet.router, conversion_handler.router, start.router,
         admin_panel.router, servers.router, categories.router, plans.router, wallet.router, admin_settings.router, admin_resellers.router, admin_panel_sale.router, pending_receipts.router, conversion_requests.router, service_list_removal.router,

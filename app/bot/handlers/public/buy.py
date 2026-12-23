@@ -1332,6 +1332,9 @@ async def buy_receipt(message: Message, state: FSMContext):
             await message.answer('این سفارش دیگر در مرحله ارسال رسید نیست.')
             return
         order.receipt_file_id = file_id
+        if settings.receipts_enabled:
+            from app.receipts.matching import observe
+            await observe(session, order)
         plan=await session.get(Plan, order.plan_id); server=await session.get(Server, plan.server_id)
         renew_service = await session.get(ClientService, order.service_id) if (order.service_id and (order.payment_method or '').startswith('renew:')) else None
         await session.commit()
@@ -1520,6 +1523,9 @@ async def process_approved_order_background(
                 if order.checkout_key and (order.pricing_meta or {}).get('miniapp_password'):
                     saved_meta=dict(order.pricing_meta);saved_meta.pop('miniapp_password',None);order.pricing_meta=saved_meta
                 order.status = 'paid'
+                if settings.receipts_enabled:
+                    from app.receipts.matching import mark_confirmed
+                    await mark_confirmed(session, order)
                 completed_meta = dict(order.pricing_meta or {})
                 completed_meta.pop('receipt_last_failure', None)
                 order.pricing_meta = completed_meta

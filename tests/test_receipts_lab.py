@@ -1,0 +1,672 @@
+"""Isolated test-APK acceptance: only ordinary D BOT Order rows are observed."""
+import asyncio
+import os
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+import httpx
+import pytest
+from sqlalchemy import func, select, text
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from app.core.config import settings
+from app.database.base import Base
+from app.database.models import Order, PaymentCard, Plan, User
+from app.receipts import api as routes, bot as telegram
+from app.receipts.license_client import scope_for
+from app.receipts.matching import consume_simulated_commands, lock_account, observe, reconcile, record_extraction
+from app.receipts.models import ReceiptAccount, ReceiptAudit, ReceiptCase, ReceiptCommand, ReceiptCredential, ReceiptObservation, ReceiptPairing, ReceiptSignal
+from app.receipts.parse import Extracted, extract_receipt
+
+PAID = datetime(2026, 12, 14, 6, 32)  # 10:02 in Asia/Tehran
+LIVE = {'state': 'active', 'id': '1234567890abcdef'}
+OWNER = 'o' * 43
+REVIEWER = 'r' * 43
+DEVICE = 'd' * 43
+
+
+@pytest.fixture
+async def lab(tmp_path, monkeypatch):
+    # Explicit opt-in only. Never drop or recreate an existing application's tables.
+    url = os.getenv('RECEIPTS_TEST_POSTGRES')
+    if url:
+        schema = 'receipts_test_' + uuid4().hex
+        admin = create_async_engine(url)
+        async with admin.begin() as conn:
+            await conn.execute(text(f'CREATE SCHEMA {schema}'))
+        eng = create_async_engine(url, connect_args={'server_settings': {'search_path': schema}})
+    else:
+        eng = create_async_engine('sqlite+aiosqlite:///' + str(tmp_path / 'receipts.sqlite'))
+    sessions = async_sessionmaker(eng, expire_on_commit=False)
+    from app.receipts import approval
+    monkeypatch.setattr(settings, 'RECEIPTS_ENABLED', False)
+    monkeypatch.setattr(settings, 'RECEIPTS_TEST_ENABLED', True)
+    monkeypatch.setattr(settings, 'RECEIPTS_TEST_BOT_USERNAME', 'test_receipts_bot')
+    monkeypatch.setattr(settings, 'RECEIPTS_TEST_CUSTOMER_IDS', '55')
+    monkeypatch.setattr(settings, 'PUBLIC_BASE_URL', 'https://receipts.test')
+    monkeypatch.setattr(settings, 'TZ', 'Asia/Tehran')
+    monkeypatch.setattr(settings, 'OWNER_IDS', '99')
+    monkeypatch.setattr(settings, 'SELLER_IDS', '88')
+    monkeypatch.setattr(routes, 'SessionLocal', sessions)
+    monkeypatch.setattr(telegram, 'SessionLocal', sessions)
+    monkeypatch.setattr(routes, 'now_utc', lambda: PAID + timedelta(minutes=23))
+    monkeypatch.setattr(approval, 'now_utc', routes.now_utc)
+    async with eng.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    async with sessions.begin() as session:
+        session.add_all([User(id=1, telegram_id=55), Plan(id=1, title='Fixture', price_irt=385_000),
+                         PaymentCard(id=1, card_number='9999999999994821', owner_name='Test', server_type='all')])
+        await session.flush()
+        session.add(ReceiptAccount(card_id=1, suffix='4821', source_package='bank.fixture', source_title='واریز موفق',
+                                   mode='auto', paused=False, ceiling=500_000))
+        await session.flush()
+        for token, role, actor in [(OWNER, 'review', 99), (REVIEWER, 'review', 88), (DEVICE, 'device', None)]:
+            session.add(ReceiptCredential(digest=routes.access_digest(token, 'test'), role=role, actor=actor,
+                                          card_id=1 if role == 'device' else None, expires_at=PAID + timedelta(days=1)))
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=routes.api), base_url='https://receipts.test') as client:
+        yield client, sessions
+    await eng.dispose()
+    if url:
+        async with admin.begin() as conn:
+            await conn.execute(text(f'DROP SCHEMA {schema} CASCADE'))
+        await admin.dispose()
+
+
+async def enable_live_access(sessions, monkeypatch):
+    # Fixtures represent separately provisioned credentials on the licensed panel.
+    monkeypatch.setattr(settings, 'RECEIPTS_ENABLED', True)
+    async with sessions.begin() as s:
+        for token in (OWNER, REVIEWER, DEVICE):
+            key = await s.scalar(select(ReceiptCredential).where(
+                ReceiptCredential.digest == routes.access_digest(token, 'test')))
+            key.digest = routes.access_digest(token, scope_for(LIVE))
+
+
+def auth(token):
+    return {'Authorization': f'Bearer {token}'}
+
+
+def notice(**overrides):
+    return dict(event_id=str(uuid4()), kind='credit', source_package='bank.fixture', suffix='4821',
+                amount_irt=385_000, transaction_at=PAID.replace(tzinfo=timezone.utc).isoformat()) | overrides
+
+
+async def seed(sessions, ident=1042, extracted=Extracted(385_000,'4821',PAID,None), amount=385_000, method='card:fixture'):
+    async with sessions.begin() as session:
+        order = Order(id=ident, user_id=1, plan_id=1, payment_card_id=1, amount_irt=amount,
+                      payment_method=method, status='waiting_receipt', receipt_file_id='test-file',
+                      created_at=PAID-timedelta(minutes=2))
+        session.add(order)
+        await session.flush()
+        await observe(session, order, PAID)
+        item = await session.get(ReceiptObservation, ident)
+        if item and extracted is not None:
+            record_extraction(item, extracted)
+            await session.flush()
+            await reconcile(session, await lock_account(session, 1), PAID + timedelta(minutes=23))
+
+
+async def review(sessions, instant=None):
+    async with sessions.begin() as session:
+        acct = await lock_account(session, 1)
+        await reconcile(session, acct, instant or PAID + timedelta(minutes=23))
+        await consume_simulated_commands(session, acct, instant or PAID + timedelta(minutes=23))
+
+
+@pytest.mark.parametrize('signal_first', [False, True])
+async def test_exact_delayed_credit_both_orders_and_safe_replay(lab, signal_first):
+    client, sessions = lab
+    payload = notice()
+    if signal_first:
+        assert (await client.post('/signals', headers=auth(DEVICE), json=payload)).status_code == 200
+    await seed(sessions)
+    if not signal_first:
+        assert (await client.post('/signals', headers=auth(DEVICE), json=payload)).status_code == 200
+    # Crash/restart between atomic queueing and execution is represented by a fresh session.
+    async with sessions() as session:
+        assert (await session.get(ReceiptCommand, 1042)).state == 'queued'
+    retry, alias = await asyncio.gather(
+        client.post('/signals', headers=auth(DEVICE), json=payload),
+        client.post('/signals', headers=auth(DEVICE), json=notice()),
+    )
+    assert retry.json() == alias.json() == {'accepted': True, 'new': False}
+    await asyncio.gather(review(sessions), review(sessions))
+    async with sessions() as session:
+        assert await session.scalar(select(func.count()).select_from(ReceiptCommand)) == 1
+        assert await session.scalar(select(func.count()).select_from(ReceiptSignal)) == 1
+        assert (await session.get(ReceiptCommand, 1042)).state == 'simulated'
+        assert (await session.get(Order, 1042)).status == 'waiting_receipt'
+    detail = (await client.get('/orders/1042', headers=auth(OWNER))).json()
+    assert detail['signal']['received'].endswith('10:25')
+    assert detail['signal']['transaction'].endswith('10:02')
+
+
+@pytest.mark.parametrize('case', ['late','no_time','wrong_amount','wrong_destination','same_amount','suggest','paused','manual','ceiling','overlap','duplicate_conflict'])
+async def test_conservative_matching(lab, monkeypatch, case):
+    client, sessions = lab
+    if case == 'late':
+        monkeypatch.setattr(routes, 'now_utc', lambda: PAID + timedelta(minutes=31))
+    if case in {'suggest','manual','paused','ceiling'}:
+        data = dict(mode=case if case in {'suggest','manual'} else 'auto', paused=case == 'paused', match_seconds=60,
+                    wait_seconds=1800, ceiling=100 if case == 'ceiling' else 500_000)
+        assert (await client.put('/accounts/1', headers=auth(OWNER), json=data)).status_code == 200
+    extracted = Extracted(384_999 if case == 'wrong_amount' else 385_000,
+                          '0000' if case == 'wrong_destination' else '4821',
+                          None if case == 'no_time' else PAID,None)
+    await seed(sessions, extracted=extracted)
+    if case in ('same_amount','overlap'):
+        await seed(sessions, ident=1041, extracted=extracted if case == 'same_amount' else None)
+    if case == 'duplicate_conflict':
+        await client.post('/signals', headers=auth(DEVICE), json=notice(reference='a'*64))
+        await client.post('/signals', headers=auth(DEVICE), json=notice(reference='b'*64))
+    else:
+        await client.post('/signals', headers=auth(DEVICE), json=notice())
+    await review(sessions, PAID + timedelta(minutes=31) if case == 'late' else None)
+    async with sessions() as session:
+        item = await session.get(ReceiptObservation, 1042)
+        assert item.state == ('suggested' if case in {'suggest','paused'} else 'review')
+        assert (await session.get(Order, 1042)).status == 'waiting_receipt'
+        command = await session.get(ReceiptCommand, 1042)
+        assert command is None or case == 'duplicate_conflict' and command.state == 'queued'
+
+
+async def test_expiry_roles_revoke_and_cases_chat(lab, monkeypatch):
+    client, sessions = lab
+    await seed(sessions)
+    assert (await client.get('/orders/1042', headers=auth(REVIEWER))).status_code == 404
+    assert (await client.get('/orders/1042/image', headers=auth(DEVICE))).status_code == 403
+    assert (await client.post('/signals', headers=auth(OWNER), json=notice())).status_code == 403
+    assert (await client.post('/signals', headers=auth(DEVICE), json=notice(kind='debit'))).status_code == 422
+    assert (await client.post('/signals', headers=auth(DEVICE), json=notice(raw_sms='secret'))).status_code == 422
+    assert (await client.post('/signals', headers=auth(DEVICE), json=notice(suffix='0000'))).status_code == 403
+    await review(sessions, PAID + timedelta(minutes=31))
+    issue = await client.post('/orders/1042/case', headers=auth(OWNER), json={'reason':'زمان ثبت واضح نیست.'})
+    assert issue.status_code == 200
+    link = issue.json()['bot_link']
+    key = link.split('rc_', 1)[1]
+    assert len(key) == 32 and '1042' not in link
+
+    blocked = SimpleNamespace(text=f'/start rc_{key}', from_user=SimpleNamespace(id=77), answer=AsyncMock())
+    await telegram.open_case(blocked, SimpleNamespace(clear=AsyncMock()))
+    assert 'دسترس نیست' in blocked.answer.await_args.args[0]
+    message = SimpleNamespace(text=f'/start rc_{key}', from_user=SimpleNamespace(id=99), answer=AsyncMock())
+    await telegram.open_case(message, SimpleNamespace(clear=AsyncMock()))
+    assert '#1042' in message.answer.await_args.args[0]
+    staff = SimpleNamespace(text='لطفاً اطلاعات رسید را دوباره بررسی کنید.', message_id=17,
+                            from_user=SimpleNamespace(id=99), answer=AsyncMock(),
+                            bot=SimpleNamespace(send_message=AsyncMock()))
+    state = SimpleNamespace(get_data=AsyncMock(return_value=dict(receipt_case_key=key, receipt_case_action='rcmsg')), clear=AsyncMock())
+    await telegram.record_text(staff, state)
+    await telegram.record_text(staff, state)
+    assert staff.bot.send_message.await_count == 1
+    assert staff.bot.send_message.await_args.args[0] == 55
+    staff.text = 'اختلاف تاریخ با مشتری حل شد.'
+    staff.message_id = 18
+    state.get_data.return_value['receipt_case_action']='rcresolve'
+    await telegram.record_text(staff, state)
+    async with sessions.begin() as session:
+        case = await session.get(ReceiptCase, 1042)
+        assert case.status == 'resolved'
+        assert await session.scalar(select(func.count()).select_from(ReceiptAudit)) == 3
+        assert (await session.get(Order, 1042)).status == 'waiting_receipt'
+        keyrow = await session.scalar(select(ReceiptCredential).where(ReceiptCredential.digest == routes.access_digest(DEVICE, 'test')))
+        keyrow.revoked = True
+    assert (await client.post('/signals', headers=auth(DEVICE), json=notice())).status_code == 401
+
+
+async def test_pair_single_use_and_default_off_no_bridge(lab, monkeypatch):
+    client, sessions = lab
+    code = 'x'*32
+    async with sessions.begin() as session:
+        session.add(ReceiptPairing(digest=routes.access_digest(code, 'test'), role='device', card_id=1, actor=None,
+                                   expires_at=PAID+timedelta(days=1)))
+    first, second = await asyncio.gather(client.post('/pair', json={'code':code}), client.post('/pair', json={'code':code}))
+    assert {first.status_code, second.status_code} == {200,401}
+    body = (first if first.status_code == 200 else second).json()
+    assert body['role'] == 'device' and '4821' == body['account']['suffix']
+    assert (await client.get('/orders', headers=auth(body['token']))).status_code == 403
+    await seed(sessions, method='bridge:fixture')
+    monkeypatch.setattr(settings, 'RECEIPTS_TEST_ENABLED', False)
+    await seed(sessions, ident=1041)
+    assert (await client.get('/orders', headers=auth(OWNER))).status_code == 404
+    async with sessions() as session:
+        assert await session.scalar(select(func.count()).select_from(ReceiptObservation)) == 0
+
+
+def test_persian_ocr_fields_currency_calendar_and_noise():
+    farsi = extract_receipt('کارت مقصد: ••••۴۸۲۱\n۳٬۸۵۰٬۰۰۰ ریال\n۱۴۰۵/۰۹/۲۳ ۱۰:۰۲\nکد پیگیری: ۱۲۳۴۵۶', 'Asia/Tehran')
+    latin = extract_receipt('destination: 4821\n385,000 toman\n2026-12-14 10:02\nreference: 123456','Asia/Tehran')
+    assert farsi == latin and latin.amount == 385_000 and latin.transaction_at == PAID
+    assert extract_receipt('3,850,001 rial', 'Asia/Tehran').amount is None
+    assert extract_receipt('385,000.1 toman','Asia/Tehran').amount is None
+    assert extract_receipt('385,000 تومان\n10:02','Asia/Tehran').transaction_at is None
+
+
+async def test_receipt_replacement_and_today_confirmation(lab):
+    from app.receipts.license_client import scope_for
+from app.receipts.matching import mark_confirmed
+
+    client, sessions = lab
+    await seed(sessions)
+    async with sessions.begin() as session:
+        order = await session.get(Order, 1042)
+        await observe(session, order, PAID)
+        item = await session.get(ReceiptObservation, 1042)
+        assert not item.replaced
+        order.receipt_file_id = 'replacement'
+        await observe(session, order, PAID)
+    assert (await client.post('/signals', headers=auth(DEVICE), json=notice())).status_code == 200
+    await review(sessions)
+    async with sessions.begin() as session:
+        item = await session.get(ReceiptObservation, 1042)
+        assert item.state == 'review' and item.reason == 'replaced' and item.extracted_amount is None
+        assert await session.get(ReceiptCommand, 1042) is None
+        item.submitted_at -= timedelta(days=1)
+        order = await session.get(Order, 1042)
+        order.status = 'paid'
+        await mark_confirmed(session, order)
+    response = await client.get('/orders?status=confirmed', headers=auth(OWNER))
+    assert response.status_code == 200, response.text
+    assert response.json()['counts'] == {'confirmed': 1}
+    assert [row['id'] for row in response.json()['items']] == [1042]
+    assert response.json()['items'][0]['confirmed_at'] is not None
+    flagged = await client.post('/orders/1042/case', headers=auth(OWNER), json={'reason': 'پیگیری رسید تحویل‌شده'})
+    assert flagged.status_code == 200
+    followed = await client.get('/orders?today=false&status=review', headers=auth(OWNER))
+    assert [(row['id'], row['status'], row['case_status'], row['reason']) for row in followed.json()['items']] == [
+        (1042, 'confirmed', 'open', 'case'),
+    ]
+
+
+async def test_panel_token_resolves_origin_grants_scope_and_can_be_revoked(lab, monkeypatch):
+    from base64 import urlsafe_b64decode
+    from fastapi import FastAPI
+    from app.api import admin_web
+    from app.receipts import panel
+
+    app = FastAPI()
+    app.include_router(panel.router)
+    monkeypatch.setattr(panel, 'SessionLocal', lab[1])
+    monkeypatch.setattr(panel, 'now_utc', routes.now_utc)
+    monkeypatch.setattr(admin_web, 'db_setting', AsyncMock(return_value=''))
+    monkeypatch.setitem(admin_web._sessions, 'fixture', {
+        'csrf': 'fixture-csrf', 'username': 'owner', 'expires_at': datetime.utcnow() + timedelta(minutes=10),
+    })
+    endpoint = '/admin/api/v2/receipt-app'
+    admin = {'Cookie': 'dbot_admin_token=fixture', 'X-CSRF-Token': 'fixture-csrf', 'Origin': 'https://receipts.test:8443'}
+    request = {'role': 'review', 'reviewer_id': 99}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='https://receipts.test:8443') as web:
+        assert (await web.post(endpoint + '/tokens', data=request)).status_code == 401
+        assert (await web.post(endpoint + '/tokens', data=request, headers={'Cookie': admin['Cookie']})).status_code == 403
+        assert (await web.post(endpoint + '/tokens', data=request, headers={**admin, 'Origin':'https://receipts.test:9443'})).status_code == 400
+        created = await web.post(endpoint + '/tokens', data=request, headers=admin)
+        assert created.status_code == 200 and created.headers['Cache-Control'] == 'no-store'
+        scheme, origin, secret = created.json()['token'].split('.')
+        assert scheme == 'dbot1'
+        assert urlsafe_b64decode(origin + '=' * (-len(origin) % 4)).decode() == 'https://receipts.test:8443'
+        mobile = lab[0]
+        login = await mobile.post('/pair', json={'code': secret})
+        assert login.status_code == 200 and login.json()['role'] == 'review'
+        assert (await mobile.post('/pair', json={'code': secret})).status_code == 401
+        enrolled = auth(login.json()['token'])
+        assert (await mobile.get('/orders', headers=enrolled)).status_code == 200
+        assert (await mobile.post('/signals', headers=enrolled, json=notice())).status_code == 403
+
+        result = await web.get(endpoint, headers=admin)
+        assert result.status_code == 200 and '9999999999994821' not in result.text
+        new_key = result.json()['devices'][0]['id']
+        assert (await web.post(f'{endpoint}/devices/{new_key}/revoke', headers=admin)).status_code == 200
+        assert (await mobile.get('/orders', headers=enrolled)).status_code == 401
+
+        device = await web.post(endpoint + '/tokens', headers=admin, data={
+            'role':'device', 'card_id':1, 'source_package':'bank.new', 'source_title':'اعلان واریز',
+        })
+        assert device.status_code == 200
+        assert (await mobile.post('/signals', headers=auth(DEVICE), json=notice())).status_code == 401
+        paired = await mobile.post('/pair', json={'code': device.json()['token'].rsplit('.',1)[1]})
+        assert paired.json()['account']['package'] == 'bank.new'
+        assert (await mobile.get('/orders', headers=auth(paired.json()['token']))).status_code == 403
+
+
+async def test_app_approval_hands_original_order_to_bot_once(lab, monkeypatch):
+    from contextlib import asynccontextmanager
+    from app.api import miniapp
+    from app.bot.handlers.public import buy
+    from app.receipts import approval, license_client
+    from app.receipts.models import ReceiptApproval
+
+    client, sessions = lab
+    await seed(sessions)
+    detail = '/orders/1042'
+    action = detail + '/approve'
+    decision = {'snapshot': routes.digest('test-file'), 'amount': 385_000}
+    assert (await client.post(action, headers=auth(OWNER), json=decision)).status_code == 403
+    await enable_live_access(sessions, monkeypatch)
+    monkeypatch.setattr(license_client, 'status', AsyncMock(return_value=LIVE))
+    monkeypatch.setattr(approval, 'license_status', AsyncMock(return_value=LIVE))
+    monkeypatch.setattr(approval, 'SessionLocal', sessions)
+    assert (await client.post(action, headers=auth(DEVICE), json=decision)).status_code == 403
+    assert (await client.post(action, headers=auth(REVIEWER), json=decision)).status_code == 404
+    assert (await client.post(action, headers=auth(OWNER), json={**decision, 'amount': 1})).status_code == 409
+    assert (await client.post(action, headers=auth(OWNER), json={**decision, 'snapshot': '0'*64})).status_code == 409
+    responses = await asyncio.gather(*(client.post(action, headers=auth(OWNER), json=decision) for _ in range(2)))
+    assert [r.json() for r in responses] == [{'state':'queued'}, {'state':'queued'}]
+    assert (await client.get(detail, headers=auth(OWNER))).json()['status'] == 'delivering'
+
+    bot = object()
+
+    @asynccontextmanager
+    async def connected():
+        yield bot
+
+    async def complete(oid, calling_bot, *, admin_chat_id):
+        assert calling_bot is bot and admin_chat_id == 99
+        async with sessions.begin() as s:
+            order = await s.get(Order, oid)
+            assert order.status == 'processing' and order.pricing_meta['receipt_approved_from'] == 'app'
+            order.status = 'paid'
+
+    deliver = AsyncMock(side_effect=complete)
+    monkeypatch.setattr(miniapp, 'telegram_bot', connected)
+    monkeypatch.setattr(buy, 'process_approved_order_background', deliver)
+    await asyncio.gather(approval.dispatch(), approval.dispatch())
+    await approval.dispatch()
+    deliver.assert_awaited_once_with(1042, bot, admin_chat_id=99)
+    async with sessions() as s:
+        assert (await s.get(ReceiptApproval, 1042)).state == 'done'
+    final = (await client.get(detail, headers=auth(OWNER))).json()
+    assert final['status'] == 'confirmed' and final['approval_snapshot'] is None
+
+
+async def test_started_approval_is_never_claimed_again(lab, monkeypatch):
+    from app.receipts import approval, license_client
+    from app.receipts.models import ReceiptApproval
+
+    client, sessions = lab
+    await seed(sessions)
+    await enable_live_access(sessions, monkeypatch)
+    monkeypatch.setattr(license_client, 'status', AsyncMock(return_value=LIVE))
+    monkeypatch.setattr(approval, 'license_status', AsyncMock(return_value=LIVE))
+    monkeypatch.setattr(approval, 'SessionLocal', sessions)
+    monkeypatch.setattr(approval, 'now_utc', routes.now_utc)
+    response = await client.post('/orders/1042/approve', headers=auth(OWNER),
+                                 json={'snapshot': routes.digest('test-file'), 'amount': 385_000})
+    assert response.status_code == 200
+    assert await approval.claim(1042, scope_for(LIVE)) == 99
+    monkeypatch.setattr(approval, 'now_utc', lambda: routes.now_utc() + timedelta(minutes=21))
+    await approval.dispatch()
+    assert await approval.claim(1042, scope_for(LIVE)) is None
+    async with sessions() as s:
+        assert (await s.get(ReceiptApproval, 1042)).state == 'attention'
+        assert (await s.get(Order, 1042)).status == 'processing'
+
+
+async def test_sync_includes_preexisting_pending_card_receipt_only(lab, monkeypatch):
+    from app.receipts import worker
+
+    client, sessions = lab
+    monkeypatch.setattr(worker, 'SessionLocal', sessions)
+    async with sessions.begin() as session:
+        for oid, method in [(1042, 'card:fixture'), (1043, 'bridge:fixture')]:
+            session.add(Order(id=oid, user_id=1, plan_id=1, payment_card_id=1, amount_irt=385_000,
+                        payment_method=method, status='waiting_receipt', receipt_file_id='prior',
+                        created_at=PAID - timedelta(minutes=2)))
+    await worker.sync_pending_orders(PAID)
+    await worker.sync_pending_orders(PAID)
+    result = await client.get('/orders', headers=auth(OWNER))
+    assert [(row['id'], row['amount']) for row in result.json()['items']] == [(1042, 385_000)]
+
+
+
+@pytest.mark.parametrize('state,code', [('unused', 403), ('expired', 403), ('suspended', 403),
+                                        ('revoked', 403), ('binding_mismatch', 403), ('unavailable', 503)])
+async def test_live_receipts_cannot_be_accessed_without_current_license(lab, monkeypatch, state, code):
+    from app.receipts import license_client
+
+    client, _ = lab
+    monkeypatch.setattr(settings, 'RECEIPTS_ENABLED', True)
+    monkeypatch.setattr(license_client, 'status', AsyncMock(return_value={'state': state}))
+    result = await client.get('/orders', headers=auth(OWNER))
+    assert result.status_code == code
+    result = await client.post('/pair', json={'code': 'a' * 32})
+    assert result.status_code == code
+
+
+@pytest.mark.parametrize('change', ['revoke', 'expire', 'role', 'actor', 'card', 'amount', 'image', 'case'])
+async def test_worker_stops_stale_approval(lab, monkeypatch, change):
+    from app.receipts import approval, license_client
+    from app.receipts.models import ReceiptApproval
+
+    client, sessions = lab
+    await seed(sessions, method='renew:fixture')
+    await enable_live_access(sessions, monkeypatch)
+    monkeypatch.setattr(license_client, 'status', AsyncMock(return_value=LIVE))
+    monkeypatch.setattr(approval, 'SessionLocal', sessions)
+    decision = {'snapshot': routes.digest('test-file'), 'amount': 385_000}
+    assert (await client.post('/orders/1042/approve', json=decision, headers=auth(OWNER))).status_code == 200
+    async with sessions.begin() as s:
+        job = await s.get(ReceiptApproval, 1042)
+        key = await s.get(ReceiptCredential, job.credential_id)
+        order = await s.get(Order, 1042)
+        if change == 'revoke':
+            key.revoked = True
+        elif change == 'expire':
+            key.expires_at = routes.now_utc()
+        elif change == 'role':
+            key.role = 'device'
+        elif change == 'actor':
+            key.actor = 88
+        elif change == 'card':
+            (await s.get(PaymentCard, 1)).is_active = False
+        elif change == 'amount':
+            order.amount_irt += 1
+        elif change == 'image':
+            order.receipt_file_id = 'new-file'
+        else:
+            s.add(ReceiptCase(order_id=1042, status='open', key='x'*32, updated_at=PAID))
+    assert await approval.claim(1042, scope_for(LIVE)) is None
+    async with sessions() as s:
+        assert (await s.get(ReceiptApproval, 1042)).state == 'cancelled'
+        assert (await s.get(Order, 1042)).status == 'waiting_receipt'
+
+
+async def test_interrupted_approval_is_in_review_filter(lab, monkeypatch):
+    from app.receipts import license_client, approval
+    client, sessions = lab
+    await seed(sessions)
+    await enable_live_access(sessions, monkeypatch)
+    monkeypatch.setattr(license_client, 'status', AsyncMock(return_value=LIVE))
+    monkeypatch.setattr(approval, 'SessionLocal', sessions)
+    await client.post('/orders/1042/approve', headers=auth(OWNER),
+                      json={'snapshot': routes.digest('test-file'), 'amount':385_000})
+    assert await approval.claim(1042, scope_for(LIVE)) == 99
+    await approval.finish(1042)
+    result = (await client.get('/orders?status=review', headers=auth(OWNER))).json()
+    assert result['counts'] == {'review': 1}
+    assert result['items'][0]['reason'] == 'delivery_unknown'
+    detail = (await client.get('/orders/1042', headers=auth(OWNER))).json()
+    assert detail['status'] == 'review' and detail['approval_snapshot'] is None
+    assert await approval.claim(1042, scope_for(LIVE)) is None
+
+
+async def test_reference_disagreement_and_same_amount_conflict(lab):
+    client, sessions = lab
+    await seed(sessions, extracted=Extracted(385_000, '4821', PAID, 'a'*64))
+    await client.post('/signals', headers=auth(DEVICE), json=notice(reference='b'*64))
+    await review(sessions)
+    detail = (await client.get('/orders/1042', headers=auth(OWNER))).json()
+    assert detail['status'] == 'review' and detail['reason'] == 'reference_conflict'
+    await seed(sessions, ident=1043, extracted=Extracted(385_000, '4821', PAID, 'b'*64))
+    await review(sessions)
+    async with sessions() as s:
+        assert (await s.get(ReceiptObservation, 1043)).reason == 'ambiguous'
+        assert not await s.scalar(select(func.count()).select_from(ReceiptCommand))
+
+
+async def test_expired_pairing_and_expired_role(lab):
+    client, sessions = lab
+    code = 'x'*32
+    async with sessions.begin() as s:
+        s.add(ReceiptPairing(digest=routes.access_digest(code, 'test'), role='review', actor=99, expires_at=PAID))
+        key = await s.scalar(select(ReceiptCredential).where(ReceiptCredential.actor == 99))
+        key.expires_at = PAID
+    assert (await client.post('/pair', json={'code': code})).status_code == 401
+    assert (await client.get('/orders', headers=auth(OWNER))).status_code == 401
+    assert (await client.get('http://receipts.test/orders', headers=auth(OWNER))).status_code == 400
+
+
+async def test_license_outage_halts_case_and_ocr(lab, monkeypatch):
+    from app.receipts import license_client, worker
+    client, sessions = lab
+    await seed(sessions)
+    flag = await client.post('/orders/1042/case', headers=auth(OWNER), json={'reason':'اختلاف زمان'})
+    assert flag.is_success
+    monkeypatch.setattr(settings, 'RECEIPTS_ENABLED', True)
+    outage = AsyncMock(return_value={'state': 'unavailable'})
+    monkeypatch.setattr(license_client, 'status', outage)
+    monkeypatch.setattr(worker, 'license_status', outage)
+    monkeypatch.setattr(worker, 'SessionLocal', sessions)
+    monkeypatch.setattr(worker, 'now_utc', routes.now_utc)
+    monkeypatch.setattr(worker, 'sync_pending_orders', AsyncMock())
+    await worker.tick()
+    worker.sync_pending_orders.assert_not_awaited()
+    async with sessions() as s:
+        key = (await s.get(ReceiptCase, 1042)).key
+        assert await telegram.authorized_case(s, key, 99) == (None, None)
+
+
+def test_card_and_password_redaction():
+    assert '4821' not in routes.redact_human_text('کارت ۹۹۹۹-۹۹۹۹-۹۹۹۹-۴۸۲۱')
+    assert not routes.redact_human_text('رمز یکبارمصرف ۱۲۳۴۵')
+
+
+def test_ocr_spaces_and_conflicting_references():
+    stamp = '۱۴۰۵ / ۰۹ / ۲۳ ۱۰ : ۰۲'
+    receipt = 'مقصد: ۴۸۲۱\n۳۸۵۰۰۰ تومان\n' + stamp
+    assert extract_receipt(receipt, 'Asia/Tehran').transaction_at == PAID
+    assert extract_receipt(receipt + '\nکد پیگیری: ۱۲۳۴۵۶\nکد پیگیری: ۱۲۳۴۵۷', 'Asia/Tehran').amount is None
+    assert extract_receipt(receipt + '\n۱۰:۰۴', 'Asia/Tehran').transaction_at is None
+
+
+async def test_live_tokens_must_match_licensed_domain(monkeypatch):
+    from app.receipts import panel
+    from fastapi import HTTPException, Request
+    monkeypatch.setattr(settings, 'RECEIPTS_ENABLED', True)
+    monkeypatch.setattr(settings, 'PUBLIC_BASE_URL', 'https://panel.example.org')
+    def request(host, scheme='https'):
+        return Request({'type':'http','path':'/','scheme':scheme,'headers':[(b'host',host.encode())],
+                        'query_string':b''})
+    assert panel.panel_origin(request('panel.example.org')) == 'https://panel.example.org'
+    for host in ['mirror.example.org', 'panel.example.org:8443']:
+        with pytest.raises(HTTPException):
+            panel.panel_origin(request(host))
+    with pytest.raises(HTTPException):
+        panel.panel_origin(request('panel.example.org', 'http'))
+
+
+async def test_worker_outage_keeps_unstarted_order_queued(lab, monkeypatch):
+    from app.api import miniapp
+    from app.bot.handlers.public import buy
+    from app.receipts import approval, license_client
+    from app.receipts.models import ReceiptApproval
+    from contextlib import asynccontextmanager
+
+    client, sessions = lab
+    await seed(sessions)
+    await enable_live_access(sessions, monkeypatch)
+    monkeypatch.setattr(license_client, 'status', AsyncMock(return_value=LIVE))
+    monkeypatch.setattr(approval, 'SessionLocal', sessions)
+    decision = {'snapshot': routes.digest('test-file'), 'amount': 385_000}
+    assert (await client.post('/orders/1042/approve', json=decision, headers=auth(OWNER))).is_success
+
+    @asynccontextmanager
+    async def connected():
+        yield object()
+
+    monkeypatch.setattr(miniapp, 'telegram_bot', connected)
+    deliver = AsyncMock(side_effect=TimeoutError())
+    monkeypatch.setattr(buy, 'process_approved_order_background', deliver)
+    monkeypatch.setattr(approval, 'license_status', AsyncMock(return_value={'state': 'unavailable'}))
+    await approval.dispatch()
+    deliver.assert_not_awaited()
+    async with sessions() as s:
+        assert (await s.get(ReceiptApproval, 1042)).state == 'queued'
+    monkeypatch.setattr(approval, 'license_status', AsyncMock(return_value=LIVE))
+    with pytest.raises(TimeoutError):
+        await approval.dispatch()
+    await approval.dispatch()
+    assert deliver.await_count == 1
+    async with sessions() as s:
+        assert (await s.get(ReceiptApproval, 1042)).state == 'attention'
+
+
+@pytest.mark.parametrize('text,amount,suffix', [
+    ('کارت مقصد: ۰۷۶۹\n۲٬۴۵۰٬۰۰۰ ریال', 245000, '0769'),
+    ('مقصد: ٩٨٧٦\nتومان: ٥١٢٬٣٠٠', 512300, '9876'),
+    ('کارت مقصد: ۱۶۴۰\n۱۳۳/۸۵۰۰۰۰ ریال', None, '1640'),
+    ('مقصد: ۴۸۲۱\nمقصد: ۲۸۲۱\n۳۸۵۰۰۰ تومان', 385000, None),
+    ('۲۳۰۰۰ تومان\n۳۰۰۰۰ تومان', None, None),
+])
+def test_money_and_card_boundaries(text, amount, suffix):
+    fields = extract_receipt(text, 'Asia/Tehran')
+    assert (fields.amount, fields.suffix) == (amount, suffix)
+
+
+async def test_live_rejects_test_tokens_and_other_host(lab, monkeypatch):
+    from app.receipts import license_client
+    client, sessions = lab
+    monkeypatch.setattr(settings, 'RECEIPTS_ENABLED', True)
+    check = AsyncMock(return_value=LIVE)
+    monkeypatch.setattr(license_client, 'status', check)
+    wrong = await client.get('https://other.example.org/orders', headers=auth(OWNER))
+    assert wrong.status_code == 403 and wrong.headers['X-Receipt-License'] == 'binding_mismatch'
+    check.assert_not_awaited()
+    assert (await client.get('/orders', headers=auth(OWNER))).status_code == 401
+    await enable_live_access(sessions, monkeypatch)
+    assert (await client.get('/orders', headers=auth(OWNER))).is_success
+    check.return_value = dict(LIVE, id='fedcba0987654321')
+    assert (await client.get('/orders', headers=auth(OWNER))).status_code == 401
+
+
+@pytest.mark.parametrize('status,body,expected', [
+    (401, {'error': 'invalid_code'}, 'unavailable'),
+    (403, {'error': 'signature_replayed'}, 'signature_replayed'),
+    (403, {'error': 'binding_mismatch'}, 'binding_mismatch'),
+    (429, {}, 'rate_limited'),
+    (500, {'error': 'revoked'}, 'unavailable'),
+    (502, {'state': 'active'}, 'unavailable'),
+    (503, {'error': 'invalid_code'}, 'unavailable'),
+    (200, {'error': 'expired'}, 'unavailable'),
+    (None, {}, 'unavailable'),
+])
+async def test_issuer_failure_mapping(monkeypatch, status, body, expected):
+    from app.receipts import license_client as lic
+
+    def reply(request):
+        if status is None:
+            raise httpx.ReadTimeout('fixture')
+        return httpx.Response(status, json=body)
+    factory = httpx.AsyncClient
+    monkeypatch.setattr(lic, 'issuer_url', lambda: 'https://issuer.example.org')
+    monkeypatch.setattr(lic.httpx, 'AsyncClient', lambda **kw: factory(transport=httpx.MockTransport(reply), **kw))
+    with pytest.raises(lic.LicenseFailure) as failure:
+        await lic.remote('/v1/check', {})
+    assert failure.value.state == expected
+
+
+async def test_receipt_reused_between_orders_is_not_queued(lab, monkeypatch):
+    from app.receipts import license_client
+    from app.receipts.models import ReceiptApproval
+    client, sessions = lab
+    await seed(sessions)
+    await seed(sessions, ident=1043)
+    await enable_live_access(sessions, monkeypatch)
+    monkeypatch.setattr(license_client, 'status', AsyncMock(return_value=LIVE))
+    response = await client.post('/orders/1042/approve', headers=auth(OWNER),
+                                 json={'snapshot': routes.digest('test-file'), 'amount': 385_000})
+    assert response.status_code == 409 and response.headers['X-Receipt-Conflict'] == 'duplicate'
+    async with sessions() as session:
+        assert not await session.get(ReceiptApproval, 1042)
+        assert (await session.get(Order, 1042)).status == 'waiting_receipt'

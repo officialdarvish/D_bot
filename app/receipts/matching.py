@@ -1,0 +1,220 @@
+"""Match to authoritative D BOT orders, with a durable dry-run command per order."""
+
+from datetime import datetime, timedelta, timezone
+import hashlib
+
+from sqlalchemy import select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+
+from app.core.config import settings
+from app.database.models import Order
+from .models import ReceiptAccount, ReceiptCase, ReceiptCommand, ReceiptEvent, ReceiptObservation, ReceiptSignal
+from .parse import Extracted
+
+KEEP = timedelta(days=7)
+FUTURE_GRACE = timedelta(minutes=2)
+
+
+def now_utc() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def conflict_safe_insert(session, model):
+    return sqlite_insert(model) if session.get_bind().dialect.name == 'sqlite' else pg_insert(model)
+
+
+async def lock_account(session, card_id: int) -> ReceiptAccount | None:
+    # Takes a writer/row lock on both supported dialects before reading candidates.
+    await session.execute(update(ReceiptAccount).where(ReceiptAccount.card_id == card_id)
+                          .values(revision=ReceiptAccount.revision + 1))
+    return await session.get(ReceiptAccount, card_id, populate_existing=True)
+
+
+def direct_card(order: Order) -> bool:
+    method = order.payment_method or ''
+    mode = (order.pricing_meta or {}).get('miniapp_method')
+    return bool(order.payment_card_id and order.plan_id and order.amount_irt > 0
+                and (mode == 'card' or (not mode and method.startswith(('card:', 'renew:')))))
+
+
+async def reused_receipt(session, order):
+    """Stop reuse of the same Telegram file ID on another open or paid order."""
+    return await session.scalar(select(Order.id).where(
+        Order.id != order.id, Order.receipt_file_id == order.receipt_file_id,
+        Order.status.in_(['waiting_receipt', 'processing', 'paid']),
+    ).limit(1)) is not None
+
+
+async def observe(session, order: Order, instant: datetime | None = None):
+    if not settings.receipts_enabled or not direct_card(order) or order.status != 'waiting_receipt' or not order.receipt_file_id:
+        return
+    account = await session.get(ReceiptAccount, order.payment_card_id)
+    if not account:
+        return
+    instant = instant or now_utc()
+    file_digest = hashlib.sha256(order.receipt_file_id.encode()).hexdigest()
+    insert = conflict_safe_insert(session, ReceiptObservation).values(
+        order_id=order.id, card_id=account.card_id, submitted_at=instant,
+        deadline=instant + timedelta(seconds=account.wait_seconds), file_digest=file_digest,
+    )
+    await session.execute(insert.on_conflict_do_update(
+        index_elements=['order_id'],
+        set_={'file_digest': file_digest, 'replaced': True, 'analyzed': True, 'state': 'review',
+              'reason': 'replaced', 'extracted_amount': None, 'suffix': None, 'transaction_at': None,
+              'reference': None},
+        where=ReceiptObservation.file_digest != file_digest,
+    ))
+
+
+async def mark_confirmed(session, order):
+    """Record the existing service delivery's timestamp in the same transaction."""
+    await session.execute(update(ReceiptObservation).where(
+        ReceiptObservation.order_id == order.id, ReceiptObservation.confirmed_at.is_(None)
+    ).values(confirmed_at=now_utc(), state='confirmed', reason='existing_order'))
+
+
+def record_extraction(item: ReceiptObservation, extracted: Extracted):
+    item.extracted_amount = extracted.amount
+    item.suffix = extracted.suffix
+    item.transaction_at = extracted.transaction_at
+    item.reference = extracted.reference
+    item.analyzed = True
+
+
+def set_state(item, state, reason):
+    item.state, item.reason = state, reason
+
+
+def has_details(item, order, account):
+    return (item.extracted_amount is not None and item.suffix is not None and item.transaction_at is not None
+            and order.created_at - FUTURE_GRACE <= item.transaction_at <= item.submitted_at + FUTURE_GRACE
+            and item.extracted_amount == order.amount_irt and item.suffix == account.suffix)
+
+
+async def reconcile(session, account: ReceiptAccount, instant: datetime):
+    pairs = (await session.execute(select(ReceiptObservation, Order)
+             .join(Order, Order.id == ReceiptObservation.order_id)
+             .where(ReceiptObservation.card_id == account.card_id, ReceiptObservation.submitted_at >= instant - KEEP))).all()
+    signals = list(await session.scalars(select(ReceiptSignal).where(
+        ReceiptSignal.card_id == account.card_id, ReceiptSignal.received_at >= instant - KEEP)))
+    commands = {c.order_id: c for c in await session.scalars(
+        select(ReceiptCommand).join(ReceiptObservation, ReceiptObservation.order_id == ReceiptCommand.order_id)
+        .where(ReceiptObservation.card_id == account.card_id))}
+    claimed = {c.signal_id: c.order_id for c in commands.values()}
+    open_cases = set(await session.scalars(select(ReceiptCase.order_id).join(
+        ReceiptObservation, ReceiptObservation.order_id == ReceiptCase.order_id
+    ).where(ReceiptObservation.card_id == account.card_id, ReceiptCase.status == 'open')))
+    open_orders = set(await session.scalars(select(Order.id).where(
+        Order.payment_card_id == account.card_id, Order.status == 'waiting_receipt',
+        Order.plan_id.is_not(None), Order.created_at >= instant - KEEP,
+        Order.amount_irt.in_({signal.amount for signal in signals}))))
+
+    # Build both sides of the match, including ambiguous pairs that may need review.
+    eligible = [(item, order) for item, order in pairs if order.status == 'waiting_receipt'
+                and item.analyzed and not item.replaced and direct_card(order) and has_details(item, order, account)]
+    pending_orders = list(await session.scalars(select(Order).where(Order.id.in_(open_orders))))
+    by_order = {}
+    owners = {}
+    for item, order in eligible:
+        candidates = [
+            signal for signal in signals
+            if signal.amount == order.amount_irt and signal.suffix == item.suffix
+            and abs((signal.transaction_at - item.transaction_at).total_seconds()) <= account.match_seconds
+            and not (item.reference and signal.reference and item.reference != signal.reference)
+        ]
+        by_order[order.id] = candidates
+        for signal in candidates:
+            owners.setdefault(signal.id, set()).add(order.id)
+
+    for item, order in pairs:
+        cmd = commands.get(order.id)
+        if order.status == 'paid':
+            set_state(item, 'confirmed', 'existing_order')
+        elif order.status != 'waiting_receipt' or order.id in open_cases:
+            set_state(item, 'review', 'case' if order.id in open_cases else 'existing_order')
+        elif item.replaced:
+            set_state(item, 'review', 'replaced')
+        elif account.mode == 'manual':
+            set_state(item, 'review', 'manual')
+        elif not item.analyzed:
+            set_state(item, 'review' if instant > item.deadline else 'processing',
+                      'ocr_timeout' if instant > item.deadline else 'ocr')
+        elif not has_details(item, order, account):
+            set_state(item, 'review', 'unreadable_or_conflict')
+        else:
+            candidates = by_order.get(order.id, [])
+            if not candidates:
+                if item.reference and any(
+                    s.amount == order.amount_irt and s.suffix == item.suffix and s.reference
+                    and s.reference != item.reference
+                    and abs((s.transaction_at - item.transaction_at).total_seconds()) <= account.match_seconds
+                    for s in signals
+                ):
+                    set_state(item, 'review', 'reference_conflict')
+                    continue
+                set_state(item, 'review' if instant > item.deadline else 'waiting',
+                          'deadline' if instant > item.deadline else 'no_signal')
+                continue
+            signal = candidates[0]
+            somebody_else = any(other.id != order.id and other.amount_irt == signal.amount and
+                                other.created_at - FUTURE_GRACE <= signal.transaction_at and direct_card(other)
+                                for other in pending_orders)
+            if (len(candidates) != 1 or len(owners[signal.id]) != 1 or signal.conflicting
+                    or somebody_else or claimed.get(signal.id, order.id) != order.id):
+                set_state(item, 'review', 'ambiguous')
+            elif signal.received_at > item.deadline:
+                set_state(item, 'review', 'late')
+            elif cmd and cmd.signal_id != signal.id:
+                set_state(item, 'review', 'ambiguous')
+            elif cmd and cmd.state == 'simulated':
+                set_state(item, 'simulated', 'test_only')
+            elif account.mode != 'auto' or account.paused:
+                set_state(item, 'suggested', 'match')
+            elif order.amount_irt > account.ceiling:
+                set_state(item, 'review', 'ceiling')
+            else:
+                if not cmd:
+                    session.add(ReceiptCommand(order_id=order.id, signal_id=signal.id, created_at=instant))
+                set_state(item, 'queued', 'match')
+
+
+async def consume_simulated_commands(session, account, instant):
+    """Call only under account lock after reconciliation. No D BOT delivery call."""
+    pending = (await session.execute(select(ReceiptCommand, ReceiptObservation)
+               .join(ReceiptObservation, ReceiptObservation.order_id == ReceiptCommand.order_id)
+               .where(ReceiptObservation.card_id == account.card_id, ReceiptCommand.state == 'queued'))).all()
+    for command, item in pending:
+        if item.state == 'queued' and account.mode == 'auto' and not account.paused:
+            command.state = 'simulated'
+            command.completed_at = instant
+            set_state(item, 'simulated', 'test_only')
+
+
+async def ingest_signal(session, credential, account, body, transaction_at, instant):
+    # Same amount and occurrence minute for one account cannot be separated
+    # reliably across different notification IDs. Reserve it only once.
+    minute = transaction_at.replace(second=0, microsecond=0)
+    fingerprint = hashlib.sha256(f'{body.amount_irt}|{body.suffix}|{minute.isoformat()}'.encode()).hexdigest()
+    old = await session.get(ReceiptEvent, (credential.id, str(body.event_id)))
+    if old:
+        signal = await session.get(ReceiptSignal, old.signal_id)
+        if signal.fingerprint != fingerprint or signal.reference != body.reference:
+            raise ValueError('event_conflict')
+        return False
+
+    signal = await session.scalar(select(ReceiptSignal).where(
+        ReceiptSignal.card_id == account.card_id, ReceiptSignal.fingerprint == fingerprint))
+    fresh = signal is None
+    if fresh:
+        signal = ReceiptSignal(card_id=account.card_id, fingerprint=fingerprint, amount=body.amount_irt,
+                               suffix=body.suffix, transaction_at=transaction_at,
+                               received_at=instant, reference=body.reference)
+        session.add(signal)
+        await session.flush()
+    elif signal.reference != body.reference or signal.transaction_at != transaction_at:
+        signal.conflicting = True
+    session.add(ReceiptEvent(credential_id=credential.id, event_key=str(body.event_id), signal_id=signal.id))
+    await session.flush()
+    await reconcile(session, account, instant)
+    return fresh

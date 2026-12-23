@@ -5,7 +5,7 @@ import uuid
 
 from aiogram import Bot
 from fastapi import FastAPI, Request, Header, HTTPException, Depends
-from fastapi.responses import JSONResponse, ORJSONResponse, RedirectResponse, FileResponse, Response
+from fastapi.responses import JSONResponse, ORJSONResponse, RedirectResponse, FileResponse, Response, PlainTextResponse
 from app.database.base import Base
 from app.database.session import engine, SessionLocal
 from app.database import models
@@ -69,7 +69,7 @@ async def web_path_middleware(request: Request, call_next):
     path = request.url.path or '/'
     # Public assets and fixed API routes do not depend on WEB_PATH. A cold
     # page downloads many chunks/fonts; never acquire a DB connection for each.
-    if path.startswith(('/_next/', '/fonts/', '/static/', '/api/', '/webhooks/')) or path in {'/health', '/miniapp', '/miniapp/', '/admin-miniapp', '/happ-launch'}:
+    if path.startswith(('/_next/', '/fonts/', '/static/', '/api/', '/webhooks/', '/.well-known/dbot-license/')) or path in {'/health', '/miniapp', '/miniapp/', '/admin-miniapp', '/happ-launch'}:
         response = await call_next(request)
         if response.status_code == 200 and path.startswith('/_next/static/'):
             response.headers['Cache-Control'] = 'public, max-age=31536000, immutable'
@@ -235,6 +235,25 @@ from app.api.miniapp_panels import router as miniapp_panels_router
 app.include_router(miniapp_panels_router)
 from app.api.miniapp_payments import router as miniapp_payments_router
 app.include_router(miniapp_payments_router)
+
+if settings.receipts_enabled:
+    from app.receipts.api import api as receipts_api
+    from app.receipts.panel import router as receipts_panel_router
+    app.mount('/api/receipts/v1', receipts_api)
+    app.include_router(receipts_panel_router)
+    if settings.RECEIPTS_ENABLED:
+        from app.receipts.license_client import licensed_origin, proof_response
+
+        @app.get('/.well-known/dbot-license/{nonce}', include_in_schema=False)
+        async def dbot_license_proof(nonce: str, request: Request):
+            proof = proof_response(nonce) if licensed_origin(request) else None
+            if proof is None:
+                raise HTTPException(404)
+            return PlainTextResponse(proof, headers={'Cache-Control': 'no-store'})
+else:
+    @app.get('/admin/api/v2/receipt-app', dependencies=[Depends(_auth_user)])
+    async def receipts_disabled():
+        return {'ok': True, 'enabled': False}
 
 
 @app.api_route(
@@ -457,17 +476,24 @@ async def startup():
     from app.api.miniapp_checkout import worker_loop
     import asyncio
     app.state.checkout_worker = asyncio.create_task(worker_loop())
+    if settings.receipts_enabled:
+        from app.receipts.worker import run as run_receipts
+        app.state.receipts_worker = asyncio.create_task(run_receipts())
+    if settings.RECEIPTS_ENABLED:
+        from app.receipts.approval import run as run_receipt_approvals
+        app.state.receipts_approval_worker = asyncio.create_task(run_receipt_approvals())
 
 
 @app.on_event('shutdown')
 async def shutdown():
     import asyncio
     from contextlib import suppress
-    task = getattr(app.state, "checkout_worker", None)
-    if task:
-        task.cancel()
-        with suppress(asyncio.CancelledError):
-            await task
+    for worker in ('checkout_worker', 'receipts_worker', 'receipts_approval_worker'):
+        task = getattr(app.state, worker, None)
+        if task:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
     # Close the process-scoped 3x-ui keep-alive pool only when the API worker
     # exits. Individual service actions intentionally reuse these connections.
     await XUIClient.close_shared_clients()

@@ -40,6 +40,7 @@ services:
       context: .
       args:
         NODE_BUILD_MAX_OLD_SPACE_SIZE: ${NODE_BUILD_MAX_OLD_SPACE_SIZE:-768}
+        RECEIPTS_OCR_PACKAGES: ${RECEIPTS_OCR_PACKAGES:-}
         XRAY_SOURCE: ${XRAY_SOURCE:-image}
         XRAY_IMAGE: ${XRAY_IMAGE:-ghcr.io/xtls/xray-core:26.9.9@sha256:45338c4df61fda061c47ce62aafda6c5d7d59cbdefc33f2e335d8b0c748b748a}
         XRAY_VERSION: ${XRAY_VERSION:-26.9.9}
@@ -57,6 +58,7 @@ services:
       # D BOT only reads api_key from this mounted host config when it exists.
       - /opt/mikrotik-panel:/host/opt/mikrotik-panel:ro
       - ./.web-update:/var/lib/dbot/update
+      - receipt_license:/var/lib/dbot/receipt-license
       - backup_keys:/var/lib/dbot/backup
       - disposable_artifacts:/tmp/dbot-artifacts
     depends_on:
@@ -84,6 +86,7 @@ services:
       # Same read-only mount for service creation/renew/delete from the bot.
       - /opt/mikrotik-panel:/host/opt/mikrotik-panel:ro
       - installation_identity:/var/lib/dbot/installation
+      - receipt_license:/var/lib/dbot/receipt-license:ro
       - backup_keys:/var/lib/dbot/backup
       - disposable_artifacts:/tmp/dbot-artifacts
     depends_on:
@@ -98,3 +101,4 @@ volumes:
   backup_keys:
   disposable_artifacts:
   installation_identity:
+  receipt_license:

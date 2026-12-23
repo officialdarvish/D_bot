@@ -17,6 +17,13 @@ class Settings(BaseSettings):
     JWT_SECRET: str = ''
     DEFAULT_CHANNEL_URL: str = 'https://t.me/example'
     TZ: str = 'Asia/Tehran'
+    RECEIPTS_ENABLED: bool = False
+    RECEIPTS_LICENSE_URL: str = ''
+    RECEIPTS_LICENSE_PUBLIC_KEY: str = ''
+    RECEIPTS_BOT_USERNAME: str = ''
+    RECEIPTS_TEST_ENABLED: bool = False
+    RECEIPTS_TEST_BOT_USERNAME: str = ''
+    RECEIPTS_TEST_CUSTOMER_IDS: str = ''
     NOWPAYMENTS_API_KEY: str = ''
     NOWPAYMENTS_IPN_SECRET: str = ''
     NOWPAYMENTS_ENABLED: bool = False
@@ -73,6 +80,10 @@ class Settings(BaseSettings):
     BACKUP_SIGNING_SECRET: str = ''
     DBOT_ALLOW_DOCKER_RESTART: bool = False
 
+
+    @property
+    def receipts_enabled(self) -> bool:
+        return self.RECEIPTS_ENABLED or self.RECEIPTS_TEST_ENABLED
 
     @staticmethod
     def _parse_ids(raw: str) -> list[int]:

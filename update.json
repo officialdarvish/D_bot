@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "version": "1.5.0",
-  "build": 10,
+  "build": 11,
   "channel": "main",
   "notes": {
-    "en": "Keeps discounted renewal payments open, adds optional code expiry and searchable usage history, and releases cancelled or rejected reservations once.",
-    "fa": "رفع مشکل پرداخت تمدید با تخفیف، افزودن زمان انقضا و تاریخچه قابل جست‌وجو و بازگرداندن ظرفیت کد پس از لغو یا رد رسید."
+    "en": "Receipts app with D Licence verification, device revocation and manual approval. Disabled by default. No automatic bank delivery.",
+    "fa": "مدیریت رسید با بررسی D Licence، لغو دسترسی گوشی و تأیید دستی مدیر. این قابلیت پیش‌فرض خاموش است و تحویل خودکار بانکی ندارد."
   }
 }

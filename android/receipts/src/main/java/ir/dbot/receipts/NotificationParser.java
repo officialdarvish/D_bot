@@ -1,0 +1,96 @@
+package ir.dbot.receipts;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.*;
+import java.util.UUID;
+import java.util.regex.*;
+import org.json.JSONObject;
+
+final class NotificationParser {
+    private static final Pattern CREDIT = Pattern.compile("واریز(?:[ \\t]+موفق)?|بستانکار|\\bcredit(?:ed)?\\b", Pattern.CASE_INSENSITIVE);
+    private static final Pattern REJECT = Pattern.compile("برداشت|خرید با کارت|ناموفق|لغو|رمز|آزمایشی|تستی|کد تایید|کد تأیید|کد ورود|برگشت|غیرموفق|\\b(?:otp|password|pin|verification code|test|debit|failed|withdrawal|reversed)\\b", Pattern.CASE_INSENSITIVE);
+    private static final Pattern AMOUNT = Pattern.compile("(?<![\\d.٫,٬])([0-9][0-9,٬]{0,20})[ \\t]*(تومان|ریال|toman|irt|rial|irr)\\b", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CHARACTER_CLASS);
+    private static final Pattern DEST = Pattern.compile("(?:کارت مقصد|حساب مقصد|مقصد|destination)[ \\t:：*•●×xX-]*([0-9][0-9 \\t-]{2,25})(?!\\d)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern DATE = Pattern.compile("\\b(\\d{4})[/-](\\d{1,2})[/-](\\d{1,2})\\b");
+    private static final Pattern CLOCK = Pattern.compile("\\b([01]\\d|2[0-3]):([0-5]\\d)(?::([0-5]\\d))?\\b");
+    private static final Pattern REF = Pattern.compile("(?:شماره پیگیری|کد پیگیری|reference|tracking)[ \\t:：]*([0-9]{6,24})(?!\\w)", Pattern.CASE_INSENSITIVE);
+
+    static String normalize(String text) {
+        String from = "۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩يكة";
+        String to = "01234567890123456789یکه";
+        StringBuilder plain = new StringBuilder();
+        for (char c : text.toCharArray()) {
+            if (Character.getType(c) == Character.FORMAT) continue;
+            int i = from.indexOf(c);
+            plain.append(i < 0 ? c : to.charAt(i));
+        }
+        return plain.toString();
+    }
+
+    static JSONObject parse(String source, String text, String suffix, ZoneId zone) throws Exception {
+        if (text == null || text.length() > 2000) return null;
+        text = normalize(text);
+        if (!CREDIT.matcher(text).find() || REJECT.matcher(text).find()) return null;
+        Matcher money = AMOUNT.matcher(text), account = DEST.matcher(text), date = DATE.matcher(text), clock = CLOCK.matcher(text);
+        if (!money.find() || !account.find() || !date.find() || !clock.find()) return null;
+        String amountText = money.group(1).replace('٬', ',');
+        String unit = money.group(2).toLowerCase(java.util.Locale.ROOT);
+        if (!amountText.matches("[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+")) return null;
+        long amount = Long.parseLong(amountText.replace(",", ""));
+        if ("ریال".equals(unit) || "rial".equals(unit) || "irr".equals(unit)) {
+            if (amount % 10 != 0) return null;
+            amount /= 10;
+        }
+        String digits = account.group(1).replaceAll("[^0-9]", "");
+        if ((digits.length() != 4 && digits.length() != 16) || !digits.endsWith(suffix)) return null;
+        LocalDate day = calendarDate(Integer.parseInt(date.group(1)), Integer.parseInt(date.group(2)), Integer.parseInt(date.group(3)));
+        LocalTime time = LocalTime.of(Integer.parseInt(clock.group(1)), Integer.parseInt(clock.group(2)),
+            clock.group(3) == null ? 0 : Integer.parseInt(clock.group(3)));
+        LocalDateTime transaction = LocalDateTime.of(day, time);
+        if (zone.getRules().getValidOffsets(transaction).size() != 1 || amount <= 0 || amount > 10000000000000L
+            || money.find() || account.find() || date.find() || clock.find()) return null;
+        JSONObject data = new JSONObject().put("event_id", UUID.randomUUID().toString()).put("kind", "credit")
+            .put("source_package", source).put("amount_irt", amount).put("suffix", suffix)
+            .put("transaction_at", transaction.atZone(zone).toInstant().toString());
+        Matcher ref = REF.matcher(text);
+        if (ref.find()) {
+            String digitsOnly = ref.group(1);
+            if (ref.find()) return null;
+            {
+                byte[] bytes = MessageDigest.getInstance("SHA-256").digest(digitsOnly.getBytes(StandardCharsets.UTF_8));
+                StringBuilder hex = new StringBuilder();
+                for (byte b : bytes) hex.append(String.format(java.util.Locale.ROOT, "%02x", b & 255));
+                data.put("reference", hex.toString());
+            }
+        }
+        return data;
+    }
+
+    private static LocalDate calendarDate(int year, int month, int day) {
+        if (year >= 1900 && year <= 2200) return LocalDate.of(year, month, day);
+        if (year < 1300 || year > 1500 || month < 1 || month > 12 || day < 1 || day > 31) throw new DateTimeException("date");
+        LocalDate start = LocalDate.of(year + 621, 3, 19);
+        for (int i = 0; i < 368; i++) {
+            LocalDate candidate = start.plusDays(i);
+            int[] jalali = toJalali(candidate);
+            if (jalali[0] == year && jalali[1] == month && jalali[2] == day) return candidate;
+        }
+        throw new DateTimeException("date");
+    }
+
+    private static int[] toJalali(LocalDate date) {
+        int[] offsets = {0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334};
+        int gy = date.getYear() - 1600, gm = date.getMonthValue();
+        int nextYear = gm > 2 ? gy + 1 : gy;
+        int days = 365 * gy + (nextYear + 3) / 4 - (nextYear + 99) / 100 + (nextYear + 399) / 400
+            - 80 + date.getDayOfMonth() + offsets[gm - 1];
+        int jy = 979 + 33 * (days / 12053);
+        days %= 12053;
+        jy += 4 * (days / 1461);
+        days %= 1461;
+        if (days > 365) { jy += (days - 1) / 365; days = (days - 1) % 365; }
+        return new int[]{jy, days < 186 ? 1 + days / 31 : 7 + (days - 186) / 30,
+            days < 186 ? 1 + days % 31 : 1 + (days - 186) % 30};
+    }
+}

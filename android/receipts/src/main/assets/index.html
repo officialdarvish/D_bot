@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+  <title>D Bot | مدیریت رسید</title>
+  <link rel="stylesheet" href="islands.css">
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <header><span id="brand" dir="ltr">D BOT</span><h1 id="title" tabindex="-1">مدیریت رسید</h1></header>
+  <main id="content" aria-busy="false"></main>
+  <nav id="islands" aria-label="بخش‌های مدیریت رسید" hidden></nav>
+  <div id="announce" class="sr" role="status" aria-live="polite"></div>
+  <dialog id="issue">
+    <form id="issue-form">
+      <h2>رسید مشکل دارد</h2>
+      <label for="reason">دلیل گزارش</label>
+      <textarea id="reason" minlength="3" maxlength="500" required></textarea>
+      <div id="issue-error" role="alert"></div>
+      <div class="pair"><button type="submit" class="primary">ثبت پرونده</button><button type="button" id="cancel-issue">انصراف</button></div>
+    </form>
+  </dialog>
+</body>
+</html>

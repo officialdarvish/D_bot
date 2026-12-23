@@ -34,8 +34,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
+ARG RECEIPTS_OCR_PACKAGES=
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl ca-certificates fonts-dejavu-core unzip \
+    && apt-get install -y --no-install-recommends curl ca-certificates fonts-dejavu-core unzip ${RECEIPTS_OCR_PACKAGES} \
     && rm -rf /var/lib/apt/lists/*
 
 # Optional archive/local-file route; BuildKit skips it for the default image source.
