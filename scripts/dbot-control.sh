@@ -1151,6 +1151,7 @@ case "${1}" in
   start) cd_app && $COMPOSE up -d ;;
   stop) cd_app && $COMPOSE down ;;
   restart) cd_app && $COMPOSE restart ;;
+  licence-setup|license-setup) cd_app; python3 "$APP_DIR/scripts/licence-setup.py" ;;
   repair-db-auth) sync_db_auth repair ;;
   logs) cd_app && $COMPOSE logs -f --tail=200 ;;
   update) update_app ;;

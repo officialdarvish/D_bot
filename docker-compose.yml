@@ -52,7 +52,8 @@ services:
       MALLOC_ARENA_MAX: ${MALLOC_ARENA_MAX:-2}
     command: ["uvicorn", "app.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
     ports:
-      - "${API_PORT:-8000}:8000"
+      # The managed licence setup restricts this listener to host Nginx.
+      - "${DBOT_API_BIND_PREFIX:-}${API_PORT:-8000}:8000"
     volumes:
       # Read-only access to the custom panel config. No secrets are hardcoded;
       # D BOT only reads api_key from this mounted host config when it exists.

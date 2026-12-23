@@ -11,7 +11,7 @@ import './licence-section.css';
 
 const path = '/admin/api/v2/licence';
 type Licence = {state:string; days_left?:number; id?:string; expires?:number};
-type Config = {reviewers:number[];ok:boolean; license:Licence; live_enabled:boolean; panel_ready:boolean; activation_configured:boolean; purchase_url:string};
+type Config = {reviewers:number[];ok:boolean; license:Licence; live_enabled:boolean; panel_ready:boolean; panel_issue?:'host'|'domain'|'https'|null; issuer_issue?:'missing'|'invalid'|null; activation_configured:boolean; purchase_url:string};
 const labels:Record<string,[string,string]> = {
   active:['فعال','Active'], unused:['فعال‌نشده','Not activated'], expired:['منقضی','Expired'],
   suspended:['معلق','Suspended'], revoked:['باطل‌شده','Revoked'],
@@ -116,6 +116,12 @@ export function LicenceSection({reloadKey,setAuthRequired}:{reloadKey:number;set
   const active=state==='active'&&config?.live_enabled;
   const secure=Boolean(config&&window.location.protocol==='https:');
   const panelReady=secure&&config?.live_enabled&&config.panel_ready;
+  const panelHint=!secure||config?.panel_issue==='host'
+    ?t('Open the licensed HTTPS domain on port 443.','پنل را با دامنهٔ اصلی HTTPS روی پورت ۴۴۳ باز کنید.')
+    :config?.panel_issue==='domain'
+      ?t('Check the panel domain and HTTPS port in the server configuration.','دامنهٔ پنل و پورت HTTPS را در تنظیمات سرور بررسی کنید.')
+      :t('The API cannot confirm HTTPS through the proxy.','API نتوانست اتصال HTTPS را از طریق پراکسی تأیید کند.');
+  const issuerMissing=!active&&(!config?.activation_configured||state==='unconfigured');
   const canActivate=panelReady&&config.activation_configured&&state&&
     ['unused','expired','revoked','suspended','binding_mismatch'].includes(state);
   const check=<button type="button" className="btn" disabled={busy} onClick={()=>void refresh()}>
@@ -147,14 +153,16 @@ export function LicenceSection({reloadKey,setAuthRequired}:{reloadKey:number;set
         </div>
         {check}{buy}
       </div>}
-      {config?.live_enabled&&!panelReady&&<p role="alert" className="licence-warning">
-        {t('Open the HTTPS domain configured in PUBLIC_BASE_URL. Check that the proxy forwards the HTTPS scheme.',
-          'پنل را با دامنهٔ HTTPS ثبت‌شده در PUBLIC_BASE_URL باز کنید. تنظیم HTTPS پراکسی را هم بررسی کنید.')}
-      </p>}
-      {config?.live_enabled&&!active&&(!config.activation_configured||state==='unconfigured')&&<p role="alert" className="licence-warning">
-        {t('Check RECEIPTS_LICENSE_URL and the issuer public key on the server. Restart the API, then check status.',
-          'نشانی RECEIPTS_LICENSE_URL و کلید عمومی صادرکننده را روی سرور بررسی کنید. پس از راه‌اندازی مجدد API، «بررسی وضعیت» را بزنید.')}
-      </p>}
+      {config?.live_enabled&&(!panelReady||issuerMissing)&&<div role="alert" className="licence-warning">
+        {!panelReady&&<p>{panelHint}</p>}
+        {issuerMissing&&<p>{config.issuer_issue==='missing'
+          ?t('The D Licence server address is missing.','نشانی سرور D Licence تنظیم نشده است.')
+          :t('Check the issuer address and public key.','نشانی و کلید عمومی صادرکننده را بررسی کنید.')}</p>}
+        {(config.panel_issue==='https'||config.issuer_issue==='missing')&&<p>
+          {t('For standard host Nginx, run the command below on the VPS. Then check status again.','در نصب استاندارد Nginx، فرمان زیر را روی سرور اجرا کنید و دوباره وضعیت را بررسی کنید.')}
+          <br/><code dir="ltr">sudo dbot licence-setup</code>
+        </p>}
+      </div>}
       {error&&<p className="settings-error" role="alert">{error}</p>}
       {notice&&<p className="licence-notice" role="status">{notice}</p>}
       {config?.live_enabled&&<div className="licence-row">

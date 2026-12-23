@@ -110,11 +110,17 @@ async def licence_config(request: Request):
     # POST handlers independently enforce the origin on every action.
     try:
         panel_origin(request)
-        panel_ready = True
+        issue = None
     except HTTPException:
-        panel_ready = False
+        try:
+            expected = panel_domain()
+            issue = 'host' if request.url.hostname != expected or request.url.port not in (443, None) else 'https'
+        except (LicenseFailure, ValueError):
+            issue = 'domain'
+    configured = activation_configured()
     return no_store(reviewers=sorted(settings.staff_ids), license=await status(), live_enabled=settings.RECEIPTS_ENABLED,
-                    panel_ready=panel_ready, activation_configured=activation_configured(),
+                    panel_ready=issue is None, panel_issue=issue, activation_configured=configured,
+                    issuer_issue=None if configured else ('invalid' if settings.RECEIPTS_LICENSE_URL.strip() else 'missing'),
                     purchase_url='https://t.me/officialdarvish_bot')
 
 

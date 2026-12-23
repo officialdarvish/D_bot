@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "version": "1.5.0",
-  "build": 20,
+  "build": 21,
   "channel": "main",
   "notes": {
-    "en": "Licence now shows the key field before activation. Verify the key, choose a reviewer and click Create APK link. Aligned controls and clearer HTTPS and issuer setup guidance.",
-    "fa": "کادر ورود کد در صفحهٔ Licence پیش از فعال‌سازی نمایش داده می‌شود. پس از تأیید، مدیر را انتخاب و «ساخت لینک APK» را بزنید. چیدمان دکمه‌ها و راهنمای تنظیمات سرور بهبود یافت."
+    "en": "Licence shows separate domain, HTTPS proxy and issuer checks. Older HTTPS installations can use the configured domain. Run sudo dbot licence-setup on a standard host Nginx installation to provision the issuer and proxy.",
+    "fa": "تفکیک خطای دامنه، پراکسی HTTPS و صادرکننده در Licence. استفاده از دامنهٔ ثبت‌شده برای نصب‌های قبلی و فرمان sudo dbot licence-setup برای نصب استاندارد با Nginx روی میزبان."
   }
 }

@@ -71,6 +71,7 @@ async def test_licence_owner_route_and_original_activation_gate(monkeypatch):
         monkeypatch.setattr(settings,'PUBLIC_BASE_URL','https://other.example.org')
         wrong_host = await web.get(endpoint,headers=admin)
         assert wrong_host.json()['panel_ready'] is False
+        assert wrong_host.json()['panel_issue']=='host'
         assert 'other.example.org' not in wrong_host.text
         monkeypatch.setattr(settings,'PUBLIC_BASE_URL','https://panel.example.org')
         assert 'issuer' not in result.json() and 'issuer.example.org' not in result.text
@@ -153,6 +154,7 @@ async def test_old_and_new_activation_endpoints_refuse_unprovisioned_issuer(monk
     admin={'Cookie':'dbot_admin_token=licence-fixture','X-CSRF-Token':'csrf-fixture','Origin':'https://panel.example.org'}
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url='https://panel.example.org') as web:
         status=await web.get('/admin/api/v2/licence',headers=admin)
+        assert status.json()['issuer_issue']=='missing'
         assert not status.json()['activation_configured'] and status.json()['license']=={'state':'unconfigured'}
         assert 'issuer' not in status.json()
         for path in ('/admin/api/v2/licence/activate','/admin/api/v2/receipt-app/license'):
@@ -160,3 +162,38 @@ async def test_old_and_new_activation_endpoints_refuse_unprovisioned_issuer(monk
             assert result.status_code==503
             assert 'DBR1-' not in result.text
     check.assert_not_awaited()
+
+def test_managed_domain_fallback_uses_only_server_configuration(monkeypatch):
+    monkeypatch.setattr(settings, 'DOMAIN_NAME', 'panel.example.org')
+    monkeypatch.setattr(settings, 'ENABLE_HTTPS', True)
+    monkeypatch.setattr(settings, 'NGINX_HTTPS_PORT', 443)
+    monkeypatch.setattr(settings, 'PUBLIC_BASE_URL', '')
+    assert license_client.panel_domain()=='panel.example.org'
+    for field,value in [('ENABLE_HTTPS',False),('NGINX_HTTPS_PORT',8443),('DOMAIN_NAME','127.0.0.1'),
+                        ('PUBLIC_BASE_URL','http://other.example.org'),('DOMAIN_NAME','')]:
+        with monkeypatch.context() as m:
+            m.setattr(settings,field,value)
+            with pytest.raises(license_client.LicenseFailure):
+                license_client.panel_domain()
+    monkeypatch.setattr(settings,'PUBLIC_BASE_URL','https://explicit.example.org')
+    assert license_client.panel_domain()=='explicit.example.org'
+
+
+async def test_only_trusted_nginx_peer_can_forward_https(monkeypatch):
+    from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+    app=FastAPI()
+    app.include_router(panel.licence_router)
+    app.dependency_overrides[panel._auth_user]=lambda: 'owner'
+    monkeypatch.setattr(settings,'RECEIPTS_ENABLED',True)
+    monkeypatch.setattr(settings,'PUBLIC_BASE_URL','')
+    monkeypatch.setattr(settings,'DOMAIN_NAME','panel.example.org')
+    monkeypatch.setattr(settings,'ENABLE_HTTPS',True)
+    monkeypatch.setattr(settings,'NGINX_HTTPS_PORT',443)
+    monkeypatch.setattr(panel,'status',AsyncMock(return_value={'state':'unused'}))
+    proxy=ProxyHeadersMiddleware(app,trusted_hosts='127.0.0.1,172.19.0.1')
+    for peer,proto,expected in [('172.19.0.1','https',True),('172.19.0.2','https',False),('172.19.0.1','http',False)]:
+        transport=httpx.ASGITransport(app=proxy,client=(peer,5555))
+        async with httpx.AsyncClient(transport=transport,base_url='http://panel.example.org') as client:
+            response=await client.get('/admin/api/v2/licence',headers={'X-Forwarded-Proto':proto})
+            assert response.json()['panel_ready'] is expected
+            assert response.json()['panel_issue']==(None if expected else 'https')

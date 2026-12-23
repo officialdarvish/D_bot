@@ -94,6 +94,12 @@ def activation_configured() -> bool:
 
 def panel_domain() -> str:
     try:
+        # Older managed installers stored the TLS domain but left the URL blank.
+        # Only use server configuration, never a request Host/forwarded header.
+        if not settings.PUBLIC_BASE_URL.strip():
+            if not settings.ENABLE_HTTPS or settings.NGINX_HTTPS_PORT != 443:
+                raise ValueError
+            return hostname(settings.DOMAIN_NAME)
         parts = urlsplit(settings.PUBLIC_BASE_URL)
         if parts.scheme != "https" or not parts.hostname or parts.port not in (443, None):
             raise ValueError

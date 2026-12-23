@@ -119,6 +119,7 @@ for (const reason of ['unconfigured','wrong-host','unavailable']) {
     const api={
       fetchJson:async()=>({ok:true,live_enabled:true,panel_ready:reason!=='wrong-host',
         activation_configured:reason!=='unconfigured',reviewers:[10],
+        issuer_issue:reason==='unconfigured'?'missing':null,panel_issue:reason==='wrong-host'?'host':null,
         license:{state:reason==='wrong-host'?'unused':reason}}),
       submitForm:async(url)=>{calls.push(url);}
     };
@@ -129,6 +130,8 @@ for (const reason of ['unconfigured','wrong-host','unavailable']) {
       await act(async()=>root.render(React.createElement(View,{reloadKey:1})));
       const key=container.querySelector('input[type=password]');
       assert.ok(key);
+      if(reason==='unconfigured')assert.match(container.textContent,/sudo dbot licence-setup/);
+      if(reason==='wrong-host')assert.match(container.textContent,/۴۴۳/);
       await change(key,'synthetic-key');
       assert.ok(container.querySelector('button[type=submit]').disabled);
       assert.ok(container.querySelector('button.primary[type=button]').disabled);
