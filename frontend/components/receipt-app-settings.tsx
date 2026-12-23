@@ -231,7 +231,7 @@ export function ReceiptAppSettings({onClose, onAuthRequired}: {onClose:() => voi
               <input value={title} onChange={event => setTitle(event.target.value)} maxLength={100} required/>
             </label>
           </>}
-          <button className="btn primary" type="submit" disabled={busy || (role === 'review' && !reviewer)}><KeyRound size={16}/>{fa ? 'تولید توکن' : 'Generate token'}</button>
+          <button className="btn primary" type="submit" disabled={busy || (role === 'review' && !reviewer)}><KeyRound size={16}/>{fa ? 'تولید لینک لایسنس' : 'Generate licence link'}</button>
         </form>
         {role==='device' && config.cards.find(card=>String(card.id)===cardId)?.configured && <form className="form-grid" onSubmit={savePolicy}>
           <h3>{fa ? 'منابع بانکی و تأیید خودکار' : 'Bank sources and automatic approval'}</h3>
@@ -271,13 +271,13 @@ export function ReceiptAppSettings({onClose, onAuthRequired}: {onClose:() => voi
           <button type="submit" className="btn primary" disabled={busy}>{fa ? 'ذخیره تنظیمات تطبیق' : 'Save matching policy'}</button>
         </form>}
         {token && <div className="form-grid">
-          <label className="form-field">{fa ? 'توکن را در اپ وارد کنید. اعتبار 10 دقیقه.' : 'Paste this token in the app within 10 minutes.'}
+          <label className="form-field">{fa ? 'لینک لایسنس را در اپ وارد کنید. اعتبار 10 دقیقه.' : 'Paste this link in the app within 10 minutes.'}
             <input dir="ltr" readOnly value={token} onFocus={event => event.currentTarget.select()} autoComplete="off"/>
           </label>
           <button className="btn" type="button" onClick={async () => {
             try { await navigator.clipboard.writeText(token); setCopied(true); }
-            catch {setError(fa ? 'توکن را از کادر کپی کنید.' : 'Copy the token from the field.');}
-          }}><Copy size={16}/>{copied ? (fa ? 'کپی شد' : 'Copied') : (fa ? 'کپی توکن' : 'Copy token')}</button>
+            catch {setError(fa ? 'لینک لایسنس را از کادر کپی کنید.' : 'Copy the link from the field.');}
+          }}><Copy size={16}/>{copied ? (fa ? 'کپی شد' : 'Copied') : (fa ? 'کپی لینک لایسنس' : 'Copy link')}</button>
         </div>}
       </>}
       {config?.enabled && config.devices.length > 0 && <div className="kvs">

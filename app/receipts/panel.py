@@ -1,6 +1,6 @@
 """Owner web-panel controls for the receipt app."""
 
-from base64 import urlsafe_b64encode
+from .device_proof import pairing_lock
 from datetime import timedelta
 import re
 import secrets
@@ -103,7 +103,7 @@ async def activate_license(request: Request, code: str = Form()):
 
 @licence_router.get('')
 async def licence_config():
-    return no_store(license=await status(), live_enabled=settings.RECEIPTS_ENABLED,
+    return no_store(reviewers=sorted(settings.staff_ids), license=await status(), live_enabled=settings.RECEIPTS_ENABLED,
                     activation_configured=activation_configured(), purchase_url='https://t.me/officialdarvish_bot')
 
 
@@ -157,11 +157,37 @@ async def issue_token(request: Request, role: Literal['review', 'device'] = Form
                 await session.execute(update(ReceiptPairing).where(
                     ReceiptPairing.card_id == card_id, ReceiptPairing.used_at.is_(None)
                 ).values(used_at=instant))
+        await pairing_lock(session)
+        if settings.RECEIPTS_ENABLED:
+            owner = ReceiptCredential.actor == actor if actor else ReceiptCredential.card_id == card_id
+            pending = ReceiptPairing.actor == actor if actor else ReceiptPairing.card_id == card_id
+            if await session.scalar(select(ReceiptCredential.id).where(
+                    ReceiptCredential.role == role, owner, ReceiptCredential.revoked.is_(False),
+                    ReceiptCredential.expires_at > now_utc()).limit(1)):
+                raise HTTPException(409, 'ابتدا دسترسی گوشی قبلی را ریست کنید.')
+            await session.execute(update(ReceiptPairing).where(
+                ReceiptPairing.role == role, pending, ReceiptPairing.used_at.is_(None)
+            ).values(used_at=now_utc()))
         secret = secrets.token_urlsafe(24)
         session.add(ReceiptPairing(digest=access_digest(secret, scope), role=role, actor=actor, card_id=card_id,
                                    expires_at=instant + TEN_MINUTES))
-    host = urlsafe_b64encode(origin.encode('ascii')).decode('ascii').rstrip('=')
-    return no_store(token=f'dbot1.{host}.{secret}', expires_seconds=int(TEN_MINUTES.total_seconds()))
+    return no_store(token=f'{origin}/api/receipts/v1/pair#{secret}', expires_seconds=600)
+
+
+@licence_router.post('/reset-device')
+async def reset_device(request: Request, reviewer_id: int = Form()):
+    panel_origin(request)
+    if reviewer_id not in settings.staff_ids:
+        raise HTTPException(422, 'مدیر معتبر انتخاب کنید.')
+    async with SessionLocal.begin() as session:
+        await pairing_lock(session)
+        await session.execute(update(ReceiptPairing).where(
+            ReceiptPairing.role == 'review', ReceiptPairing.actor == reviewer_id,
+            ReceiptPairing.used_at.is_(None)).values(used_at=now_utc()))
+        await session.execute(update(ReceiptCredential).where(
+            ReceiptCredential.role == 'review', ReceiptCredential.actor == reviewer_id
+        ).values(revoked=True))
+    return no_store()
 
 
 @router.post('/devices/{device_id}/revoke')

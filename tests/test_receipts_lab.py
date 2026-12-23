@@ -1,5 +1,10 @@
 """Isolated test-APK acceptance: only ordinary D BOT Order rows are observed."""
 import asyncio
+from base64 import b64encode
+from hashlib import sha256
+import time
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 import os
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -25,6 +30,22 @@ LIVE = {'state': 'active', 'id': '1234567890abcdef'}
 OWNER = 'o' * 43
 REVIEWER = 'r' * 43
 DEVICE = 'd' * 43
+
+
+DEVICE_KEY = ec.generate_private_key(ec.SECP256R1())
+PUBLIC = DEVICE_KEY.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+
+
+async def sign_live_request(request):
+    if not settings.RECEIPTS_ENABLED or 'authorization' not in request.headers:
+        return
+    token = request.headers['authorization'].split()[-1]
+    stamp, nonce = str(int(time.time())), uuid4().hex
+    message = '\n'.join(('dbot-apk-v1', request.method, request.url.raw_path.decode(), stamp, nonce,
+                         sha256(token.encode()).hexdigest(), sha256(request.content).hexdigest()))
+    signature = DEVICE_KEY.sign(message.encode(), ec.ECDSA(hashes.SHA256()))
+    request.headers.update({'X-Apk-Key': b64encode(PUBLIC).decode(), 'X-Apk-Time': stamp,
+                            'X-Apk-Nonce': nonce, 'X-Apk-Signature': b64encode(signature).decode()})
 
 
 @pytest.fixture
@@ -66,7 +87,7 @@ async def lab(tmp_path, monkeypatch):
         for token, role, actor in [(OWNER, 'review', 99), (REVIEWER, 'review', 88), (DEVICE, 'device', None)]:
             session.add(ReceiptCredential(digest=routes.access_digest(token, 'test'), role=role, actor=actor,
                                           card_id=1 if role == 'device' else None, expires_at=PAID + timedelta(days=1)))
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=routes.api), base_url='https://receipts.test') as client:
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=routes.api), event_hooks={'request': [sign_live_request]}, base_url='https://receipts.test') as client:
         yield client, sessions
     await eng.dispose()
     if url:
@@ -82,7 +103,7 @@ async def enable_live_access(sessions, monkeypatch):
         for token in (OWNER, REVIEWER, DEVICE):
             key = await s.scalar(select(ReceiptCredential).where(
                 ReceiptCredential.digest == routes.access_digest(token, 'test')))
-            key.digest = routes.access_digest(token, scope_for(LIVE))
+            key.digest = routes.access_digest(token + ':' + sha256(PUBLIC).hexdigest(), scope_for(LIVE))
 
 
 def auth(token):
@@ -282,7 +303,6 @@ async def test_receipt_replacement_and_today_confirmation(lab):
 
 
 async def test_panel_token_resolves_origin_grants_scope_and_can_be_revoked(lab, monkeypatch):
-    from base64 import urlsafe_b64decode
     from fastapi import FastAPI
     from app.api import admin_web
     from app.receipts import panel
@@ -304,9 +324,8 @@ async def test_panel_token_resolves_origin_grants_scope_and_can_be_revoked(lab, 
         assert (await web.post(endpoint + '/tokens', data=request, headers={**admin, 'Origin':'https://receipts.test:9443'})).status_code == 400
         created = await web.post(endpoint + '/tokens', data=request, headers=admin)
         assert created.status_code == 200 and created.headers['Cache-Control'] == 'no-store'
-        scheme, origin, secret = created.json()['token'].split('.')
-        assert scheme == 'dbot1'
-        assert urlsafe_b64decode(origin + '=' * (-len(origin) % 4)).decode() == 'https://receipts.test:8443'
+        origin, secret = created.json()['token'].split('#')
+        assert origin == 'https://receipts.test:8443/api/receipts/v1/pair'
         mobile = lab[0]
         login = await mobile.post('/pair', json={'code': secret})
         assert login.status_code == 200 and login.json()['role'] == 'review'
@@ -326,7 +345,7 @@ async def test_panel_token_resolves_origin_grants_scope_and_can_be_revoked(lab, 
         })
         assert device.status_code == 200
         assert (await mobile.post('/signals', headers=auth(DEVICE), json=notice())).status_code == 401
-        paired = await mobile.post('/pair', json={'code': device.json()['token'].rsplit('.',1)[1]})
+        paired = await mobile.post('/pair', json={'code': device.json()['token'].rsplit('#',1)[1]})
         assert paired.json()['account']['package'] == 'bank.new'
         assert (await mobile.get('/orders', headers=auth(paired.json()['token']))).status_code == 403
 
@@ -750,3 +769,62 @@ async def test_live_auto_fails_closed(lab,monkeypatch,case):
         assert (await s.get(Order,1042)).status=='waiting_receipt'
         assert not await s.get(ReceiptApproval,1042)
         assert not await s.scalar(select(func.count()).select_from(ReceiptAutoClaim))
+
+
+async def test_apk_reject_checks_snapshot_and_finality(lab, monkeypatch):
+    from app.receipts import license_client
+    client, sessions = lab
+    await seed(sessions)
+    await enable_live_access(sessions, monkeypatch)
+    monkeypatch.setattr(license_client, 'status', AsyncMock(return_value=LIVE))
+    detail = (await client.get('/orders/1042', headers=auth(OWNER))).json()
+    body = {'snapshot': detail['approval_snapshot'], 'amount': detail['amount']}
+    path = '/orders/1042/reject'
+    assert (await client.post(path, headers=auth(OWNER), json={**body, 'amount': 1})).status_code == 409
+    assert (await client.post(path, headers=auth(OWNER), json=body)).status_code == 200
+    assert (await client.post(path, headers=auth(OWNER), json=body)).status_code == 409
+    assert (await client.post('/orders/1042/approve', headers=auth(OWNER), json=body)).status_code == 409
+
+
+async def test_device_proof_replay_reset_and_repair(lab, monkeypatch):
+    from app.receipts import panel, license_client
+    from fastapi import Request, HTTPException
+    client, sessions = lab
+    monkeypatch.setattr(panel, 'SessionLocal', sessions)
+    monkeypatch.setattr(panel, 'now_utc', routes.now_utc)
+    monkeypatch.setattr(settings, 'RECEIPTS_ENABLED', True)
+    monkeypatch.setattr(license_client, 'status', AsyncMock(return_value=LIVE))
+    request = Request({'type':'http', 'scheme':'https', 'path':'/', 'query_string':b'',
+                       'headers':[(b'host', b'receipts.test')]})
+    await panel.reset_device(request, 99)
+
+    async def issue():
+        import json
+        result = await panel.issue_token(request, 'review', 99, 0, '', '')
+        return json.loads(result.body)['token'].split('#')[1]
+
+    async def pair(code):
+        req = client.build_request('POST', '/pair', json={'code': code}, headers=auth(code))
+        await sign_live_request(req)
+        del req.headers['authorization']
+        return await client.send(req)
+
+    old, code = await issue(), await issue()
+    assert (await pair(old)).status_code == 401
+    result = await pair(code)
+    assert result.status_code == 200
+    assert (await pair(code)).status_code == 401
+    with pytest.raises(HTTPException) as conflict:
+        await issue()
+    assert conflict.value.status_code == 409
+    token = result.json()['token']
+    req = client.build_request('GET', '/heartbeat', headers=auth(token))
+    await sign_live_request(req)
+    client.event_hooks['request'].clear()
+    assert (await client.send(req)).status_code == 200
+    assert (await client.send(req)).status_code == 401
+    assert (await client.get('/heartbeat', headers=auth(token))).status_code == 401
+    await panel.reset_device(request, 99)
+    await sign_live_request(req)
+    assert (await client.send(req)).status_code == 401
+    assert (await pair(await issue())).status_code == 200

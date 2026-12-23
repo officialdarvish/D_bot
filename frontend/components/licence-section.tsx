@@ -8,7 +8,7 @@ import {publicWebPath} from '@/lib/web-path';
 
 const path = '/admin/api/v2/licence';
 type Licence = {state:string; days_left?:number; id?:string; expires?:number};
-type Config = {ok:boolean; license:Licence; live_enabled:boolean; activation_configured:boolean; purchase_url:string};
+type Config = {reviewers:number[];ok:boolean; license:Licence; live_enabled:boolean; activation_configured:boolean; purchase_url:string};
 const labels:Record<string,[string,string]> = {
   active:['فعال','Active'], unused:['فعال‌نشده','Not activated'], expired:['منقضی','Expired'],
   suspended:['معلق','Suspended'], revoked:['باطل‌شده','Revoked'],
@@ -28,6 +28,29 @@ export function LicenceSection({reloadKey,setAuthRequired}:{reloadKey:number;set
   const fa=useUiLanguage().language==='fa';
   const t=(en:string, persian:string)=>fa?persian:en;
   const [config,setConfig]=useState<Config>();
+  const [reviewer,setReviewer]=useState('');
+  const [link,setLink]=useState('');
+  useEffect(()=>{
+    if(!link)return;
+    const timer=setTimeout(()=>setLink(''),600000);
+    return ()=>clearTimeout(timer);
+  },[link]);
+  async function issue(actor:string) {
+    const result=await submitForm('/admin/api/v2/receipt-app/tokens',{role:'review',reviewer_id:actor});
+    setLink(result.token);
+  }
+  async function device(reset:boolean) {
+    if(!reviewer||inFlight.current)return;
+    if(reset&&!window.confirm(t('Revoke this reviewer’s device and unused links?', 'دسترسی گوشی و لینک‌های مصرف‌نشدهٔ این مدیر لغو شود؟')))return;
+    inFlight.current=true;setBusy(true);setError('');setLink('');setNotice('');
+    try {
+      if(reset){
+        await submitForm(path+'/reset-device',{reviewer_id:reviewer});
+        setNotice(t('Device reset. Generate a fresh link.','دسترسی قبلی لغو شد. لینک تازه بسازید.'));
+      }else await issue(reviewer);
+    }catch(err){fail(err);}
+    finally{inFlight.current=false;setBusy(false);}
+  }
   const [code,setCode]=useState('');
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
@@ -40,7 +63,7 @@ export function LicenceSection({reloadKey,setAuthRequired}:{reloadKey:number;set
   }
   useEffect(()=>{
     const controller=new AbortController();
-    setError('');
+    setError('');setLink('');setReviewer('');
     fetchJson<Config>(path,controller.signal).then(result=>{
       if(!controller.signal.aborted) setConfig(result);
     }).catch(err=>{if(!controller.signal.aborted){setConfig(undefined);fail(err);}});
@@ -48,7 +71,7 @@ export function LicenceSection({reloadKey,setAuthRequired}:{reloadKey:number;set
   },[reloadKey]);
   async function refresh() {
     if(inFlight.current)return;
-    inFlight.current=true;setBusy(true);setError('');setNotice('');
+    inFlight.current=true;setBusy(true);setError('');setNotice('');setLink('');
     try{setConfig(await fetchJson<Config>(path));}
     catch(err){setConfig(undefined);fail(err);}
     finally{inFlight.current=false;setBusy(false);}
@@ -61,7 +84,13 @@ export function LicenceSection({reloadKey,setAuthRequired}:{reloadKey:number;set
     try{
       const result=await submitForm(path+'/activate',{code:submitted}) as {license:Licence};
       setConfig(current=>current&&({...current,license:result.license}));
-      if(result.license?.state==='active')setNotice(t('Licence activated and verified.','لایسنس فعال و تأیید شد.'));
+      if(result.license?.state==='active'){
+        setNotice(t('Licence activated. Select a reviewer for the APK link.','لایسنس فعال شد. مدیر دریافت‌کنندهٔ لینک را انتخاب کنید.'));
+        if(config?.reviewers?.length===1){
+          const actor=String(config.reviewers[0]);setReviewer(actor);
+          try{await issue(actor);setNotice(t('Licence verified.','لایسنس فعال و تأیید شد.'));}catch(err){fail(err);}
+        }
+      }
     }catch(err){
       // A lost response or issuer outage must not be shown as success.
       setConfig(current=>current&&({...current,license:{state:'unavailable'}}));
@@ -91,6 +120,22 @@ export function LicenceSection({reloadKey,setAuthRequired}:{reloadKey:number;set
         <p className="muted">{t('Open the licensed HTTPS panel and enable bot-to-bot communication in BotFather. The code will not be stored in this browser.','پنل HTTPS اصلی را باز کنید و ارتباط ربات‌به‌ربات را در BotFather فعال کنید. کد در مرورگر ذخیره نمی‌شود.')}</p>
         <button type="submit" className="btn primary" disabled={busy||!code.trim()}><ShieldCheck size={16}/> {t('Activate licence','فعال‌سازی لایسنس')}</button>
       </form>}
+      {config?.live_enabled&&<div className="form-grid">
+        <label className="form-field">{t('APK reviewer','مدیر بررسی رسید در اپ')}
+          <select value={reviewer} disabled={busy} onChange={e=>{setReviewer(e.target.value);setLink('');}}>
+            <option value="">{t('Select reviewer','انتخاب مدیر')}</option>
+            {config.reviewers?.map(id=><option key={id} value={id}>{id}</option>)}
+          </select>
+        </label>
+        <div className="card-actions">
+          <button className="btn primary" disabled={!active||busy||!reviewer} onClick={()=>void device(false)}>{t('Create APK link','ساخت لینک لایسنس APK')}</button>
+          <button className="btn" disabled={busy||!reviewer} onClick={()=>void device(true)}>{t('Reset device','ریست دستگاه')}</button>
+        </div>
+        {active&&link&&<label className="form-field">{t('Copy into app settings within 10 minutes. Single use.','لینک یک‌بارمصرف را تا ۱۰ دقیقه در تنظیمات اپ وارد کنید.')}
+          <input dir="ltr" readOnly autoComplete="off" value={link} onFocus={e=>e.target.select()}/>
+          <button type="button" className="btn" onClick={()=>navigator.clipboard.writeText(link).then(()=>setNotice(t('Copied','کپی شد'))).catch(()=>setError(t('Copy manually','لینک را دستی کپی کنید')))}>{t('Copy link','کپی لینک')}</button>
+        </label>}
+      </div>}
       <div className="card-actions">
         <button type="button" className="btn" disabled={busy} onClick={()=>void refresh()}><RefreshCw size={16}/> {t('Check status','بررسی وضعیت')}</button>
         <a className="btn primary" href="https://t.me/officialdarvish_bot" target="_blank" rel="noopener noreferrer"><ExternalLink size={16}/> {t('Buy licence','خرید لایسنس')} <bdi>@officialdarvish_bot</bdi></a>

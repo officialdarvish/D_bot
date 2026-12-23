@@ -1,5 +1,6 @@
 """HTTPS API for paired D BOT receipt devices."""
 
+import asyncio
 from datetime import datetime, time, timedelta, timezone
 from hashlib import sha256
 import re
@@ -22,6 +23,7 @@ from .imaging import get_receipt_image
 from .license_client import licensed_origin, require_active
 from .matching import FUTURE_GRACE, KEEP, direct_card, ingest_signal, lock_account, now_utc, reconcile, reused_receipt
 from .models import ReceiptAccount, ReceiptApproval, ReceiptAudit, ReceiptAutoPolicy, ReceiptCase, ReceiptCommand, ReceiptCredential, ReceiptEvent, ReceiptObservation, ReceiptPairing, ReceiptSignal, ReceiptVerifiedSignal
+from .device_proof import pairing_lock, verify, record_nonce
 from .automatic import source_matches
 from .parse import normalize, utc_naive
 
@@ -77,13 +79,25 @@ async def credential(request: Request, authorization: str = Header(default='')):
     prefix, _, token = authorization.partition(' ')
     if prefix.lower() != 'bearer' or not re.fullmatch(r'[A-Za-z0-9_-]{43}', token):
         raise HTTPException(401, 'ابتدا دستگاه را متصل کنید.')
+    signed = settings.RECEIPTS_ENABLED or 'x-apk-key' in request.headers
+    if signed:
+        fingerprint, nonce = await verify(request, token)
+        token += ':' + fingerprint
     async with SessionLocal() as session:
         key = await session.scalar(select(ReceiptCredential).where(ReceiptCredential.digest == access_digest(token, request.state.receipt_scope)))
         if not key or key.revoked or key.expires_at <= now_utc():
             raise HTTPException(401, 'اعتبار اتصال پایان یافته یا لغو شده است.')
         if key.role == 'review' and key.actor not in settings.staff_ids:
             raise HTTPException(403, 'دسترسی مدیر لغو شده است.')
+        if signed:
+            session.expunge(key)
+            await record_nonce(session, fingerprint, nonce)
         return key
+
+
+@api.get('/heartbeat')
+async def heartbeat(key=Depends(credential)):
+    return {'connected': True}
 
 
 def require_role(key, role):
@@ -111,8 +125,13 @@ def account_view(account, policy=None, scope=None):
 
 @api.post('/pair')
 async def pair(body: Pair, request: Request):
-    instant = now_utc()
+    binding = ''
+    if settings.RECEIPTS_ENABLED or 'x-apk-key' in request.headers:
+        fingerprint, _ = await verify(request, body.code)
+        binding = ':' + fingerprint
     async with SessionLocal.begin() as session:
+        await pairing_lock(session)
+        instant = now_utc()
         result = await session.execute(update(ReceiptPairing).where(
             ReceiptPairing.digest == access_digest(body.code, request.state.receipt_scope), ReceiptPairing.expires_at > instant,
             ReceiptPairing.used_at.is_(None)
@@ -124,7 +143,7 @@ async def pair(body: Pair, request: Request):
         if pairing.role == 'device' and not acct or pairing.role == 'review' and pairing.actor not in settings.staff_ids:
             raise HTTPException(403, 'نقش اتصال دیگر معتبر نیست.')
         token = secrets.token_urlsafe(32)
-        session.add(ReceiptCredential(digest=access_digest(token, request.state.receipt_scope), role=pairing.role, actor=pairing.actor,
+        session.add(ReceiptCredential(digest=access_digest(token + binding, request.state.receipt_scope), role=pairing.role, actor=pairing.actor,
                                       card_id=pairing.card_id, expires_at=instant + timedelta(days=30)))
         policy = await session.get(ReceiptAutoPolicy, acct.card_id) if acct else None
         return {'token': token, 'role': pairing.role, 'account': account_view(acct, policy, request.state.receipt_scope) if acct else None,
@@ -155,7 +174,7 @@ async def signals(body: Signal, request: Request, key=Depends(credential)):
         raise HTTPException(422, 'زمان تراکنش معتبر نیست.')
     async with SessionLocal.begin() as session:
         account = await lock_account(session, key.card_id)
-        current = await session.get(ReceiptCredential, key.id, populate_existing=True)
+        current = await session.get(ReceiptCredential, key.id, with_for_update=True, populate_existing=True)
         if (not current or current.revoked or current.expires_at <= now_utc()
                 or current.role != 'device' or current.card_id != key.card_id):
             raise HTTPException(401, 'اعتبارنامه لغو شده است.')
@@ -201,6 +220,8 @@ def local_stamp(value):
 def summary(order, item, case, command, approval_state=None):
     if order.status == 'paid':
         status = 'confirmed'
+    elif order.status == 'rejected':
+        status = 'rejected'
     elif approval_state == 'attention':
         status = 'review'
     elif order.status == 'processing':
@@ -220,13 +241,13 @@ def summary(order, item, case, command, approval_state=None):
 
 
 @api.get('/orders')
-async def orders(today: bool = True, status: Literal['confirmed', 'suggested', 'simulated', 'review', 'waiting', 'processing', 'queued', 'delivering'] | None = None,
+async def orders(today: bool = True, status: Literal['confirmed', 'suggested', 'simulated', 'review', 'waiting', 'processing', 'queued', 'delivering', 'rejected'] | None = None,
                  order_id: int | None = None, offset: int = 0, key=Depends(credential)):
     require_role(key, 'review')
     instant = now_utc()
     local_day = instant.replace(tzinfo=timezone.utc).astimezone(panel_zone()).date()
     midnight = utc_naive(datetime.combine(local_day, time.min, panel_zone()))
-    state_col = sql_case((Order.status == 'paid', 'confirmed'),
+    state_col = sql_case((Order.status == 'paid', 'confirmed'), (Order.status == 'rejected', 'rejected'),
                          (ReceiptApproval.state == 'attention', 'review'),
                          (Order.status == 'processing', 'delivering'), (Order.status == 'failed', 'review'),
                          (ReceiptCase.status == 'open', 'review'), else_=ReceiptObservation.state)
@@ -314,7 +335,7 @@ async def approve(oid: int, body: ApprovalDecision, request: Request, key=Depend
         account = await lock_account(session, item.card_id)
         await session.refresh(order, with_for_update=True)
         await session.refresh(item)
-        live_key = await session.get(ReceiptCredential, key.id, populate_existing=True)
+        live_key = await session.get(ReceiptCredential, key.id, with_for_update=True, populate_existing=True)
         if (not live_key or live_key.revoked or live_key.expires_at <= now_utc()
                 or live_key.role != 'review' or live_key.actor != key.actor):
             raise HTTPException(401, 'اعتبار اتصال پایان یافته یا لغو شده است.')
@@ -438,3 +459,61 @@ async def update_account(card_id: int, body: AccountSettings, request: Request, 
             setattr(account, name, value)
         await reconcile(session, account, now_utc())
         return account_view(account, await session.get(ReceiptAutoPolicy, card_id), request.state.receipt_scope)
+
+
+@api.post('/orders/{oid}/reject')
+async def reject(oid: int, body: ApprovalDecision, request: Request, key=Depends(credential)):
+    require_role(key, 'review')
+    if not settings.RECEIPTS_ENABLED:
+        raise HTTPException(403, 'تأیید مستقیم در این سرور فعال نیست.')
+    instant = now_utc()
+    async with SessionLocal.begin() as session:
+        item, order = await owned(session, oid, key.actor)
+        # Shared with the payment paths. Switching the status and writing the
+        # durable handoff occur in one transaction on the original order.
+        account = await lock_account(session, item.card_id)
+        await session.refresh(order, with_for_update=True)
+        await session.refresh(item)
+        live_key = await session.get(ReceiptCredential, key.id, with_for_update=True, populate_existing=True)
+        if (not live_key or live_key.revoked or live_key.expires_at <= now_utc()
+                or live_key.role != 'review' or live_key.actor != key.actor):
+            raise HTTPException(401, 'اعتبار اتصال پایان یافته یا لغو شده است.')
+        if not can_read(key.actor, order) or not direct_card(order):
+            raise HTTPException(404, 'رسید موجود نیست.')
+        existing = await session.get(ReceiptApproval, oid)
+        if existing and existing.state != 'cancelled':
+            raise HTTPException(409, 'تأیید قبلاً ثبت شده است.')
+        case = await session.get(ReceiptCase, oid)
+        card = await session.get(PaymentCard, item.card_id)
+        if (not account or not card or not card.is_active or order.payment_card_id != item.card_id
+                or re.sub(r'[ -]', '', normalize(card.card_number))[-4:] != account.suffix
+                or order.status != 'waiting_receipt' or not order.receipt_file_id
+                or order.amount_irt != body.amount or item.file_digest != body.snapshot
+                or digest(order.receipt_file_id) != body.snapshot or case and case.status == 'open'):
+            raise HTTPException(409, 'رسید، مبلغ یا وضعیت سفارش تغییر کرده است. جزئیات را دوباره باز کنید.')
+        from app.services.discount_service import release_order_discount_usage
+        await release_order_discount_usage(session, order, 'rejected')
+        order.status = 'rejected'
+        order.rejection_reason = 'رسید پرداخت در بررسی مدیر تأیید نشد.'
+        order.rejected_by = key.actor
+        order.rejected_at = instant
+    return {'state': 'rejected'}
+
+
+@api.get('/changes')
+async def watch_orders(request: Request, cursor: str = '', key=Depends(credential)):
+    # Return only an opaque change marker. Reading the receipt requires fresh authorization.
+    require_role(key, 'review')
+    for attempt in range(7):
+        async with SessionLocal() as session:
+            live = await session.get(ReceiptCredential, key.id)
+            if not live or live.revoked or live.expires_at <= now_utc():
+                raise HTTPException(401)
+            rows = (await session.execute(select(Order.id, Order.status, ReceiptObservation.file_digest,
+                ReceiptObservation.state).join(ReceiptObservation, ReceiptObservation.order_id == Order.id)
+                .where(scoped(key.actor), ReceiptObservation.submitted_at >= now_utc() - KEEP)
+                .order_by(ReceiptObservation.submitted_at.desc(), Order.id.desc()).limit(50))).all()
+            marker = digest(repr([tuple(row) for row in rows]))
+        if marker != cursor or attempt == 6 or await request.is_disconnected():
+            return {'cursor': marker}
+        await asyncio.sleep(2)

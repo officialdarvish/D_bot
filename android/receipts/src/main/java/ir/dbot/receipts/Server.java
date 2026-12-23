@@ -49,6 +49,15 @@ final class Server {
         final String secret;
 
         PanelToken(String encoded) throws Exception {
+            if (encoded.startsWith("https://")) {
+                URI link = new URI(encoded);
+                if (!"/api/receipts/v1/pair".equals(link.getRawPath()) || link.getRawQuery() != null
+                    || link.getRawFragment() == null || !link.getRawFragment().matches("[A-Za-z0-9_-]{32}"))
+                    throw new IllegalArgumentException("Invalid licence link");
+                origin = serverOrigin("https://" + link.getRawAuthority());
+                secret = link.getRawFragment();
+                return;
+            }
             String[] parts = encoded.trim().split("\\.", -1);
             if (parts.length != 3 || !"dbot1".equals(parts[0])
                 || !parts[1].matches("[A-Za-z0-9_-]{1,360}") || !parts[2].matches("[A-Za-z0-9_-]{32}")) {
@@ -75,8 +84,9 @@ final class Server {
             connection.setRequestMethod(method);
             connection.setRequestProperty("Accept", image ? "image/jpeg" : "application/json");
             if (!token.isEmpty()) connection.setRequestProperty("Authorization", "Bearer " + token);
+            byte[] payload = body == null ? new byte[0] : body.toString().getBytes(StandardCharsets.UTF_8);
+            DeviceProof.sign(connection, host, token.isEmpty() ? body.getString("code") : token, method, path, payload);
             if (body != null) {
-                byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
                 connection.setRequestProperty("Content-Type", "application/json");
                 connection.setFixedLengthStreamingMode(payload.length);
                 connection.setDoOutput(true);

@@ -23,6 +23,7 @@ import java.util.concurrent.Executors;
 public final class MainActivity extends Activity {
     private WebView view;
     private SecureStore store;
+    private final ExecutorService updates = Executors.newSingleThreadExecutor();
     private final ExecutorService requests = Executors.newSingleThreadExecutor();
     private static final String ASSET_ORIGIN = "https://appassets.androidplatform.net";
     private static final String PAGE = ASSET_ORIGIN + "/index.html";
@@ -74,7 +75,7 @@ public final class MainActivity extends Activity {
         view.addJavascriptInterface(new Bridge(), "ReceiptNative");
         setContentView(view);
         view.loadUrl(PAGE);
-        if (!isPreview()) UploadJob.schedule(this);
+        if (!isPreview()) { UploadJob.schedule(this); HeartbeatJob.schedule(this); }
     }
 
     private boolean isPreview() {
@@ -82,6 +83,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        updates.shutdownNow();
         requests.shutdownNow();
         view.removeJavascriptInterface("ReceiptNative");
         view.destroy();
@@ -94,7 +96,7 @@ public final class MainActivity extends Activity {
 
     private final class Bridge {
         @JavascriptInterface public void call(int id, String method, String serialized) {
-            requests.execute(new Runnable() {
+            ("changes".equals(method) ? updates : requests).execute(new Runnable() {
                 @Override public void run() {
                     String payload = JSONObject.quote(callSafely(method, serialized).toString());
                     evaluateWhenActive("window.nativeDone(" + id + "," + payload + ")");
@@ -167,6 +169,7 @@ public final class MainActivity extends Activity {
                 Server.PanelToken panel = new Server.PanelToken(arg.getString("panel_token"));
                 JSONObject pair = Server.send(panel.origin, "", "POST", "/pair", new JSONObject().put("code", panel.secret));
                 store.connect(pair, panel.origin);
+                if ("dbot".equals(pair.optString("project"))) HeartbeatJob.schedule(this);
                 if ("device".equals(pair.optString("role"))) UploadJob.schedule(this);
                 return new JSONObject().put("role", pair.getString("role"));
             case "selectProfile":
@@ -194,11 +197,17 @@ public final class MainActivity extends Activity {
             case "retry":
                 UploadJob.schedule(this);
                 return new JSONObject().put("queued", store.queue().length()).put("warning", store.warning());
+            case "changes":
+                String cursor = arg.optString("cursor");
+                if (!cursor.matches("[a-f0-9]{64}")) cursor = "";
+                return Server.send(host, token, "GET", "/changes?cursor=" + cursor, null);
+            case "heartbeat":
+                return Server.send(host, token, "GET", "/heartbeat", null);
             case "orders":
                 String query = "/orders?today=" + arg.optBoolean("today", true) + "&offset=" + arg.optInt("offset");
                 String status = arg.optString("status");
                 if (status.matches("confirmed|suggested|simulated|review|waiting|processing|queued|delivering") ||
-                    ("dlicence".equals(session.optString("project")) && "rejected".equals(status))) query += "&status=" + status;
+                    "rejected".equals(status)) query += "&status=" + status;
                 if (!encodedId.isEmpty()) query += "&order_id=" + encodedId;
                 return Server.send(host, token, "GET", query, null);
             case "detail":
@@ -207,7 +216,7 @@ public final class MainActivity extends Activity {
                 return Server.send(host, token, "POST", "/orders/" + safeId(orderId) + "/approve",
                     new JSONObject().put("snapshot", arg.getString("snapshot")).put("amount", arg.getLong("amount")));
             case "reject":
-                if (!"dlicence".equals(session.optString("project"))) throw new Server.Error(403);
+
                 return Server.send(host, token, "POST", "/orders/" + safeId(orderId) + "/reject",
                     new JSONObject().put("snapshot", arg.getString("snapshot")).put("amount", arg.getLong("amount")));
             case "image":

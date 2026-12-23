@@ -197,8 +197,8 @@ function login() {
   const errors = node('p', {role:'alert'});
   const submit = node('button', {type:'submit', class:'primary'}, 'اتصال به پنل');
   const form = node('form', {class:'card stack'}, node('h2', null, 'اتصال به وب‌پنل'),
-    node('p', {class:'muted'}, 'در وب‌پنل D BOT یا پروژهٔ سازگار، توکن اتصال اپ مدیریت رسید بسازید.'),
-    field('توکن وب‌پنل', token), submit, errors);
+    node('p', {class:'muted'}, 'لینک یک‌بارمصرف را از بخش Licence پنل بگیرید. لینک به اولین دستگاه متصل می‌شود.'),
+    field('لینک لایسنس', token), submit, errors);
   form.addEventListener('submit', async e => {
     e.preventDefault();
     submit.disabled = true; errors.textContent = '';
@@ -262,7 +262,7 @@ async function list(version) {
   });
   if (version !== rendering) return;
   const items = requested.items || [];
-  const filters = dropdown([['','همهٔ وضعیت‌ها']].concat(Object.keys(labels).filter(k=>k!=='rejected'||session.project==='dlicence').map(k => [k, labels[k]])), filter);
+  const filters = dropdown([['','همهٔ وضعیت‌ها']].concat(Object.keys(labels).map(k => [k, labels[k]])), filter);
   filters.addEventListener('change', () => { filter = filters.value; pageOffset = 0; render(); });
   const input = node('input',{inputmode:session.project === 'dlicence' ? 'text' : 'numeric',type:'search',dir:'ltr','aria-label':'شماره سفارش',placeholder:'#1042'});
   input.value = search;
@@ -327,7 +327,7 @@ async function showDetails(version) {
       await render();
     } catch (error) { trigger.disabled = false; showError(error); }
   }, 'primary') : null;
-  const reject = session.project === 'dlicence' && item.approval_snapshot ? button('رد رسید', async e => {
+  const reject = !demo && item.approval_snapshot ? button('رد رسید', async e => {
     if (!window.confirm('رسید سفارش #' + item.id + ' رد شود؟')) return;
     const trigger = e.currentTarget;
     trigger.disabled = true;
@@ -426,7 +426,7 @@ async function settings(version) {
     });
     return form;
   });
-  replace(content,[node('div',{class:'stack'},message('تأیید خودکار واقعی پیش‌فرض خاموش است؛ تنظیم منبع بانکی، کارت اختصاصی و فعال‌سازی فقط در وب‌پنل.'),forms,
+  replace(content,[node('div',{class:'stack'},!demo ? button('لینک لایسنس',()=>{adding=true;render(true);}) : null,message('تأیید خودکار واقعی پیش‌فرض خاموش است؛ تنظیم منبع بانکی، کارت اختصاصی و فعال‌سازی فقط در وب‌پنل.'),forms,
     forms.length ? null : node('div',{class:'card muted'},'حساب قابل مشاهده‌ای تعریف نشده است.'),
     session.preview ? null : button(demo ? 'خروج از نمایش نمونه' : 'قطع اتصال این دستگاه',() => {
       if (demo) { demo = false; render(true); }
@@ -468,3 +468,36 @@ async function render(focus) {
   }
   render();
 })();
+
+
+let nextWatch = 0, watching = false, changeProfile = '', changeCursor = '';
+async function watchReceipts() {
+  if (Date.now()<nextWatch || watching || document.hidden || !session.connected || demo || adding ||
+      session.project !== 'dbot' || session.role !== 'review') return;
+  watching = true;
+  const profile = session.profile_id;
+  if (profile !== changeProfile) { changeCursor = ''; changeProfile = profile; }
+  let pause = 500;
+  try {
+    const result = await native('changes',{cursor:changeCursor});
+    if (profile !== session.profile_id || demo || adding) return;
+    if (result.cursor !== changeCursor) {
+      changeCursor = result.cursor;
+      if (!selected && current !== 'settings' && !document.hidden &&
+          !content.contains(document.activeElement) && content.getAttribute('aria-busy') !== 'true') {
+        await list(rendering);
+      } else announce.textContent = 'فهرست رسیدها تغییر کرد.';
+    }
+  } catch (error) {
+    pause = 30000;
+    if (profile === session.profile_id && !demo) announce.textContent = error.message;
+  } finally { watching = false; nextWatch=Date.now()+pause; setTimeout(watchReceipts,pause+20); }
+}
+setInterval(watchReceipts,5000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){changeCursor='';watchReceipts();}});
+setInterval(async ()=>{
+  if (document.hidden || !session.connected || demo || session.project !== 'dbot') return;
+  const profile=session.profile_id;
+  try { await native('heartbeat'); }
+  catch(error) { if(profile===session.profile_id && !demo)showError(error); }
+},300000);
