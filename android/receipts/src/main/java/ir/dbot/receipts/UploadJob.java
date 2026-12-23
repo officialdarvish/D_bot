@@ -42,42 +42,51 @@ public final class UploadJob extends JobService {
     private boolean flush() {
         try {
             SecureStore store = new SecureStore(this);
-            JSONObject session = store.session();
-            if (!"device".equals(session.optString("role"))) return false;
-            String token = session.getString("token");
-            JSONArray events = store.queue();
+            JSONArray profiles = store.profiles();
+            boolean retry = false;
+            for (int i = 0; i < profiles.length(); i++) {
+                JSONObject session = profiles.getJSONObject(i);
+                if ("device".equals(session.optString("role"))) retry |= flushProfile(store, session);
+            }
+            return retry;
+        } catch (Exception ignored) { return true; }
+    }
+
+    private boolean flushProfile(SecureStore store, JSONObject session) {
+        try {
+            String token = session.getString("token"), profileId = session.getString("_id");
+            JSONArray events = store.queue(profileId);
             for (int i = 0; i < events.length(); i++) {
-                if (Thread.currentThread().isInterrupted() || !session.getString("token").equals(store.session().optString("token"))) return true;
+                if (Thread.currentThread().isInterrupted() || !token.equals(store.profile(profileId).optString("token"))) return true;
                 JSONObject event = events.getJSONObject(i);
                 String id = event.getString("event_id");
                 try {
-                    Server.send(session.getString("host"), session.getString("token"), "POST", "/signals", event);
-                    store.acknowledge(id, "");
-                    store.syncNotice(token, "");
+                    Server.send(session.getString("host"), token, "POST", "/signals", event);
+                    store.acknowledge(profileId, token, id, "");
+                    store.syncNotice(profileId, token, "");
                 } catch (Server.Error e) {
                     if (!e.licenseMessage.isEmpty()) {
-                        store.syncNotice(token, e.licenseMessage);
-                        // The periodic job can detect reinstatement or renewal.
+                        store.syncNotice(profileId, token, e.licenseMessage);
                         return e.status == 503;
                     }
                     if (e.status == 401 || e.status == 403) {
-                        store.syncNotice(token, e.status == 401 ? "اعتبار اتصال پایان یافته یا لغو شده است."
+                        store.syncNotice(profileId, token, e.status == 401 ? "اعتبار اتصال پایان یافته یا لغو شده است."
                             : "دسترسی دستگاه و کارت را در پنل بررسی کنید.");
                         return false;
                     }
                     if (e.status == 409 || e.status == 422) {
-                        store.acknowledge(id, "invalid_event");
-                        store.syncNotice(token, "");
+                        store.acknowledge(profileId, token, id, "invalid_event");
+                        store.syncNotice(profileId, token, "");
                     } else {
-                        store.syncNotice(token, "ارسال اعلان به پنل موقتاً متوقف شده است.");
+                        store.syncNotice(profileId, token, "ارسال اعلان به پنل موقتاً متوقف شده است.");
                         return true;
                     }
                 } catch (java.io.IOException offline) {
-                    store.syncNotice(token, "ارتباط با پنل برقرار نشد.");
+                    store.syncNotice(profileId, token, "ارتباط با پنل برقرار نشد.");
                     return true;
                 }
             }
-            return store.queue().length() > 0;
+            return store.queue(profileId).length() > 0;
         } catch (Exception ignored) { return true; }
     }
 

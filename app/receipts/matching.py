@@ -2,6 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 import hashlib
+import json
 
 from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -9,7 +10,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from app.core.config import settings
 from app.database.models import Order
-from .models import ReceiptAccount, ReceiptCase, ReceiptCommand, ReceiptEvent, ReceiptObservation, ReceiptSignal
+from .models import ReceiptAccount, ReceiptCase, ReceiptCommand, ReceiptEvent, ReceiptEventProof, ReceiptObservation, ReceiptSignal, ReceiptVerifiedSignal
 from .parse import Extracted
 
 KEEP = timedelta(days=7)
@@ -169,6 +170,8 @@ async def reconcile(session, account: ReceiptAccount, instant: datetime):
                 set_state(item, 'review', 'ambiguous')
             elif cmd and cmd.state == 'simulated':
                 set_state(item, 'simulated', 'test_only')
+            elif cmd and cmd.state in {'blocked', 'claimed'}:
+                set_state(item, 'review', 'ambiguous')
             elif account.mode != 'auto' or account.paused:
                 set_state(item, 'suggested', 'match')
             elif order.amount_irt > account.ceiling:
@@ -191,30 +194,79 @@ async def consume_simulated_commands(session, account, instant):
             set_state(item, 'simulated', 'test_only')
 
 
-async def ingest_signal(session, credential, account, body, transaction_at, instant):
+async def ingest_signal(session, credential, account, body, transaction_at, instant, trusted_scope=None):
     # Same amount and occurrence minute for one account cannot be separated
-    # reliably across different notification IDs. Reserve it only once.
+    # reliably across notification IDs without an exact bank reference.
     minute = transaction_at.replace(second=0, microsecond=0)
     fingerprint = hashlib.sha256(f'{body.amount_irt}|{body.suffix}|{minute.isoformat()}'.encode()).hexdigest()
-    old = await session.get(ReceiptEvent, (credential.id, str(body.event_id)))
+    event_key = str(body.event_id)
+    proof_hash = None
+    if trusted_scope:
+        proof_hash = hashlib.sha256(json.dumps([
+            body.amount_irt, body.suffix, transaction_at.isoformat(), body.reference,
+            body.source_kind, body.source_package, body.source_title, trusted_scope,
+        ], ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
+    old = await session.get(ReceiptEvent, (credential.id, event_key))
     if old:
         signal = await session.get(ReceiptSignal, old.signal_id)
-        if signal.fingerprint != fingerprint or signal.reference != body.reference:
+        proof = await session.get(ReceiptEventProof, (credential.id, event_key))
+        if proof or proof_hash:
+            if not proof or proof.payload_digest != proof_hash:
+                raise ValueError('event_conflict')
+        elif not signal or signal.fingerprint != fingerprint or signal.reference != body.reference:
             raise ValueError('event_conflict')
         return False
 
-    signal = await session.scalar(select(ReceiptSignal).where(
-        ReceiptSignal.card_id == account.card_id, ReceiptSignal.fingerprint == fingerprint))
+    # A verified bank app and a verified bank SMS may render timestamps with
+    # different precision. Merge only exact reference/amount/card matches
+    # within the configured time window and a single previous *trusted* signal.
+    # An untrusted legacy signal never gains live approval through a duplicate.
+    signal = None
+    merged = False
+    contradictions = []
+    if trusted_scope and body.reference:
+        same_ref = list(await session.scalars(select(ReceiptSignal).where(
+            ReceiptSignal.card_id == account.card_id,
+            ReceiptSignal.reference == body.reference)))
+        if len(same_ref) == 1:
+            candidate = same_ref[0]
+            evidence = await session.get(ReceiptVerifiedSignal, candidate.id)
+            if (evidence and evidence.scope == trusted_scope and not candidate.conflicting
+                    and candidate.amount == body.amount_irt and candidate.suffix == body.suffix
+                    and abs((candidate.transaction_at - transaction_at).total_seconds()) <= account.match_seconds):
+                signal, merged = candidate, True
+            elif (candidate.amount != body.amount_irt or candidate.suffix != body.suffix
+                  or abs((candidate.transaction_at - transaction_at).total_seconds()) > account.match_seconds):
+                contradictions = same_ref
+        elif len(same_ref) > 1:
+            contradictions = same_ref
+    if merged:
+        collision = await session.scalar(select(ReceiptSignal).where(
+            ReceiptSignal.card_id == account.card_id, ReceiptSignal.fingerprint == fingerprint,
+            ReceiptSignal.id != signal.id))
+        if collision:
+            contradictions = [collision]
+    if signal is None:
+        signal = await session.scalar(select(ReceiptSignal).where(
+            ReceiptSignal.card_id == account.card_id, ReceiptSignal.fingerprint == fingerprint))
     fresh = signal is None
     if fresh:
         signal = ReceiptSignal(card_id=account.card_id, fingerprint=fingerprint, amount=body.amount_irt,
                                suffix=body.suffix, transaction_at=transaction_at,
-                               received_at=instant, reference=body.reference)
+                               received_at=instant, reference=body.reference, conflicting=bool(contradictions))
         session.add(signal)
         await session.flush()
-    elif signal.reference != body.reference or signal.transaction_at != transaction_at:
+    elif not merged and (signal.reference != body.reference or signal.transaction_at != transaction_at):
+        # The legacy minute-fingerprint path remains conservative.
         signal.conflicting = True
-    session.add(ReceiptEvent(credential_id=credential.id, event_key=str(body.event_id), signal_id=signal.id))
+    if contradictions:
+        for conflict in contradictions:
+            conflict.conflicting = True
+        signal.conflicting = True
+    session.add(ReceiptEvent(credential_id=credential.id, event_key=event_key, signal_id=signal.id))
+    if proof_hash:
+        session.add(ReceiptEventProof(credential_id=credential.id, event_key=event_key,
+                                      signal_id=signal.id, payload_digest=proof_hash))
     await session.flush()
     await reconcile(session, account, instant)
     return fresh

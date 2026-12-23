@@ -11,7 +11,8 @@ from app.core.config import settings
 from app.database.models import Order, PaymentCard
 from app.database.session import SessionLocal
 from .license_client import scope_for, status as license_status
-from .matching import KEEP, direct_card, now_utc, reused_receipt
+from .matching import KEEP, direct_card, lock_account, now_utc, reused_receipt
+from .automatic import validate_claim
 from .parse import normalize
 from .models import ReceiptAccount, ReceiptApproval, ReceiptCase, ReceiptCredential, ReceiptObservation
 
@@ -24,6 +25,10 @@ async def claim(oid: int, scope: str):
 
     instant = now_utc()
     async with SessionLocal.begin() as session:
+        # Same lock order as queue creation; prevents races with policy/card
+        # changes while claiming a payment.
+        prior_item = await session.get(ReceiptObservation, oid)
+        account = await lock_account(session, prior_item.card_id) if prior_item else None
         result = await session.execute(update(ReceiptApproval).where(
             ReceiptApproval.order_id == oid, ReceiptApproval.state == 'queued'
         ).values(state='running', started_at=instant).returning(ReceiptApproval))
@@ -31,19 +36,26 @@ async def claim(oid: int, scope: str):
         if job is None:
             return None
         order = await session.get(Order, oid, with_for_update=True)
-        key = await session.get(ReceiptCredential, job.credential_id)
+        key = await session.get(ReceiptCredential, job.credential_id, populate_existing=True)
         case = await session.get(ReceiptCase, oid)
-        item = await session.get(ReceiptObservation, oid)
+        item = await session.get(ReceiptObservation, oid, populate_existing=True)
         card = await session.get(PaymentCard, item.card_id) if item else None
-        account = await session.get(ReceiptAccount, item.card_id) if item else None
         instant = now_utc()
+        auto = bool(order and (order.pricing_meta or {}).get('receipt_approved_from') == 'bank_auto')
+        authentication_ok = (
+            await validate_claim(session, account, order, item, key, job, scope)
+            if auto and account and item and order and key else
+            bool(not auto and order and can_read(job.actor, order) and key
+                 and not key.revoked and key.expires_at > instant
+                 and key.role == 'review' and key.actor == job.actor)
+        )
         if (not order or not scope or (order.pricing_meta or {}).get('receipt_approval_scope') != scope
                 or order.status != 'processing' or not order.receipt_file_id or not direct_card(order)
                 or order.amount_irt != job.amount_irt or sha256(order.receipt_file_id.encode()).hexdigest() != job.receipt_digest
-                or not can_read(job.actor, order) or not key or key.revoked or key.expires_at <= instant
-                or key.role != 'review' or key.actor != job.actor
+                or not authentication_ok
                 or not item or item.file_digest != job.receipt_digest or item.submitted_at < instant - KEEP
                 or order.payment_card_id != item.card_id or not card or not card.is_active or not account
+                or account.card_id != item.card_id
                 or normalize(card.card_number).replace(' ', '').replace('-', '')[-4:] != account.suffix
                 or (case and case.status == 'open') or await reused_receipt(session, order)):
             job.state = 'cancelled'

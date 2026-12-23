@@ -21,7 +21,8 @@ from app.utils.jalali import fa_date
 from .imaging import get_receipt_image
 from .license_client import licensed_origin, require_active
 from .matching import FUTURE_GRACE, KEEP, direct_card, ingest_signal, lock_account, now_utc, reconcile, reused_receipt
-from .models import ReceiptAccount, ReceiptApproval, ReceiptAudit, ReceiptCase, ReceiptCommand, ReceiptCredential, ReceiptObservation, ReceiptPairing, ReceiptSignal
+from .models import ReceiptAccount, ReceiptApproval, ReceiptAudit, ReceiptAutoPolicy, ReceiptCase, ReceiptCommand, ReceiptCredential, ReceiptEvent, ReceiptObservation, ReceiptPairing, ReceiptSignal, ReceiptVerifiedSignal
+from .automatic import source_matches
 from .parse import normalize, utc_naive
 
 api = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -98,10 +99,14 @@ class Pair(StrictBody):
     code: str = Field(pattern=r'^[A-Za-z0-9_-]{32}$')
 
 
-def account_view(account):
+def account_view(account, policy=None, scope=None):
     return {'card_id': account.card_id, 'suffix': account.suffix, 'package': account.source_package,
-            'title': account.source_title, 'mode': account.mode, 'paused': account.paused,
-            'wait_seconds': account.wait_seconds, 'match_seconds': account.match_seconds, 'ceiling': account.ceiling}
+            'title': account.source_title, 'source_kind': policy.primary_kind if policy else 'bank_notification',
+            'sms_package': policy.sms_package if policy else '', 'sms_title': policy.sms_title if policy else '',
+            'mode': account.mode, 'paused': account.paused,
+            'wait_seconds': account.wait_seconds, 'match_seconds': account.match_seconds, 'ceiling': account.ceiling,
+            'live_auto': bool(policy and policy.enabled and policy.exclusive_card and policy.scope == scope
+                              and scope != 'test' and settings.RECEIPTS_ENABLED)}
 
 
 @api.post('/pair')
@@ -121,14 +126,17 @@ async def pair(body: Pair, request: Request):
         token = secrets.token_urlsafe(32)
         session.add(ReceiptCredential(digest=access_digest(token, request.state.receipt_scope), role=pairing.role, actor=pairing.actor,
                                       card_id=pairing.card_id, expires_at=instant + timedelta(days=30)))
-        return {'token': token, 'role': pairing.role, 'account': account_view(acct) if acct else None,
-                'timezone': settings.TZ, 'live_approval': settings.RECEIPTS_ENABLED}
+        policy = await session.get(ReceiptAutoPolicy, acct.card_id) if acct else None
+        return {'token': token, 'role': pairing.role, 'account': account_view(acct, policy, request.state.receipt_scope) if acct else None,
+                'timezone': settings.TZ, 'live_approval': settings.RECEIPTS_ENABLED, 'project': 'dbot'}
 
 
 class Signal(StrictBody):
     event_id: UUID
     kind: Literal['credit']
     source_package: str = Field(min_length=1, max_length=200)
+    source_kind: Literal['bank_notification', 'bank_sms'] | None = None
+    source_title: str | None = Field(default=None, min_length=1, max_length=100)
     amount_irt: int = Field(strict=True, gt=0, le=10**13)
     suffix: str = Field(pattern=r'^[0-9]{4}$')
     transaction_at: datetime
@@ -136,7 +144,7 @@ class Signal(StrictBody):
 
 
 @api.post('/signals')
-async def signals(body: Signal, key=Depends(credential)):
+async def signals(body: Signal, request: Request, key=Depends(credential)):
     require_role(key, 'device')
     instant = now_utc()
     try:
@@ -152,14 +160,30 @@ async def signals(body: Signal, key=Depends(credential)):
                 or current.role != 'device' or current.card_id != key.card_id):
             raise HTTPException(401, 'اعتبارنامه لغو شده است.')
         card = await session.get(PaymentCard, key.card_id)
+        policy = await session.get(ReceiptAutoPolicy, key.card_id)
+        modern = body.source_kind is not None or body.source_title is not None
+        trusted = bool(account and source_matches(account, policy, body.source_kind,
+                                                  body.source_package, body.source_title))
         if (not account or not card or not card.is_active or body.suffix != account.suffix
-                or body.source_package != account.source_package
+                or (modern and not trusted) or (not modern and body.source_package != account.source_package)
                 or re.sub(r'[^0-9]', '', normalize(card.card_number))[-4:] != body.suffix):
             raise HTTPException(403, 'این اعلان به حساب متصل مربوط نیست.')
         try:
-            fresh = await ingest_signal(session, key, account, body, transaction_at, instant)
+            fresh = await ingest_signal(session, key, account, body, transaction_at, instant,
+                                        trusted_scope=request.state.receipt_scope if trusted else None)
         except ValueError:
             raise HTTPException(409, 'شناسه رویداد قبلاً با داده دیگری ثبت شده است.')
+        # Legacy events remain usable for suggestions, never for live automatic
+        # delivery. A replay cannot retroactively make an old event trusted.
+        if trusted and fresh and body.reference:
+            event = await session.get(ReceiptEvent, (key.id, str(body.event_id)))
+            signal = await session.get(ReceiptSignal, event.signal_id)
+            if signal and not signal.conflicting:
+                session.add(ReceiptVerifiedSignal(
+                    signal_id=signal.id, credential_id=key.id, source_kind=body.source_kind,
+                    source_package=body.source_package, source_title=body.source_title,
+                    scope=request.state.receipt_scope, recorded_at=instant,
+                ))
     return {'accepted': True, 'new': fresh}
 
 
@@ -387,19 +411,22 @@ class AccountSettings(StrictBody):
 
 
 @api.get('/accounts')
-async def accounts(key=Depends(credential)):
+async def accounts(request: Request, key=Depends(credential)):
     require_role(key, 'review')
     async with SessionLocal() as session:
         query = select(ReceiptAccount)
         if not admin_actor(key.actor):
             query = query.join(PaymentCard, PaymentCard.id == ReceiptAccount.card_id).where(
                 PaymentCard.reviewer_telegram_id == key.actor)
-        return {'items': [account_view(account) for account in await session.scalars(query)],
-                'editable': admin_actor(key.actor), 'live_approval': settings.RECEIPTS_ENABLED}
+        items = []
+        for account in await session.scalars(query):
+            policy = await session.get(ReceiptAutoPolicy, account.card_id)
+            items.append(account_view(account, policy, request.state.receipt_scope))
+        return {'items': items, 'editable': admin_actor(key.actor), 'live_approval': settings.RECEIPTS_ENABLED}
 
 
 @api.put('/accounts/{card_id}')
-async def update_account(card_id: int, body: AccountSettings, key=Depends(credential)):
+async def update_account(card_id: int, body: AccountSettings, request: Request, key=Depends(credential)):
     require_role(key, 'review')
     if not admin_actor(key.actor):
         raise HTTPException(403, 'تنظیمات فقط در اختیار مالک ربات است.')
@@ -410,4 +437,4 @@ async def update_account(card_id: int, body: AccountSettings, key=Depends(creden
         for name, value in body.model_dump().items():
             setattr(account, name, value)
         await reconcile(session, account, now_utc())
-        return account_view(account)
+        return account_view(account, await session.get(ReceiptAutoPolicy, card_id), request.state.receipt_scope)

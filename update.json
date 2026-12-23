@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "version": "1.5.0",
-  "build": 11,
+  "build": 12,
   "channel": "main",
   "notes": {
-    "en": "Receipts app with D Licence verification, device revocation and manual approval. Disabled by default. No automatic bank delivery.",
-    "fa": "مدیریت رسید با بررسی D Licence، لغو دسترسی گوشی و تأیید دستی مدیر. این قابلیت پیش‌فرض خاموش است و تحویل خودکار بانکی ندارد."
+    "en": "Licensed multi-project receipt connection and explicit bank-notification/SMS matching policy; live automatic approval is disabled until owner configuration and requires an exclusive card, unique exact reference and durable claim.",
+    "fa": "اتصال چند پروژه و منبع اعلان بانک یا پیامک با همان لایسنس؛ تأیید خودکار زنده پیش‌فرض خاموش است و فقط با کارت اختصاصی، شناسه پیگیری یکتا و ثبت مصرف تراکنش اجرا می‌شود."
   }
 }

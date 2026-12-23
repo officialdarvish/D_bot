@@ -8,7 +8,10 @@ import {useUiLanguage} from '@/lib/ui-language';
 
 const apiPath = '/admin/api/v2/receipt-app';
 type Role = 'review' | 'device';
-type BankCard = {id:number; name:string; suffix:string; package:string; title:string};
+type BankCard = {id:number; name:string; suffix:string; package:string; title:string; configured:boolean;
+  primary_kind:'bank_notification'|'bank_sms'; sms_package:string; sms_title:string;
+  mode:'manual'|'suggest'|'auto'; paused:boolean; match_seconds:number; wait_seconds:number;
+  ceiling:number; auto_enabled:boolean; exclusive_card:boolean};
 type License = {state:string; days_left?:number | null; id?:string};
 type Config = {
   license?:License;
@@ -24,6 +27,17 @@ export function ReceiptAppSettings({onClose, onAuthRequired}: {onClose:() => voi
   const [cardId, setCardId] = useState('');
   const [packageName, setPackageName] = useState('');
   const [title, setTitle] = useState('');
+  const [primaryKind,setPrimaryKind] = useState<'bank_notification'|'bank_sms'>('bank_notification');
+  const [smsPackage,setSmsPackage] = useState('');
+  const [smsTitle,setSmsTitle] = useState('');
+  const [mode,setMode] = useState<'manual'|'suggest'|'auto'>('suggest');
+  const [paused,setPaused] = useState(true);
+  const [autoEnabled,setAutoEnabled] = useState(false);
+  const [exclusive,setExclusive] = useState(false);
+  const [matchSeconds,setMatchSeconds] = useState(60);
+  const [waitSeconds,setWaitSeconds] = useState(1800);
+  const [ceiling,setCeiling] = useState(0);
+  const [notice,setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [token, setToken] = useState('');
   const [licenseCode, setLicenseCode] = useState('');
@@ -56,6 +70,37 @@ export function ReceiptAppSettings({onClose, onAuthRequired}: {onClose:() => voi
     const card = config?.cards.find(card => String(card.id) === value);
     setPackageName(card?.package || '');
     setTitle(card?.title || '');
+    loadPolicy(card);
+  }
+
+  function loadPolicy(card?:BankCard) {
+    setPrimaryKind(card?.primary_kind || 'bank_notification');
+    setSmsPackage(card?.sms_package || '');
+    setSmsTitle(card?.sms_title || '');
+    setMode(card?.mode || 'suggest'); setPaused(card?.paused ?? true);
+    setAutoEnabled(card?.auto_enabled ?? false); setExclusive(card?.exclusive_card ?? false);
+    setMatchSeconds(card?.match_seconds ?? 60); setWaitSeconds(card?.wait_seconds ?? 1800);
+    setCeiling(card?.ceiling ?? 0);
+  }
+
+  async function savePolicy(event:FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true); setError(''); setNotice(''); setToken('');
+    try {
+      const result = await submitForm(apiPath + '/policy', {
+        card_id:Number(cardId), primary_kind:primaryKind,
+        sms_package:primaryKind === 'bank_sms' ? '' : smsPackage,
+        sms_title:primaryKind === 'bank_sms' ? '' : smsTitle,
+        enabled:autoEnabled, exclusive_card:exclusive, mode, paused,
+        match_seconds:matchSeconds, wait_seconds:waitSeconds, ceiling,
+      });
+      const updated = await fetchJson<Config>(apiPath);
+      setConfig(updated);
+      loadPolicy(updated.cards.find(card => String(card.id)===cardId));
+      setNotice(result.repair_required ? (fa ? 'منبع تغییر کرد؛ گوشی اعلان را دوباره متصل کنید.' : 'Source changed. Re-pair notification devices.')
+        : (fa ? 'تنظیمات ذخیره شد.' : 'Settings saved.'));
+    } catch (error) { fail(error); }
+    finally { setBusy(false); }
   }
 
   async function refreshLicense() {
@@ -70,6 +115,7 @@ export function ReceiptAppSettings({onClose, onAuthRequired}: {onClose:() => voi
       setCardId('');
       setPackageName('');
       setTitle('');
+      loadPolicy();
     } catch (error) {
       setConfig(current => current && ({...current, license:{state:'unavailable'}}));
       fail(error);
@@ -99,6 +145,10 @@ export function ReceiptAppSettings({onClose, onAuthRequired}: {onClose:() => voi
         source_package: packageName, source_title: title,
       });
       setToken(result.token);
+      if(role==='device') {
+        const updated=await fetchJson<Config>(apiPath);
+        setConfig(updated);loadPolicy(updated.cards.find(card=>String(card.id)===cardId));
+      }
     } catch (error) { fail(error); }
     finally { setBusy(false); }
   }
@@ -136,6 +186,7 @@ export function ReceiptAppSettings({onClose, onAuthRequired}: {onClose:() => voi
     <section className="modal-card" data-no-i18n="true" dir={fa ? 'rtl' : 'ltr'}>
       <div className="modal-head"><h2>{heading}</h2><button className="icon-btn" type="button" disabled={busy} onClick={onClose} aria-label={fa ? 'بستن' : 'Close'}><X size={18}/></button></div>
       {error && <p className="settings-error" role="alert">{error}</p>}
+      {notice && <p role="status">{notice}</p>}
       {config && !config.enabled && <p>{fa ? 'ماژول مدیریت رسید در سرور فعال نیست.' : 'The receipts module is disabled on this server.'}</p>}
       {config?.enabled && license && license.state !== 'test' && licenseLabel && <div className="kvs">
         <div className="kv">
@@ -182,6 +233,43 @@ export function ReceiptAppSettings({onClose, onAuthRequired}: {onClose:() => voi
           </>}
           <button className="btn primary" type="submit" disabled={busy || (role === 'review' && !reviewer)}><KeyRound size={16}/>{fa ? 'تولید توکن' : 'Generate token'}</button>
         </form>
+        {role==='device' && config.cards.find(card=>String(card.id)===cardId)?.configured && <form className="form-grid" onSubmit={savePolicy}>
+          <h3>{fa ? 'منابع بانکی و تأیید خودکار' : 'Bank sources and automatic approval'}</h3>
+          <label className="form-field">{fa ? 'نوع منبع اصلی' : 'Primary source type'}
+            <select value={primaryKind} onChange={event=>setPrimaryKind(event.target.value as typeof primaryKind)}>
+              <option value="bank_notification">{fa ? 'اعلان برنامهٔ بانک' : 'Bank notification'}</option>
+              <option value="bank_sms">{fa ? 'اعلان پیامک واریز بانک' : 'Bank deposit SMS notification'}</option>
+            </select>
+          </label>
+          {primaryKind==='bank_notification' && <>
+            <label className="form-field">{fa ? 'شناسه برنامهٔ پیامک (اختیاری)' : 'SMS app package (optional)'}
+              <input dir="ltr" value={smsPackage} onChange={event=>setSmsPackage(event.target.value)} maxLength={200}/>
+            </label>
+            <label className="form-field">{fa ? 'عنوان دقیق فرستنده بانک در اعلان پیامک' : 'Exact bank sender title in SMS notification'}
+              <input value={smsTitle} onChange={event=>setSmsTitle(event.target.value)} maxLength={100}/>
+            </label>
+          </>}
+          <label className="form-field">{fa ? 'حالت تطبیق' : 'Matching mode'}
+            <select value={mode} onChange={event=>setMode(event.target.value as typeof mode)}>
+              <option value="manual">{fa ? 'دستی' : 'Manual'}</option><option value="suggest">{fa ? 'پیشنهاد' : 'Suggest'}</option>
+              <option value="auto">{fa ? 'خودکار' : 'Automatic'}</option>
+            </select>
+          </label>
+          <label className="form-field">{fa ? 'سقف مبلغ (تومان)' : 'Approval ceiling (toman)'}
+            <input type="number" min={0} max={10000000000000} value={ceiling} onChange={e=>setCeiling(Number(e.target.value))} required/>
+          </label>
+          <label className="form-field">{fa ? 'بازه تطبیق (ثانیه)' : 'Match window (seconds)'}
+            <input type="number" min={0} max={600} value={matchSeconds} onChange={e=>setMatchSeconds(Number(e.target.value))} required/>
+          </label>
+          <label className="form-field">{fa ? 'مهلت انتظار (ثانیه)' : 'Wait window (seconds)'}
+            <input type="number" min={60} max={86400} value={waitSeconds} onChange={e=>setWaitSeconds(Number(e.target.value))} required/>
+          </label>
+          <label><input type="checkbox" checked={paused} onChange={e=>setPaused(e.target.checked)}/> {fa ? 'توقف فوری تطبیق خودکار' : 'Pause automatic matching'}</label>
+          <label><input type="checkbox" checked={exclusive} onChange={e=>setExclusive(e.target.checked)}/> {fa ? 'این کارت فقط برای همین پروژه است؛ در پروژه دیگری استفاده نمی‌شود.' : 'This card is exclusive to this project, never used in another project.'}</label>
+          <label><input type="checkbox" checked={autoEnabled} onChange={e=>setAutoEnabled(e.target.checked)}/> {fa ? 'پس از آزمون واقعی، تأیید خودکار زنده را فعال کن.' : 'Enable live automatic approval after real validation.'}</label>
+          <p>{fa ? 'فقط یک اعلان معتبر با شناسه پیگیری منطبق و یکتا کافی است. رسید مبهم یا مشترک باید دستی بررسی شود. پیامک به‌تنهایی قابل جعل است؛ ابتدا با گردش حساب واقعی آزمایش کنید.' : 'One valid, uniquely matched bank event is sufficient. Ambiguous or shared-card cases stay manual. SMS senders can be spoofed; validate against real bank transactions first.'}</p>
+          <button type="submit" className="btn primary" disabled={busy}>{fa ? 'ذخیره تنظیمات تطبیق' : 'Save matching policy'}</button>
+        </form>}
         {token && <div className="form-grid">
           <label className="form-field">{fa ? 'توکن را در اپ وارد کنید. اعتبار 10 دقیقه.' : 'Paste this token in the app within 10 minutes.'}
             <input dir="ltr" readOnly value={token} onFocus={event => event.currentTarget.select()} autoComplete="off"/>

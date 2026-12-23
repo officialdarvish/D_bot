@@ -246,7 +246,7 @@ def test_persian_ocr_fields_currency_calendar_and_noise():
 
 async def test_receipt_replacement_and_today_confirmation(lab):
     from app.receipts.license_client import scope_for
-from app.receipts.matching import mark_confirmed
+    from app.receipts.matching import mark_confirmed
 
     client, sessions = lab
     await seed(sessions)
@@ -670,3 +670,82 @@ async def test_receipt_reused_between_orders_is_not_queued(lab, monkeypatch):
     async with sessions() as session:
         assert not await session.get(ReceiptApproval, 1042)
         assert (await session.get(Order, 1042)).status == 'waiting_receipt'
+
+
+@pytest.mark.parametrize('kind,package,title', [
+    ('bank_notification','bank.fixture','واریز موفق'),
+    ('bank_sms','sms.fixture','BANK'),
+])
+@pytest.mark.parametrize('signal_first',[False,True])
+async def test_live_auto_requires_one_exact_allowlisted_event(lab,monkeypatch,kind,package,title,signal_first):
+    from app.receipts import approval, automatic, license_client
+    from app.receipts.models import ReceiptApproval, ReceiptAutoClaim, ReceiptAutoPolicy
+
+    client,sessions=lab
+    instant=PAID+timedelta(minutes=23)
+    await enable_live_access(sessions,monkeypatch)
+    monkeypatch.setattr(license_client,'status',AsyncMock(return_value=LIVE))
+    monkeypatch.setattr(automatic,'now_utc',lambda:instant)
+    monkeypatch.setattr(approval,'SessionLocal',sessions)
+    scope=scope_for(LIVE)
+    async with sessions.begin() as s:
+        s.add(ReceiptAutoPolicy(card_id=1, enabled=True, exclusive_card=True,
+                                sms_package='sms.fixture',sms_title='BANK',
+                                configured_at=PAID-timedelta(minutes=1),scope=scope))
+    data=notice(source_kind=kind,source_package=package,source_title=title,reference='a'*64)
+    if signal_first:
+        assert (await client.post('/signals',headers=auth(DEVICE),json=data)).is_success
+    await seed(sessions,extracted=Extracted(385_000,'4821',PAID,'a'*64))
+    if not signal_first:
+        assert (await client.post('/signals',headers=auth(DEVICE),json=data)).is_success
+    # Replay of the event cannot create a second claim. The other bank
+    # notification mechanism may report this same transaction as well.
+    assert (await client.post('/signals',headers=auth(DEVICE),json=data)).json()['new'] is False
+    other=notice(source_kind='bank_sms',source_package='sms.fixture',source_title='BANK',reference='a'*64,
+                 transaction_at=(PAID+timedelta(seconds=30)).replace(tzinfo=timezone.utc).isoformat())
+    assert (await client.post('/signals',headers=auth(DEVICE),json=other)).json()['new'] is False
+    assert (await client.post('/signals',headers=auth(DEVICE),json=other)).json()['new'] is False
+    assert (await client.post('/signals',headers=auth(DEVICE),json=dict(other,amount_irt=1))).status_code==409
+    async with sessions.begin() as s:
+        account=await lock_account(s,1)
+        await reconcile(s,account,instant)
+        await automatic.enqueue_live(s,account,scope)
+    async with sessions.begin() as s:
+        assert (await s.get(Order,1042)).status=='processing'
+        assert (await s.get(ReceiptApproval,1042)).state=='queued'
+        assert await s.scalar(select(func.count()).select_from(ReceiptAutoClaim))==1
+    assert await approval.claim(1042,scope)==99
+    assert await approval.claim(1042,scope) is None
+
+
+@pytest.mark.parametrize('case',['disabled','shared','no_reference','legacy','wrong_sender','revoked'])
+async def test_live_auto_fails_closed(lab,monkeypatch,case):
+    from app.receipts import automatic, license_client
+    from app.receipts.models import ReceiptApproval, ReceiptAutoClaim, ReceiptAutoPolicy
+    client,sessions=lab
+    instant=PAID+timedelta(minutes=23)
+    await enable_live_access(sessions,monkeypatch)
+    monkeypatch.setattr(license_client,'status',AsyncMock(return_value=LIVE))
+    monkeypatch.setattr(automatic,'now_utc',lambda:instant)
+    scope=scope_for(LIVE)
+    async with sessions.begin() as s:
+        s.add(ReceiptAutoPolicy(card_id=1,enabled=case!='disabled',exclusive_card=case!='shared',
+                                configured_at=PAID-timedelta(minutes=1),scope=scope))
+    reference=None if case=='no_reference' else 'b'*64
+    await seed(sessions,extracted=Extracted(385_000,'4821',PAID,reference))
+    data=notice(reference=reference)
+    if case!='legacy':
+        data.update(source_kind='bank_notification',source_title='wrong' if case=='wrong_sender' else 'واریز موفق')
+    response=await client.post('/signals',headers=auth(DEVICE),json=data)
+    assert response.status_code==(403 if case=='wrong_sender' else 200)
+    async with sessions.begin() as s:
+        if case=='revoked':
+            key=await s.scalar(select(ReceiptCredential).where(ReceiptCredential.role=='device'))
+            key.revoked=True
+        account=await lock_account(s,1)
+        await reconcile(s,account,instant)
+        await automatic.enqueue_live(s,account,scope)
+    async with sessions() as s:
+        assert (await s.get(Order,1042)).status=='waiting_receipt'
+        assert not await s.get(ReceiptApproval,1042)
+        assert not await s.scalar(select(func.count()).select_from(ReceiptAutoClaim))

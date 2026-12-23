@@ -120,3 +120,50 @@ class ReceiptApproval(Base):
     receipt_digest: Mapped[str] = mapped_column(String(64))
     amount_irt: Mapped[int] = mapped_column(BigInteger)
     state: Mapped[str] = mapped_column(String(16), index=True, default='queued')
+
+
+class ReceiptAutoPolicy(Base):
+    """Separate additive table: older auto simulation settings never activate live delivery."""
+    __tablename__ = 'receipt_auto_policies'
+    card_id: Mapped[int] = mapped_column(ForeignKey('receipt_lab_accounts.card_id', ondelete='CASCADE'), primary_key=True)
+    primary_kind: Mapped[str] = mapped_column(String(24), default='bank_notification')
+    sms_package: Mapped[str] = mapped_column(String(200), default='')
+    sms_title: Mapped[str] = mapped_column(String(100), default='')
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    exclusive_card: Mapped[bool] = mapped_column(Boolean, default=False)
+    configured_at: Mapped[datetime] = mapped_column(DateTime)
+    scope: Mapped[str] = mapped_column(String(64), default='')
+
+
+class ReceiptVerifiedSignal(Base):
+    """Binding of allowlisted modern device event to current license and source."""
+    __tablename__ = 'receipt_verified_signals'
+    signal_id: Mapped[int] = mapped_column(ForeignKey('receipt_lab_signals.id', ondelete='CASCADE'), primary_key=True)
+    credential_id: Mapped[int] = mapped_column(ForeignKey('receipt_lab_credentials.id'))
+    source_kind: Mapped[str] = mapped_column(String(24))
+    source_package: Mapped[str] = mapped_column(String(200))
+    source_title: Mapped[str] = mapped_column(String(100))
+    scope: Mapped[str] = mapped_column(String(64))
+    recorded_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class ReceiptAutoClaim(Base):
+    """Permanent consumed reference, independent of evidence/order retention."""
+    __tablename__ = 'receipt_auto_claims'
+    reference: Mapped[str] = mapped_column(String(64), primary_key=True)
+    order_id: Mapped[int] = mapped_column(BigInteger, unique=True)
+    card_id: Mapped[int] = mapped_column(BigInteger)
+    signal_id: Mapped[int] = mapped_column(BigInteger)
+    scope: Mapped[str] = mapped_column(String(64))
+    configured_at: Mapped[datetime] = mapped_column(DateTime)
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+
+class ReceiptEventProof(Base):
+    """Exact modern event payload binding, independent of merged bank signal."""
+    __tablename__ = 'receipt_event_proofs'
+    credential_id: Mapped[int] = mapped_column(ForeignKey('receipt_lab_credentials.id', ondelete='CASCADE'), primary_key=True)
+    event_key: Mapped[str] = mapped_column(String(36), primary_key=True)
+    signal_id: Mapped[int] = mapped_column(ForeignKey('receipt_lab_signals.id', ondelete='CASCADE'))
+    payload_digest: Mapped[str] = mapped_column(String(64))

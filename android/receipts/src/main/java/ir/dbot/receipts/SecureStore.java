@@ -58,66 +58,165 @@ final class SecureStore {
         if (!preferences.edit().putString(name, seal(name, value)).commit()) throw new IllegalStateException("write failed");
     }
 
+    // Atomic encrypted profile collection. The old single-session queue migrates
+    // once, keeping the original host and token; no event ever changes owner.
+    private JSONObject state() throws Exception {
+        String stored = read("profiles_v2", "");
+        if (!stored.isEmpty()) return new JSONObject(stored);
+        JSONArray profiles = new JSONArray();
+        JSONObject old = new JSONObject(read("session", "{}"));
+        String active = "";
+        if (old.has("token")) {
+            active = java.util.UUID.randomUUID().toString();
+            old.put("_id", active).put("_queue", new JSONArray(read("queue", "[]")))
+                .put("_warning", read("queue_error", "")).put("_sync", read("sync_notice", ""));
+            profiles.put(old);
+        }
+        JSONObject next = new JSONObject().put("active", active).put("profiles", profiles);
+        save("profiles_v2", next.toString());
+        preferences.edit().remove("session").remove("queue").remove("queue_error").remove("sync_notice").commit();
+        return next;
+    }
+
+    private JSONObject find(JSONObject state, String id) throws Exception {
+        JSONArray profiles = state.getJSONArray("profiles");
+        for (int i = 0; i < profiles.length(); i++) {
+            JSONObject profile = profiles.getJSONObject(i);
+            if (id.equals(profile.optString("_id"))) return profile;
+        }
+        return new JSONObject();
+    }
+
+    private void saveState(JSONObject state) throws Exception { save("profiles_v2", state.toString()); }
+
     JSONObject session() throws Exception {
-        synchronized (LOCK) { return new JSONObject(read("session", "{}")); }
+        synchronized (LOCK) {
+            JSONObject state = state();
+            return find(state, state.optString("active"));
+        }
+    }
+
+    JSONArray profiles() throws Exception {
+        synchronized (LOCK) { return state().getJSONArray("profiles"); }
+    }
+
+    JSONObject profile(String id) throws Exception {
+        synchronized (LOCK) { return find(state(), id); }
+    }
+
+    void select(String id) throws Exception {
+        synchronized (LOCK) {
+            JSONObject state = state();
+            if (!find(state, id).has("token")) throw new IllegalArgumentException("Invalid profile");
+            state.put("active", id);
+            saveState(state);
+        }
     }
 
     void connect(JSONObject details, String host) throws Exception {
         synchronized (LOCK) {
-            if (session().has("token")) throw new IllegalStateException("disconnect previous device first");
-            details.put("host", host);
-            save("session", details.toString());
+            JSONObject state = state();
+            JSONArray profiles = state.getJSONArray("profiles");
+            if (profiles.length() >= 20 || !details.optString("token").matches("[A-Za-z0-9_-]{43}")
+                || !details.optString("role").matches("review|device")) throw new IllegalArgumentException("Invalid profile");
+            JSONObject account = details.optJSONObject("account");
+            boolean device = "device".equals(details.optString("role"));
+            if (device && (account == null || !account.optString("suffix").matches("[0-9]{4}")))
+                throw new IllegalArgumentException("Invalid account");
+            for (int i = 0; i < profiles.length(); i++) {
+                JSONObject previous = profiles.getJSONObject(i);
+                boolean sameHost = host.equals(previous.optString("host"));
+                if (!device && sameHost && "review".equals(previous.optString("role")))
+                    throw new IllegalStateException("Review connection already exists");
+                JSONObject existing = previous.optJSONObject("account");
+                if (!device || existing == null || !"device".equals(previous.optString("role"))) continue;
+                if (account.getString("suffix").equals(existing.optString("suffix"))) {
+                    if (!sameHost || !account.optString("card_id").equals(existing.optString("card_id")))
+                        throw new IllegalStateException("A destination suffix already belongs to another project or card");
+                    if (account.optString("source_kind", "bank_notification").equals(existing.optString("source_kind", "bank_notification"))
+                        || !account.optString("sms_package").isEmpty() || !existing.optString("sms_package").isEmpty())
+                        throw new IllegalStateException("Notification source already connected");
+                }
+            }
+            String id = java.util.UUID.randomUUID().toString();
+            details.put("host", host).put("_id", id).put("_queue", new JSONArray())
+                .put("_warning", "").put("_sync", "");
+            profiles.put(details);
+            state.put("active", id);
+            saveState(state);
         }
     }
 
-    JSONArray queue() throws Exception {
-        synchronized (LOCK) { return new JSONArray(read("queue", "[]")); }
+    JSONArray queue() throws Exception { return queue(session().optString("_id")); }
+    JSONArray queue(String profileId) throws Exception {
+        synchronized (LOCK) {
+            JSONArray queue = profile(profileId).optJSONArray("_queue");
+            return queue == null ? new JSONArray() : queue;
+        }
     }
 
-    boolean append(JSONObject item, String expectedToken) throws Exception {
+    boolean append(JSONObject item, String profileId, String expectedToken) throws Exception {
         synchronized (LOCK) {
-            if (!expectedToken.equals(session().optString("token")) || expectedToken.isEmpty()) return false;
-            JSONArray items = queue();
+            JSONObject state = state();
+            JSONObject profile = find(state, profileId);
+            if (!expectedToken.equals(profile.optString("token")) || expectedToken.isEmpty()) return false;
+            JSONArray items = profile.getJSONArray("_queue");
             if (items.length() >= 500) {
-                save("queue_error", "full");
+                profile.put("_warning", "full");
+                saveState(state);
                 return false;
             }
             items.put(item);
-            save("queue", items.toString());
+            saveState(state);
             return true;
         }
     }
 
-    void acknowledge(String key, String failure) throws Exception {
+    void acknowledge(String profileId, String expectedToken, String key, String failure) throws Exception {
         synchronized (LOCK) {
-            JSONArray items = queue();
+            JSONObject state = state();
+            JSONObject profile = find(state, profileId);
+            if (!expectedToken.equals(profile.optString("token")) || expectedToken.isEmpty()) return;
+            JSONArray items = profile.getJSONArray("_queue");
             JSONArray next = new JSONArray();
             for (int i = 0; i < items.length(); i++) {
                 JSONObject item = items.getJSONObject(i);
                 if (!item.optString("event_id").equals(key)) next.put(item);
             }
-            save("queue", next.toString());
-            if (!failure.isEmpty()) save("queue_error", failure);
+            profile.put("_queue", next);
+            if (!failure.isEmpty()) profile.put("_warning", failure);
+            saveState(state);
         }
     }
 
-    void syncNotice(String expectedToken, String text) throws Exception {
+    void syncNotice(String profileId, String expectedToken, String text) throws Exception {
         synchronized (LOCK) {
-            if (expectedToken.equals(session().optString("token")) && !text.equals(syncNotice())) {
-                save("sync_notice", text);
+            JSONObject state = state();
+            JSONObject profile = find(state, profileId);
+            if (expectedToken.equals(profile.optString("token")) && !expectedToken.isEmpty()
+                    && !text.equals(profile.optString("_sync"))) {
+                profile.put("_sync", text);
+                saveState(state);
             }
         }
     }
 
-    String syncNotice() throws Exception {
-        synchronized (LOCK) { return read("sync_notice", ""); }
-    }
+    String syncNotice() throws Exception { return session().optString("_sync"); }
+    String warning() throws Exception { return session().optString("_warning"); }
 
-    String warning() throws Exception {
-        synchronized (LOCK) { return read("queue_error", ""); }
-    }
-
-    void disconnect() {
-        synchronized (LOCK) { preferences.edit().clear().commit(); }
+    void disconnect(String profileId) throws Exception {
+        synchronized (LOCK) {
+            JSONObject state = state();
+            JSONArray profiles = state.getJSONArray("profiles");
+            JSONArray next = new JSONArray();
+            for (int i = 0; i < profiles.length(); i++) {
+                JSONObject profile = profiles.getJSONObject(i);
+                if (!profileId.equals(profile.optString("_id"))) next.put(profile);
+            }
+            state.put("profiles", next);
+            if (profileId.equals(state.optString("active")))
+                state.put("active", next.length() == 0 ? "" : next.getJSONObject(0).getString("_id"));
+            saveState(state);
+        }
     }
 }

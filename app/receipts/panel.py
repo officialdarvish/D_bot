@@ -17,8 +17,8 @@ from app.database.models import PaymentCard
 from app.database.session import SessionLocal
 from .api import access_digest
 from .license_client import LicenseFailure, TEXT, activate, panel_domain, require_active, status
-from .matching import now_utc
-from .models import ReceiptAccount, ReceiptCredential, ReceiptPairing
+from .matching import lock_account, now_utc
+from .models import ReceiptAccount, ReceiptAutoPolicy, ReceiptCredential, ReceiptPairing
 from .parse import normalize
 
 router = APIRouter(prefix='/admin/api/v2/receipt-app', dependencies=[Depends(_auth_user)])
@@ -67,13 +67,23 @@ async def config():
         cards = (await session.execute(select(PaymentCard, ReceiptAccount).outerjoin(
             ReceiptAccount, ReceiptAccount.card_id == PaymentCard.id
         ).where(PaymentCard.is_active.is_(True)).order_by(PaymentCard.id))).all()
-        return no_store(
-            enabled=True, license=license_info, reviewers=settings.staff_ids,
-            cards=[{'id': card.id, 'name': card.owner_name, 'suffix': card.card_number[-4:],
-                    'package': account.source_package if account else '', 'title': account.source_title if account else ''}
-                   for card, account in cards if re.fullmatch(r'[0-9]{16}', re.sub(r'[ -]', '', normalize(card.card_number)))],
-            devices=devices,
-        )
+        all_cards = []
+        for card, account in cards:
+            if not re.fullmatch(r'[0-9]{16}', re.sub(r'[ -]', '', normalize(card.card_number))):
+                continue
+            policy = await session.get(ReceiptAutoPolicy, card.id) if account else None
+            all_cards.append({'id': card.id, 'name': card.owner_name, 'suffix': card.card_number[-4:],
+                              'package': account.source_package if account else '', 'title': account.source_title if account else '',
+                              'configured': bool(account), 'primary_kind': policy.primary_kind if policy else 'bank_notification',
+                              'sms_package': policy.sms_package if policy else '',
+                              'sms_title': policy.sms_title if policy else '',
+                              'auto_enabled': bool(policy and policy.enabled),
+                              'exclusive_card': bool(policy and policy.exclusive_card),
+                              'mode': account.mode if account else 'suggest', 'paused': account.paused if account else True,
+                              'match_seconds': account.match_seconds if account else 60,
+                              'wait_seconds': account.wait_seconds if account else 1800,
+                              'ceiling': account.ceiling if account else 0})
+        return no_store(enabled=True, license=license_info, reviewers=settings.staff_ids, cards=all_cards, devices=devices)
 
 
 @router.post('/license')
@@ -120,7 +130,13 @@ async def issue_token(request: Request, role: Literal['review', 'device'] = Form
                 session.add(ReceiptAccount(card_id=card_id, suffix=source[0], source_package=package, source_title=title))
                 await session.flush()
             elif source != (account.suffix, account.source_package, account.source_title):
+                account = await lock_account(session, card_id)
                 account.suffix, account.source_package, account.source_title = source
+                policy = await session.get(ReceiptAutoPolicy, card_id)
+                if policy:
+                    policy.enabled = False
+                    policy.configured_at = instant
+                account.paused = True
                 await session.execute(update(ReceiptCredential).where(
                     ReceiptCredential.card_id == card_id, ReceiptCredential.role == 'device'
                 ).values(revoked=True))
@@ -145,3 +161,61 @@ async def revoke_device(device_id: int):
         if not result.rowcount:
             raise HTTPException(404)
     return no_store()
+
+
+@router.post('/policy')
+async def configure_policy(request: Request, card_id: int = Form(),
+                           primary_kind: Literal['bank_notification', 'bank_sms'] = Form('bank_notification'),
+                           sms_package: str = Form('', max_length=200), sms_title: str = Form('', max_length=100),
+                           enabled: bool = Form(False), exclusive_card: bool = Form(False),
+                           mode: Literal['manual', 'suggest', 'auto'] = Form('suggest'),
+                           paused: bool = Form(True),
+                           match_seconds: int = Form(60, ge=0, le=600),
+                           wait_seconds: int = Form(1800, ge=60, le=86400),
+                           ceiling: int = Form(0, ge=0, le=10**13)):
+    if not settings.receipts_enabled:
+        raise HTTPException(404)
+    panel_origin(request)
+    scope = await require_active()
+    package, title = sms_package.strip(), sms_title.strip()
+    if primary_kind == 'bank_sms' and (package or title):
+        raise HTTPException(422, 'Only the primary SMS source is needed for SMS-only mode')
+    if bool(package) != bool(title) or (package and not re.fullmatch(r'[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+', package)):
+        raise HTTPException(422, 'Enter the SMS app package and exact bank sender title, or leave both blank')
+    if enabled and (not settings.RECEIPTS_ENABLED or scope == 'test' or not exclusive_card
+                    or mode != 'auto' or paused or not ceiling):
+        raise HTTPException(422, 'Live auto requires an exclusive card, enabled auto mode, unpaused matching and a positive ceiling')
+    instant = now_utc()
+    async with SessionLocal.begin() as session:
+        account = await lock_account(session, card_id)
+        card = await session.get(PaymentCard, card_id)
+        if not account or not card or not card.is_active:
+            raise HTTPException(404)
+        if package and (package, title) == (account.source_package, account.source_title):
+            raise HTTPException(422, 'Choose separate exact identities for bank app and SMS notifications')
+        if enabled:
+            same_suffix = [c.id for c in await session.scalars(select(PaymentCard))
+                           if re.sub(r'[ -]', '', normalize(c.card_number))[-4:] == account.suffix]
+            if same_suffix != [card_id]:
+                raise HTTPException(409, 'Duplicate destination suffix: automatic approval is unavailable')
+        policy = await session.get(ReceiptAutoPolicy, card_id)
+        source_changed = bool(package or title or primary_kind != 'bank_notification') if not policy else (
+            primary_kind, package, title) != (policy.primary_kind, policy.sms_package, policy.sms_title)
+        if not policy:
+            policy = ReceiptAutoPolicy(card_id=card_id, configured_at=instant)
+            session.add(policy)
+        policy.primary_kind = primary_kind
+        policy.sms_package, policy.sms_title = package, title
+        policy.enabled, policy.exclusive_card = enabled, exclusive_card
+        policy.scope, policy.configured_at = scope, instant
+        account.mode, account.paused = mode, paused
+        account.match_seconds, account.wait_seconds, account.ceiling = match_seconds, wait_seconds, ceiling
+        if source_changed:
+            # New source allowlist only reaches freshly paired devices.
+            await session.execute(update(ReceiptCredential).where(
+                ReceiptCredential.card_id == card_id, ReceiptCredential.role == 'device'
+            ).values(revoked=True))
+            await session.execute(update(ReceiptPairing).where(
+                ReceiptPairing.card_id == card_id, ReceiptPairing.used_at.is_(None)
+            ).values(used_at=instant))
+    return no_store(repair_required=source_changed)

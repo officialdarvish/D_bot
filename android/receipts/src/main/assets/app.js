@@ -2,6 +2,7 @@
 
 const content = document.getElementById('content');
 const nav = document.getElementById('islands');
+const projects = document.getElementById('projects');
 const title = document.getElementById('title');
 const announce = document.getElementById('announce');
 const dialog = document.getElementById('issue');
@@ -10,6 +11,7 @@ const pending = new Map();
 let serial = 0;
 let rendering = 0;
 let demo = false;
+let adding = false;
 let session = {connected: false};
 let current = 'today';
 let selected = null;
@@ -21,9 +23,10 @@ const tabs = {today: 'امروز', receipts: 'رسیدها', follow: 'پیگیر
 const headings = {today: 'رسیدهای تأییدشده امروز', receipts: 'رسیدها', follow: 'پیگیری پرونده‌ها', settings: 'تنظیمات تطبیق'};
 const labels = {
   confirmed: 'تأیید شد', waiting: 'در انتظار اعلان واریز', suggested: 'پیشنهاد تطبیق', simulated: 'تطبیق شبیه‌سازی شد',
-  review: 'نیازمند بررسی', queued: 'در صف آزمایشی', processing: 'در حال خواندن رسید', delivering: 'در حال تحویل',
+  review: 'نیازمند بررسی', queued: 'در صف بررسی', processing: 'در حال خواندن رسید', delivering: 'در حال تحویل', rejected:'رد شد',
 };
 const reasons = {
+  live_evidence_required: 'منبع معتبر، شناسهٔ دقیق تراکنش یا شرایط تأیید خودکار کامل نیست؛ بررسی دستی لازم است.',
   reference_conflict: 'شناسه‌های پیگیری رسید و اعلان یکسان نیستند.',
   delivery_unknown: 'نتیجهٔ تحویل نامشخص است. پیش از هر اقدام، وضعیت سرویس را در پنل بررسی کنید.',
   existing_order: 'وضعیت ثبت‌شده در D Bot', no_signal: 'هنوز اعلان معتبری دریافت نشده است.',
@@ -99,7 +102,7 @@ function native(method, args) {
   return new Promise((resolve, reject) => {
     const id = ++serial;
     pending.set(id, {resolve, reject});
-    window.ReceiptNative.call(id, method, JSON.stringify(args || {}));
+    window.ReceiptNative.call(id, method, JSON.stringify({...args, profile_id:session.profile_id || ''}));
   });
 }
 
@@ -116,7 +119,7 @@ async function api(method, args) {
   if (method === 'orders') {
     return {day: '1405/09/23', timezone: 'Asia/Tehran', more: false,
       counts: samples.reduce((totals, item) => { totals[item.status] = (totals[item.status] || 0) + 1; return totals; }, {}),
-      items: samples.filter(x => (!args.id || x.id === args.id) && (!args.status || x.status === args.status))};
+      items: samples.filter(x => (!args.id || String(x.id) === String(args.id)) && (!args.status || x.status === args.status))};
   }
   if (method === 'detail') {
     const item = samples.find(x => x.id === args.id);
@@ -135,7 +138,7 @@ async function api(method, args) {
 }
 
 function islands() {
-  nav.hidden = !demo && (!session.connected || session.role === 'device');
+  nav.hidden = !demo && (adding || !session.connected || session.role === 'device');
   replace(nav, Object.keys(tabs).map(tab => {
     const b = button([icon(tab), node('span', {class:'island-label'}, tabs[tab])], () => navigate(tab));
     if (tab === current) b.setAttribute('aria-current', 'page');
@@ -153,6 +156,7 @@ function navigate(tab) {
 }
 window.backFromAndroid = () => {
   if (dialog.open) dialog.close();
+  else if (adding) { adding = false; render(true); }
   else if (selected) { selected = null; render(true); }
   else if (current !== 'today') navigate('today');
   else title.focus();
@@ -164,13 +168,36 @@ function demoStart() {
   navigate('today');
 }
 
+async function selectProject(id) {
+  try {
+    await native('selectProfile', {id});
+    if (dialog.open) dialog.close();
+    session = await native('session');
+    adding = false; selected = null; detailData = null; current = 'today';
+    filter = ''; search = ''; pageOffset = 0;
+    render(true);
+  } catch (e) { showError(e); }
+}
+
+function projectBar() {
+  projects.hidden = demo || !session.connected || adding;
+  if (projects.hidden) { replace(projects, []); return; }
+  const options = (session.profiles || []).map(p => [p.id, (p.project === 'dlicence' ? 'D Licence' : 'D BOT') +
+    ' · ' + (p.role === 'device' ? 'اعلان · ••' + p.suffix : 'بررسی') + ' · ' + p.host]);
+  const select = dropdown(options, session.profile_id);
+  select.setAttribute('aria-label', 'پروژهٔ فعال');
+  select.addEventListener('change', () => { select.disabled = true; void selectProject(select.value); });
+  replace(projects, [field('پروژهٔ فعال', select),
+    button('افزودن پروژه / دستگاه', () => { adding = true; selected = null; detailData = null; render(true); })]);
+}
+
 function login() {
   const token = node('input', {id:'panel-token', type:'password', dir:'ltr', autocomplete:'off',
     spellcheck:'false', autocapitalize:'none', maxlength:'400', required:''});
   const errors = node('p', {role:'alert'});
-  const submit = node('button', {type:'submit', class:'primary'}, 'اتصال به D BOT');
+  const submit = node('button', {type:'submit', class:'primary'}, 'اتصال به پنل');
   const form = node('form', {class:'card stack'}, node('h2', null, 'اتصال به وب‌پنل'),
-    node('p', {class:'muted'}, 'در وب‌پنل، به «روش‌های پرداخت ← اتصال اپ مدیریت رسید» بروید و توکن بسازید.'),
+    node('p', {class:'muted'}, 'در وب‌پنل D BOT یا پروژهٔ سازگار، توکن اتصال اپ مدیریت رسید بسازید.'),
     field('توکن وب‌پنل', token), submit, errors);
   form.addEventListener('submit', async e => {
     e.preventDefault();
@@ -179,20 +206,24 @@ function login() {
       await native('pair', {panel_token:token.value.trim()});
       token.value = '';
       session = await native('session');
+      adding = false; selected = null; detailData = null; current = 'today'; filter = ''; search = ''; pageOffset = 0;
       render(true);
     } catch (error) { errors.textContent = error.message; }
     finally { submit.disabled = false; }
   });
-  replace(content, [node('div', {class:'stack'}, form, button('نمایش اطلاعات نمونه', demoStart))]);
+  replace(content, [node('div', {class:'stack'}, form, adding ? button('بازگشت', () => {adding = false; render(true);}) : button('نمایش اطلاعات نمونه', demoStart))]);
 }
 
-async function device() {
-  session = await native('session');
+async function device(version) {
+  const refreshed = await native('session');
+  if (version !== rendering) return;
+  session = refreshed;
   const account = session.account || {};
   replace(content, [node('div', {class:'stack'},
     message('گوشی دریافت اعلان'),
     node('div', {class:'card stack'}, node('h2', null, 'حساب متصل'), ltr('••' + (account.suffix || '----')),
       node('p', {class:'muted'}, 'فرستنده: ', account.title || '—'),
+      account.sms_title ? node('p', {class:'muted'}, 'فرستندهٔ پیامک: ', account.sms_title) : null,
       node('p', null, 'صف رمزگذاری‌شده: ', ltr(session.queued), ' اعلان'),
       session.syncNotice ? node('p', {role:'alert'}, session.syncNotice + ' اعلان‌های ارسال‌نشده در صف می‌مانند.') : null,
       session.warning ? node('p', {role:'alert'}, 'برخی اعلان‌ها نیازمند بررسی هستند.') : null),
@@ -205,7 +236,7 @@ async function disconnect() {
   if (session.role === 'device' && session.queued && !window.confirm('با قطع اتصال، اعلان‌های ارسال‌نشده پاک می‌شوند. ادامه می‌دهید؟')) return;
   try {
     await native('disconnect');
-    session = {connected: false}; selected = null; current = 'today';
+    session = await native('session'); selected = null; detailData = null; current = 'today'; adding = false; filter = ''; search = ''; pageOffset = 0;
     render(true);
   } catch (e) { showError(e); }
 }
@@ -227,19 +258,19 @@ function dropdown(values, initial) {
 
 async function list(version) {
   const today = current === 'today', requested = await api('orders', {
-    today, status:filter, id:Number(search), offset:pageOffset
+    today, status:filter, id:search, offset:pageOffset
   });
   if (version !== rendering) return;
   const items = requested.items || [];
-  const filters = dropdown([['','همهٔ وضعیت‌ها']].concat(Object.keys(labels).map(k => [k, labels[k]])), filter);
+  const filters = dropdown([['','همهٔ وضعیت‌ها']].concat(Object.keys(labels).filter(k=>k!=='rejected'||session.project==='dlicence').map(k => [k, labels[k]])), filter);
   filters.addEventListener('change', () => { filter = filters.value; pageOffset = 0; render(); });
-  const input = node('input',{inputmode:'numeric',type:'search',dir:'ltr','aria-label':'شماره سفارش',placeholder:'#1042'});
+  const input = node('input',{inputmode:session.project === 'dlicence' ? 'text' : 'numeric',type:'search',dir:'ltr','aria-label':'شماره سفارش',placeholder:'#1042'});
   input.value = search;
   const submit = node('button', {type:'submit'}, 'جست‌وجو');
   const form = node('form',{class:'search'},input,submit);
   form.addEventListener('submit', e => {
     e.preventDefault();
-    search = normalizedDigits(input.value).replace(/[^0-9]/g,'').slice(0,10);
+    search = normalizedDigits(input.value).replace(session.project === 'dlicence' ? /[^A-Za-z0-9_-]/g : /[^0-9]/g,'').slice(0,64);
     pageOffset = 0; render();
   });
   const overview = today ? node('div', {class:'metrics'},
@@ -292,10 +323,20 @@ async function showDetails(version) {
     trigger.disabled = true;
     try {
       await api('approve', {id:item.id, snapshot:item.approval_snapshot, amount:item.amount});
-      announce.textContent = 'تأیید در D BOT ثبت شد.';
+      announce.textContent = 'تأیید در پروژهٔ فعال ثبت شد.';
       await render();
     } catch (error) { trigger.disabled = false; showError(error); }
   }, 'primary') : null;
+  const reject = session.project === 'dlicence' && item.approval_snapshot ? button('رد رسید', async e => {
+    if (!window.confirm('رسید سفارش #' + item.id + ' رد شود؟')) return;
+    const trigger = e.currentTarget;
+    trigger.disabled = true;
+    try {
+      await api('reject', {id:item.id, snapshot:item.approval_snapshot, amount:item.amount});
+      announce.textContent = 'رد رسید در پروژهٔ فعال ثبت شد.';
+      await render();
+    } catch (error) { trigger.disabled = false; showError(error); }
+  }, 'warn') : null;
   const statusNote = item.status === 'confirmed' && item.buyer_notified === false
     ? 'پرداخت تأیید شده است. ارسال پیام به خریدار هنوز ثبت نشده است.'
     : {
@@ -314,13 +355,13 @@ async function showDetails(version) {
       ['زمان دریافت اعلان',ltr(signal && signal.received)]]),
     message('عکس رسید و اعلان، واریز قطعی را ثابت نمی‌کنند. پیش از تأیید، گردش حساب را بررسی کنید.'),
     node('div',{class:'card stack'},node('h3',null,'علت وضعیت'),node('p',{class:'muted'},reasons[item.reason] || 'در انتظار بررسی')),
-    button('رسید مشکل دارد',() => {
+    session.project === 'dlicence' ? null : button('رسید مشکل دارد',() => {
       issueError.textContent = ''; document.getElementById('reason').value = ''; dialog.showModal();
     },'warn'),
-    approve, statusNote ? message(statusNote) : null,
+    approve, reject, statusNote ? message(statusNote) : null,
     item.status === 'delivering' ? button('به‌روزرسانی وضعیت', () => render()) : null,
-    openButton,
-    !item.bot_link && !demo ? node('p',{class:'muted mini'},'پس از ثبت پرونده و تنظیم ربات، لینک بررسی در دسترس است.') : null)]);
+    session.project === 'dlicence' ? null : openButton,
+    session.project !== 'dlicence' && !item.bot_link && !demo ? node('p',{class:'muted mini'},'پس از ثبت پرونده و تنظیم ربات، لینک بررسی در دسترس است.') : null)]);
   if (item.approval_state === 'queued' || item.approval_state === 'running') {
     window.setTimeout(() => { if (rendering === version && selected === item.id) void render(); }, 5000);
   }
@@ -342,10 +383,14 @@ async function settings(version) {
   const result = await api('accounts');
   if (version !== rendering) return;
   const forms = result.items.map(account => {
+    if (!demo && session.project === 'dlicence') {
+      return node('section',{class:'card stack'},node('h2',null,'حساب ',ltr('••'+account.suffix)),
+        message('تنظیم منابع بانکی و تأیید خودکار در وب‌پنل این پروژه انجام می‌شود.'));
+    }
     const definitions = [
       ['manual','دستی','بررسی همه رسیدها به‌صورت دستی'],
       ['suggest','پیشنهاد تطبیق','نتیجه برای بررسی نمایش داده می‌شود.'],
-      ['auto','خودکار آزمایشی','ثبت فرمان شبیه‌سازی با قواعد حساب.']
+      ['auto',demo ? 'خودکار آزمایشی' : account.live_auto ? 'خودکار' : 'خودکار (نیازمند مجوز وب‌پنل)',demo ? 'ثبت فرمان آزمایشی' : account.live_auto ? 'فقط با تطبیق یکتای شواهد بانکی معتبر' : 'در حالت زنده باید در وب‌پنل صریحاً فعال شود.']
     ];
     const modes = node('fieldset',null,node('legend',{class:'sr'},'روش تطبیق حساب'),
       definitions.map(([mode,label,help]) => {
@@ -367,7 +412,7 @@ async function settings(version) {
     const note = node('p',{role:'status',class:'muted mini'});
     const form = node('form',{class:'stack'},node('h2',null,'حساب ',ltr('••'+account.suffix)),modes,
       node('div',{class:'card stack'},field('مهلت انتظار اعلان (دقیقه)',wait),field('بازهٔ تطبیق زمان (ثانیه)',range),
-        field('سقف مبلغ آزمایشی (تومان)',ceiling),node('label',{class:'choice'},pause,'توقف فوری تطبیق خودکار')),
+        field('سقف مبلغ (تومان)',ceiling),node('label',{class:'choice'},pause,'توقف فوری تطبیق خودکار')),
       save,note);
     form.addEventListener('submit', async e => {
       e.preventDefault(); save.disabled = true;
@@ -381,7 +426,7 @@ async function settings(version) {
     });
     return form;
   });
-  replace(content,[node('div',{class:'stack'},message('تطبیق خودکار اعلان‌ها در حالت شبیه‌سازی است.'),forms,
+  replace(content,[node('div',{class:'stack'},message('تأیید خودکار واقعی پیش‌فرض خاموش است؛ تنظیم منبع بانکی، کارت اختصاصی و فعال‌سازی فقط در وب‌پنل.'),forms,
     forms.length ? null : node('div',{class:'card muted'},'حساب قابل مشاهده‌ای تعریف نشده است.'),
     session.preview ? null : button(demo ? 'خروج از نمایش نمونه' : 'قطع اتصال این دستگاه',() => {
       if (demo) { demo = false; render(true); }
@@ -391,15 +436,16 @@ async function settings(version) {
 
 async function render(focus) {
   const version = ++rendering;
-  title.textContent = selected ? 'جزئیات رسید' : !demo && !session.connected ? 'مدیریت رسید'
+  title.textContent = selected ? 'جزئیات رسید' : !demo && (!session.connected || adding) ? 'مدیریت رسید'
     : session.role === 'device' && !demo ? 'گوشی دریافت اعلان' : headings[current];
   islands();
+  projectBar();
   content.setAttribute('aria-busy','true');
   try {
-    if (!demo && !session.connected) login();
+    if (!demo && (!session.connected || adding)) login();
     else {
       replace(content,[node('p',{class:'card',role:'status'},'در حال دریافت اطلاعات…')]);
-      if (!demo && session.role === 'device') await device();
+      if (!demo && session.role === 'device') await device(version);
       else if (selected) await showDetails(version);
       else if (current === 'settings') await settings(version);
       else await list(version);

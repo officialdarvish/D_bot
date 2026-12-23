@@ -51,3 +51,7 @@ dialog::backdrop{background:#010710c7}dialog form{display:grid;gap:.55rem}
 @media(min-width:540px){main{padding:1.25rem 1.65rem}header{padding-inline:max(1rem,calc((100vw - 704px)/2))}}
 @media(max-width:350px){main{padding:.65rem}.pair{gap:.35rem}.card{padding:.65rem}#islands button{font-size:.76rem}}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+
+#projects{width:100%;max-width:760px;margin:0 auto;padding:.75rem 1rem 0;grid-template-columns:minmax(0,1fr)}
+#projects select{min-width:0;max-width:100%;text-overflow:ellipsis}
+.rejected{color:var(--red)}

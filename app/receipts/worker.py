@@ -7,7 +7,8 @@ from sqlalchemy import and_, delete, or_, select
 from app.core.config import settings
 from app.database.models import Order, PaymentCard
 from app.database.session import SessionLocal
-from .license_client import status as license_status
+from .license_client import scope_for, status as license_status
+from .automatic import enqueue_live
 from .imaging import get_receipt_image, recognize
 from .matching import KEEP, consume_simulated_commands, lock_account, now_utc, observe, reconcile, record_extraction
 from .models import ReceiptAccount, ReceiptCommand, ReceiptObservation, ReceiptPairing, ReceiptSignal
@@ -85,11 +86,17 @@ async def tick():
                     record_extraction(item, extracted)
 
     for card_id in accounts:
+        scope = scope_for(await license_status()) if settings.RECEIPTS_ENABLED else None
+        if settings.RECEIPTS_ENABLED and not scope:
+            return
         async with SessionLocal.begin() as session:
             account = await lock_account(session, card_id)
             if account:
                 await reconcile(session, account, now_utc())
-                await consume_simulated_commands(session, account, now_utc())
+                if settings.RECEIPTS_ENABLED:
+                    await enqueue_live(session, account, scope)
+                else:
+                    await consume_simulated_commands(session, account, now_utc())
 
 async def run():
     while True:

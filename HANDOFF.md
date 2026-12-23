@@ -19,3 +19,7 @@
 - در اپ اصلی و پنل، صدور، فعال‌سازی، تمدید، انقضا، تعلیق و رفع آن، ابطال، اتصال مجدد و تغییر هویت را مقایسه کنید. دو نصب با یک کد، شناسه و امضای نامعتبر، بازپخش، تغییر وضعیت حین کار و قطع سرویس را هم بررسی کنید.
 - در tests/test_receipts_lab.py سناریوهای تفکیک دستگاه، تعویض مجوز، خطاهای HTTP، timeout، رسید تکراری و ارقام فارسی قرار دارد. tests/test_receipt_ocr_visual.py با RECEIPTS_OCR_CHROMIUM برابر مسیر Chromium، Playwright، فونت‌ها و Tesseract شش نمونهٔ ساختگی تولید می‌کند. مقادیر مبهم باید دستی بمانند.
 - پیش‌نمایش آفلاین مدرک اتصال نیست. تحویل بانکی خودکار به منبع مستقل تأیید بانک و تصمیم صریح مالک نیاز دارد.
+
+## Build 12 | Receipt connection / bank signal policy
+
+Same D Licence entitlement; opt-in automatic banking match is off by default. Android source supports isolated profiles and per-profile encrypted queues; private compatible panel orders may have string IDs. One explicitly allowlisted bank mobile notification or bank SMS is enough only with exact unique transaction reference, amount, card and time; local atomic permanent claim protects delivery. Shared-card automation unsupported. No signed APK, production tests or deployment. Owner performs acceptance tests.
