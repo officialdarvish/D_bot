@@ -33,7 +33,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/officialdarvish/D_bot/main/i
 
 اگر مستقیماً از سورس و بدون Docker اجرا می‌کنی، ابتدا [خروجی وب‌پنل را بساز و بررسی کن](docs/FRONTEND_RELEASE.md). خروجی رسمی ریلیز با نسخهٔ همان سورس ساخته و اعتبارسنجی می‌شود.
 
-📚 [راه‌اندازی و به‌روزرسانی](docs/WEB_SETUP_UPDATE_STATUS_FA.md) · [NX Panel](docs/NX_PANEL_FA.md) · [Rebecca](docs/REBECCA_PANEL_FA.md)
+📚 [راه‌اندازی و به‌روزرسانی](docs/WEB_SETUP_UPDATE_STATUS_FA.md) · [NX Panel](docs/NX_PANEL_FA.md) · [Rebecca](docs/REBECCA_PANEL_FA.md) · [لایسنس و اپ مدیریت رسید](docs/LICENCE-FA.md)
 
 ## 💬 تلگرام
 

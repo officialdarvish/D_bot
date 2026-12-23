@@ -90,6 +90,8 @@ const EN_FA: Record<string, string> = {
   'Categories': 'دسته‌بندی‌ها',
   'Backup & Restore': 'بکاپ و بازیابی',
   'Custom': 'سفارشی‌سازی',
+  'Licence': 'لایسنس',
+  'Activate and manage the official receipts app licence.': 'فعال‌سازی و مدیریت لایسنس رسمی اپ رسید.',
   'Settings': 'تنظیمات',
   'Create and manage the service categories visible inside the bot.': 'دسته‌بندی سرویس‌هایی را که داخل ربات نمایش داده می‌شوند ایجاد و مدیریت کنید.',
   'Configure the trial account users can receive from the Telegram bot.': 'اکانت تستی را که کاربران از ربات تلگرام دریافت می‌کنند تنظیم کنید.',

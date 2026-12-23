@@ -15,6 +15,20 @@ tools="$ANDROID_BUILD_TOOLS"
 project="$src/src/main"
 mkdir -p "$tmp/res" "$tmp/classes" "$tmp/dex" "$(dirname "$dest")"
 manifest="$project/AndroidManifest.xml"
+# Keep the minimum API used by D8 and the Android manifest in lockstep.
+# This app deliberately uses Java/DEX and no ABI-specific libraries.
+read -r min_api target_api version_code version_name < <(python3 - "$manifest" <<'PY_SDK'
+import sys
+import xml.etree.ElementTree as ET
+manifest = ET.parse(sys.argv[1]).getroot()
+sdk = manifest.find("uses-sdk")
+ns = "{http://schemas.android.com/apk/res/android}"
+minimum, target = int(sdk.attrib[ns+"minSdkVersion"]), int(sdk.attrib[ns+"targetSdkVersion"])
+if minimum != 26 or target < minimum:
+    raise SystemExit("Unexpected Android compatibility contract")
+print(minimum, target, manifest.attrib[ns+"versionCode"], manifest.attrib[ns+"versionName"])
+PY_SDK
+)
 case "$mode" in
   preview)
     # No INTERNET permission, no background services, separate application ID.
@@ -38,7 +52,8 @@ case "$mode" in
     [[ "$previous" =~ ^[0-9a-f]{64}$ ]] || exit 3
     previous_info="$("$tools/aapt" dump badging "$DBOT_PREVIOUS_APK")"
     [[ "$previous_info" == "package: name='ir.dbot.receipts' versionCode='2' versionName='0.2.0'"* ||
-       "$previous_info" == "package: name='ir.dbot.receipts' versionCode='3' versionName='0.3.0'"* ]] || exit 3
+       "$previous_info" == "package: name='ir.dbot.receipts' versionCode='3' versionName='0.3.0'"* ||
+       "$previous_info" == "package: name='ir.dbot.receipts' versionCode='4' versionName='0.3.1'"* ]] || exit 3
     signing=(--ks "$DBOT_RELEASE_KEYSTORE" --ks-key-alias "$DBOT_RELEASE_ALIAS" --ks-pass env:DBOT_RELEASE_PASS)
     if [[ -n "${DBOT_RELEASE_KEY_PASS:-}" ]]; then signing+=(--key-pass env:DBOT_RELEASE_KEY_PASS); fi
     ;;
@@ -51,8 +66,8 @@ esac
 mapfile -t sources < <(find "$project/java" -name '*.java' -print | sort)
 java -jar "$ECJ_JAR" -1.8 -proc:none -bootclasspath "$ANDROID_PLATFORM_JAR" -d "$tmp/classes" "${sources[@]}"
 (cd "$tmp/classes" && zip -rq "$tmp/classes.jar" .)
-"$tools/d8" --min-api 26 --lib "$ANDROID_PLATFORM_JAR" --output "$tmp/dex" "$tmp/classes.jar"
-(cd "$tmp/dex" && zip -q "$tmp/raw.apk" classes.dex)
+"$tools/d8" --min-api "$min_api" --lib "$ANDROID_PLATFORM_JAR" --output "$tmp/dex" "$tmp/classes.jar"
+(cd "$tmp/dex" && zip -q "$tmp/raw.apk" classes*.dex)
 "$tools/zipalign" -f -p 4 "$tmp/raw.apk" "$tmp/aligned.apk"
 if [[ "$mode" == unsigned ]]; then
   mv "$tmp/aligned.apk" "$tmp/result.apk"
@@ -65,5 +80,17 @@ else
   fi
 fi
 "$tools/zipalign" -c -p 4 "$tmp/result.apk"
+# Fail before delivering an APK if packaging ever introduces native code.
+python3 "$src/verify-universal-apk.py" "$tmp/result.apk"
+badging="$("$tools/aapt" dump badging "$tmp/result.apk")"
+expected_package="ir.dbot.receipts"
+if [[ "$mode" == preview ]]; then expected_package+=".preview"; fi
+grep -qF "package: name='$expected_package' versionCode='$version_code' versionName='$version_name'" <<<"$badging"
+grep -qFx "sdkVersion:'$min_api'" <<<"$badging"
+grep -qFx "targetSdkVersion:'$target_api'" <<<"$badging"
+if grep -q '^native-code:' <<<"$badging"; then
+  echo 'ABI-specific native code is not permitted.' >&2
+  exit 4
+fi
 mv "$tmp/result.apk" "$dest"
 sha256sum "$dest"

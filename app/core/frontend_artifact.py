@@ -22,7 +22,7 @@ SOURCE_DIRS = ('app', 'components', 'lib', 'public')
 SOURCE_FILES = ('package.json', 'package-lock.json', 'next.config.mjs',
                 'postcss.config.mjs', 'tailwind.config.ts', 'tsconfig.json')
 REQUIRED_OUTPUTS = ('index.html', 'login.html', 'admin.html',
-                    'admin/discounts.html', 'miniapp.html', 'admin-miniapp.html',
+                    'admin/discounts.html', 'admin/licence.html', 'miniapp.html', 'admin-miniapp.html',
                     'happ-launch.html', 'd-bot-logo.png',
                     'fonts/Vazirmatn-Regular.woff2')
 ERROR_DETAIL = ('Frontend export is missing, outdated or invalid. '

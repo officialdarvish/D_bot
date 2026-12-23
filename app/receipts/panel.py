@@ -16,12 +16,13 @@ from app.core.config import settings
 from app.database.models import PaymentCard
 from app.database.session import SessionLocal
 from .api import access_digest
-from .license_client import LicenseFailure, TEXT, activate, panel_domain, require_active, status
+from .license_client import LicenseFailure, TEXT, activate, issuer_url, panel_domain, require_active, status
 from .matching import lock_account, now_utc
 from .models import ReceiptAccount, ReceiptAutoPolicy, ReceiptCredential, ReceiptPairing
 from .parse import normalize
 
 router = APIRouter(prefix='/admin/api/v2/receipt-app', dependencies=[Depends(_auth_user)])
+licence_router = APIRouter(prefix='/admin/api/v2/licence', dependencies=[Depends(_auth_user)])
 TEN_MINUTES = timedelta(minutes=10)
 
 
@@ -98,6 +99,23 @@ async def activate_license(request: Request, code: str = Form()):
     except (OSError, KeyError, TypeError, ValueError) as exc:
         raise HTTPException(503, TEXT['unavailable']) from exc
     return no_store(license=result)
+
+
+@licence_router.get('')
+async def licence_config():
+    try:
+        issuer = issuer_url()
+    except LicenseFailure:
+        issuer = None
+    return no_store(license=await status(), live_enabled=settings.RECEIPTS_ENABLED,
+                    issuer=issuer, purchase_url='https://t.me/officialdarvish_bot')
+
+
+@licence_router.post('/activate')
+async def licence_activate(request: Request, code: str = Form(max_length=60)):
+    # Alias keeps the old panel/receipt route intact and shares the same auth,
+    # HTTPS host proof and Ed25519 verification. No independent trust path.
+    return await activate_license(request, code)
 
 
 @router.post('/tokens')

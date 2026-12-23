@@ -245,9 +245,11 @@ app.include_router(miniapp_panels_router)
 from app.api.miniapp_payments import router as miniapp_payments_router
 app.include_router(miniapp_payments_router)
 
+from app.receipts.panel import licence_router, router as receipts_panel_router
+app.include_router(licence_router)
+
 if settings.receipts_enabled:
     from app.receipts.api import api as receipts_api
-    from app.receipts.panel import router as receipts_panel_router
     app.mount('/api/receipts/v1', receipts_api)
     app.include_router(receipts_panel_router)
     if settings.RECEIPTS_ENABLED:

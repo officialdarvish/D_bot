@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "version": "1.5.0",
-  "build": 15,
+  "build": 16,
   "channel": "main",
   "notes": {
-    "en": "Sanaei 3x-ui 3.13 JSON API compatibility, node application confirmation and guarded manual review of uncertain orders; retain legacy API support. Fix Python 3.11 backup test syntax.",
-    "fa": "سازگاری API سنایی ۳.۱۳.۰ و نسخه‌های قبلی، کنترل اعمال تغییر روی نودها و بررسی دستی سفارش‌های نامشخص؛ رفع ناسازگاری تست بکاپ با پایتون ۳.۱۱."
+    "en": "Dedicated Licence page with official issuer defaults and purchase link; universal Android receipt-app packaging and guarded unsigned CI artifact; repair Docker frontend staging.",
+    "fa": "بخش Licence مستقل با اتصال پیش‌فرض به سرویس رسمی و لینک خرید؛ بسته‌بندی یونیورسال اپ مدیریت رسید اندروید و ساخت آزمون APK بدون امضا؛ رفع مسیر ساخت Docker."
   }
 }

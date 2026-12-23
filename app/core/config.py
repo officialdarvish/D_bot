@@ -1,5 +1,13 @@
 from functools import lru_cache
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Operator-provided PUBLIC issuer key from the verified li.botgiftshop.ir
+# installation. Never embed the private issuer signing key. Managed issuer
+# upgrades preserve its existing .env; operators can explicitly replace the
+# public pin after an authorized key rotation.
+OFFICIAL_RECEIPTS_ISSUER = "https://li.botgiftshop.ir"
+OFFICIAL_RECEIPTS_PUBLIC_KEY = "OaPRr3Ym9bsZ7pnmd86ZOchQYACPCwuSTnFdg3GlwIM"
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file='.env', env_file_encoding='utf-8', extra='ignore')
@@ -17,9 +25,11 @@ class Settings(BaseSettings):
     JWT_SECRET: str = ''
     DEFAULT_CHANNEL_URL: str = 'https://t.me/example'
     TZ: str = 'Asia/Tehran'
-    RECEIPTS_ENABLED: bool = False
-    RECEIPTS_LICENSE_URL: str = ''
-    RECEIPTS_LICENSE_PUBLIC_KEY: str = ''
+    # Enable the official license gate, not an entitlement. The receipt API
+    # still requires a fresh, signed, bound active license.
+    RECEIPTS_ENABLED: bool = True
+    RECEIPTS_LICENSE_URL: str = OFFICIAL_RECEIPTS_ISSUER
+    RECEIPTS_LICENSE_PUBLIC_KEY: str = OFFICIAL_RECEIPTS_PUBLIC_KEY
     RECEIPTS_BOT_USERNAME: str = ''
     RECEIPTS_TEST_ENABLED: bool = False
     RECEIPTS_TEST_BOT_USERNAME: str = ''
@@ -80,6 +90,29 @@ class Settings(BaseSettings):
     BACKUP_SIGNING_SECRET: str = ''
     DBOT_ALLOW_DOCKER_RESTART: bool = False
 
+
+    @model_validator(mode="after")
+    def select_receipts_mode(self):
+        # Historic dedicated simulation installations may only set TEST_ENABLED.
+        # Preserve their isolation; explicit live enable/disable remains authoritative.
+        if self.RECEIPTS_TEST_ENABLED and 'RECEIPTS_ENABLED' not in self.model_fields_set:
+            self.RECEIPTS_ENABLED = False
+        return self
+
+    @model_validator(mode="after")
+    def official_receipts_defaults(self):
+        # Older templates had both issuer fields blank. Supply the official pair
+        # only when BOTH are blank/missing or when the URL is the official issuer.
+        # A custom issuer never inherits the official key by mistake.
+        url = self.RECEIPTS_LICENSE_URL.strip()
+        key = self.RECEIPTS_LICENSE_PUBLIC_KEY.strip()
+        if not url:
+            self.RECEIPTS_LICENSE_URL = OFFICIAL_RECEIPTS_ISSUER
+        if not key and self.RECEIPTS_LICENSE_URL.rstrip('/') == OFFICIAL_RECEIPTS_ISSUER:
+            self.RECEIPTS_LICENSE_PUBLIC_KEY = OFFICIAL_RECEIPTS_PUBLIC_KEY
+        if self.RECEIPTS_LICENSE_URL.rstrip('/') != OFFICIAL_RECEIPTS_ISSUER and 'RECEIPTS_LICENSE_PUBLIC_KEY' not in self.model_fields_set:
+            self.RECEIPTS_LICENSE_PUBLIC_KEY = ''
+        return self
 
     @property
     def receipts_enabled(self) -> bool:

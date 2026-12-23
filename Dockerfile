@@ -44,10 +44,10 @@ FROM runtime-base AS frontend-artifact
 WORKDIR /artifact-source
 COPY VERSION update.json ./
 COPY frontend ./frontend
-COPY app/core/frontend_artifact.py /tmp/frontend_artifact.py
+COPY app/core/frontend_artifact.py ./app/core/frontend_artifact.py
 COPY --from=frontend-build /frontend/out ./frontend_out
-RUN python /tmp/frontend_artifact.py stamp --root /artifact-source \
-    && python /tmp/frontend_artifact.py verify --root /artifact-source
+RUN python app/core/frontend_artifact.py stamp --root /artifact-source \
+    && python app/core/frontend_artifact.py verify --root /artifact-source
 
 # Optional archive/local-file route; BuildKit skips it for the default image source.
 FROM runtime-base AS xray-archive

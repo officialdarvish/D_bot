@@ -3,6 +3,7 @@ import {DiscountHistory} from '@/components/discount-history';
 import {RevenueExport} from '@/components/revenue-export';
 import {PaymentMethods} from '@/components/payment-methods';
 import {ModuleSettings} from '@/components/module-settings';
+import {LicenceSection} from '@/components/licence-section';
 import { SessionTimeoutSettings, type WebSessionTimeout } from '@/components/session-timeout-settings';
 import {SystemUpdate} from '@/components/system-update';
 import { ResellerActivityCard } from '@/components/reseller-activity-card';
@@ -106,6 +107,7 @@ type SectionKey =
   | 'backup'
   | 'custom'
   | 'miniapp'
+  | 'licence'
   | 'settings';
 
 type DashboardApi = {
@@ -228,7 +230,7 @@ const navGroups: { label: string; items: { key: SectionKey; title: string; href:
     ]
   },
   { label: 'Users', items: [{ key: 'users', title: 'Users', href: '/admin/users', icon: Users }, { key: 'resellers', title: 'Resellers', href: '/admin/resellers', icon: UserCog }] },
-  { label: 'System', items: [{ key: 'servers', title: 'Servers', href: '/admin/servers', icon: Server }, { key: 'connection', title: 'Connection', href: '/admin/connection', icon: Wifi }, { key: 'backup', title: 'Backup & Restore', href: '/admin/backup', icon: Archive }, { key: 'custom', title: 'Custom', href: '/admin/custom', icon: Bot }, { key: 'settings', title: 'Settings', href: '/admin/settings', icon: Settings }] }
+  { label: 'System', items: [{ key: 'servers', title: 'Servers', href: '/admin/servers', icon: Server }, { key: 'connection', title: 'Connection', href: '/admin/connection', icon: Wifi }, { key: 'backup', title: 'Backup & Restore', href: '/admin/backup', icon: Archive }, { key: 'custom', title: 'Custom', href: '/admin/custom', icon: Bot }, { key: 'licence', title: 'Licence', href: '/admin/licence', icon: KeyRound }, { key: 'settings', title: 'Settings', href: '/admin/settings', icon: Settings }] }
 ];
 
 function internalAdminPath(pathname: string): string {
@@ -253,6 +255,7 @@ const sectionTitles: Record<SectionKey, { title: string; subtitle: string }> = {
   backup: { title: 'Backup & Restore', subtitle: 'Configure website and bot backups, test Telegram delivery, and restore local backup files safely.' },
   custom: { title: 'Custom', subtitle: 'Customize Telegram bot messages and Mini App texts, buttons and settings.' },
   miniapp: { title: 'MINI APP', subtitle: '' },
+  licence: { title: 'Licence', subtitle: 'Activate and manage the official receipts app licence.' },
   settings: { title: 'Settings', subtitle: 'Website access, installation tools and reset controls.' }
 };
 
@@ -610,6 +613,7 @@ function SectionRenderer(props: { features?: Record<string, boolean>; featuresEr
     case 'resellers': return <ResellersSection {...props} />;
     case 'custom': return <CustomSection reloadKey={props.reloadKey} setAuthRequired={props.setAuthRequired} show={props.show} />;
     case 'miniapp': return <MiniAppCustomization {...props} initialTab="settings" />;
+    case 'licence': return <LicenceSection reloadKey={props.reloadKey} setAuthRequired={props.setAuthRequired} />;
     case 'settings': return <SettingsSection {...props} />;
     case 'backup': return <BackupSection {...props} />;
     case 'service-types': return <ServiceTypesSection {...props} />;

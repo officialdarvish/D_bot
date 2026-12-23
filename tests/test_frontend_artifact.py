@@ -126,3 +126,25 @@ async def test_stale_frontend_blocks_assets_and_html_but_not_health_or_admin_aut
             assert 'Rebuild' in response.text
         assert (await client.get('/health')).status_code == 200
         assert (await client.get('/api/admin/service-types')).status_code == 401
+
+
+def test_docker_artifact_stage_script_runs_in_preserved_source_layout(tmp_path):
+    """Run the actual Docker staging commands on a fixture, without Docker."""
+    import re
+    import shutil
+    import sys
+    root = Path(__file__).resolve().parents[1]
+    project(tmp_path)
+    stage = (root / 'Dockerfile').read_text().split('AS frontend-artifact', 1)[1].split('FROM ', 1)[0]
+    copy = re.search(r'^COPY app/core/frontend_artifact\.py (.+)$', stage, re.M)
+    assert copy, 'Docker must copy the exact artifact helper'
+    relative = Path(copy.group(1))
+    assert not relative.is_absolute(), 'preserve source-relative helper layout'
+    helper = tmp_path / relative
+    helper.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(root / 'app/core/frontend_artifact.py', helper)
+    for command in ('stamp', 'verify'):
+        assert f'python {relative.as_posix()} {command} --root /artifact-source' in stage
+        subprocess.run([sys.executable, str(helper), command, '--root', str(tmp_path)],
+                       check=True, cwd=tmp_path)
+    validate(tmp_path, tmp_path / 'frontend_out')
