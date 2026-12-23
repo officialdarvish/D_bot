@@ -1670,6 +1670,41 @@ class PasarGuardService:
             raise RuntimeError('PasarGuard UUID rotation was not confirmed')
         if 'group_ids' in before and set(self._clean_ids(before['group_ids'])) != set(self._clean_ids(after.get('group_ids') or [])):
             raise RuntimeError('PasarGuard group membership changed during rotation')
+        # Native revocation must not change the customer's entitlement. Treat
+        # an incomplete mutation response as unverified, so the caller may
+        # retry a GET (but never repeat the mutation). Usage can increase while
+        # the customer is online; only a decrease is unexpected.
+        for key in ('data_limit', 'expire_duration', 'hwid_limit'):
+            if key in before:
+                try:
+                    preserved = key in after and int(before[key] or 0) == int(after[key] or 0)
+                except (TypeError, ValueError):
+                    preserved = False
+                if not preserved:
+                    raise RuntimeError(f'PasarGuard {key} was not preserved during rotation')
+        if 'expire' in before:
+            from app.services.panel_snapshot import parse_panel_expiry
+            try:
+                preserved = 'expire' in after and parse_panel_expiry(before['expire']) == parse_panel_expiry(after['expire'])
+            except (TypeError, ValueError, OverflowError, OSError):
+                preserved = False
+            if not preserved:
+                raise RuntimeError('PasarGuard expiry was not preserved during rotation')
+        if 'used_traffic' in before and before['used_traffic'] is not None:
+            try:
+                preserved = after.get('used_traffic') is not None and int(after['used_traffic']) >= int(before['used_traffic'])
+            except (TypeError, ValueError):
+                preserved = False
+            if not preserved:
+                raise RuntimeError('PasarGuard traffic usage decreased or is unavailable after rotation')
+        # Administrative disablement must not change; active/limited/expired
+        # status may naturally change with new traffic or elapsed time.
+        for key in ('disabled', 'is_disabled'):
+            if key in before and (key not in after or before[key] != after[key]):
+                raise RuntimeError('PasarGuard administrative status was not preserved during rotation')
+        if 'status' in before and (not after.get('status') or
+                (str(before['status']).lower() == 'disabled') != (str(after['status']).lower() == 'disabled')):
+            raise RuntimeError('PasarGuard administrative status was not preserved during rotation')
         credential = (new_proxy.get('vless') or {}).get('id') or (new_proxy.get('vmess') or {}).get('id') or after.get('uuid')
         return {**after, 'sub_link': link, 'subscription_url': link, 'uuid': str(credential or '')}
 

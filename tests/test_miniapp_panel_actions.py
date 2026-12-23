@@ -147,6 +147,45 @@ def test_uncertain_revoke_adopts_rotated_url(controlled,monkeypatch):
  assert len(calls)==1
 
 
+@pytest.mark.parametrize('action',['revoke','hwid'])
+@pytest.mark.parametrize('changed',['data_limit','used_traffic','expire','missing_quota'])
+def test_uncertain_rotation_refuses_changed_entitlement(controlled,monkeypatch,action,changed):
+ f=controlled;state=f[3];calls=f[4]
+ async def rotate(*args,**kwargs):
+  state['proxy_settings']={'vless':{'id':'recovered-uuid'}}
+  state['subscription_url']='https://example.com/sub/recovered'
+  if changed=='missing_quota':del state['data_limit']
+  else:state[changed]={'data_limit':4*GB,'used_traffic':0,'expire':'2030-01-02T00:00:00+00:00'}[changed]
+  calls.append(('revoke',{}))
+  raise TimeoutError('ack lost')
+ monkeypatch.setattr(PasarGuardService,'revoke_subscription',rotate)
+ key=str(uuid.uuid4());assert send(f,action,key).json()['status']=='review'
+ assert send(f,action,key).json()['status']=='review'
+ assert [kind for kind,_ in calls].count('revoke')==1
+ assert [kind for kind,_ in calls].count('hwid')==(1 if action=='hwid' else 0)
+
+
+@pytest.mark.parametrize('bad_quota',[False,True])
+def test_preexisting_rotation_operation_can_resume_safely(controlled,monkeypatch,bad_quota):
+ f=controlled;state=f[3];calls=f[4]
+ async def rotate(*args,**kwargs):
+  state['proxy_settings']={'vless':{'id':'recovered-legacy-uuid'}}
+  state['subscription_url']='https://example.com/sub/recovered-legacy'
+  if bad_quota:state['data_limit']=4*GB
+  calls.append(('revoke',{}))
+  raise TimeoutError('ack lost')
+ monkeypatch.setattr(PasarGuardService,'revoke_subscription',rotate)
+ key=str(uuid.uuid4());assert send(f,'revoke',key).json()['status']=='review'
+ async def legacy_snapshot():
+  async with f[1]() as session:
+   op=await session.scalar(select(MiniAppOperation).where(MiniAppOperation.key==key))
+   result=deepcopy(op.result);result['target'].pop('before_entitlement')
+   op.result=result;await session.commit()
+ asyncio.run(legacy_snapshot())
+ assert send(f,'revoke',key).json()['status']==('review' if bad_quota else 'done')
+ assert [kind for kind,_ in calls].count('revoke')==1
+
+
 def test_payg_delete_preserves_last_usage_checkpoint(controlled):
  f=controlled;assert send(f,'delete').json()['status']=='done'
  async def get():

@@ -32,21 +32,28 @@ class DashboardSalesReportFactoryResetTests(unittest.TestCase):
         self.assertTrue(pdf.startswith(b'%PDF-'))
         self.assertGreater(len(pdf), 2000)
 
-    def test_dashboard_ui_requested_changes_present(self) -> None:
+    def test_dashboard_ui_uses_persisted_cycle_and_safe_reset_controls(self) -> None:
+        # Actual API confirmation/revenue history is tested through TestClient
+        # in test_dashboard_routes.py. Check the current UI wiring (not old casing).
         src = (ROOT/'frontend/components/admin-dashboard.tsx').read_text(encoding='utf-8')
         self.assertNotIn('RecentActivities', src)
         self.assertIn('index % 3 === 0', src)
+        self.assertIn('data.revenue_cycle?.start', src)
         self.assertIn('Reset Display', src)
         self.assertIn('Send Sales Report Now', src)
-        self.assertIn('Factory Reset', src)
-        self.assertIn("daysAgoIso(29)", src)
+        self.assertIn("typed !== 'FACTORY RESET'", src)
+        self.assertIn("submitForm('/admin/settings/factory-reset', { confirm: 'FACTORY RESET' })", src)
 
     def test_scroll_fixes_and_plans_sidebar_behavior_present(self) -> None:
         css = (ROOT/'frontend/app/globals.css').read_text(encoding='utf-8')
-        self.assertIn('.shell.section-plans .sidebar', css)
-        self.assertIn('position:relative!important', css)
-        self.assertIn('overflow-y:visible!important', css)
-        self.assertIn('overscroll-behavior-y:auto', css)
+        # After the fixed sidebar redesign all pages (including Plans) share
+        # one viewport-fixed rail, independently scrollable navigation and a
+        # horizontally scrollable table that does not trap vertical scrolling.
+        self.assertRegex(css, r'\.shell > \.sidebar\s*\{\s*position:\s*fixed\s*!important')
+        self.assertRegex(css, r'\.shell > \.main\s*\{[^}]*margin-left:\s*var\(--dbot-sidebar-rail\)')
+        self.assertRegex(css, r'\.shell > \.sidebar \.sidebar-nav\s*\{[^}]*overflow-y:\s*auto')
+        self.assertRegex(css, r'\.table-scroll\s*\{[^}]*overflow-x:\s*auto\s*!important[^}]*overscroll-behavior-y:\s*auto')
+        self.assertNotRegex(css, r'\.shell\.section-plans \.sidebar[^}]*position:\s*(?:relative|absolute)')
 
     def test_monthly_job_and_factory_reset_endpoints_present(self) -> None:
         main = (ROOT/'app/main.py').read_text(encoding='utf-8')

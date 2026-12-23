@@ -76,6 +76,11 @@ async def execute(pid,oid,body,user):
             target=dict(remote_id=rid,used=used,total=total,status=remote.get('status'),expires_at=remote.get('expire'),
                 before_link=api.subscription_link(remote),before_proxy=remote.get('proxy_settings') or {},
                 before_groups=remote.get('group_ids'),before_uuid=remote.get('uuid'),volume_mode=volume_mode,allocation=allocation)
+            if body.action in {'revoke','hwid'}:
+                # A lost acknowledgement must not allow the same-key retry to
+                # adopt a rotated link if the upstream panel changed the plan.
+                target['before_entitlement']={key:remote[key] for key in
+                    ('data_limit','used_traffic','expire','expire_duration','hwid_limit','status','disabled','is_disabled') if key in remote}
             if body.action in {'renew','add_volume'}:
                 if total<=0:raise HTTPException(409,'کانفیگ نامحدود نیازی به افزایش حجم ندارد.')
                 added=body.volume*GB;target['total']=total+added
@@ -152,6 +157,14 @@ async def execute(pid,oid,body,user):
                 if body.action in {'revoke','hwid'}:
                     before=dict(id=rid,subscription_url=target['before_link'],proxy_settings=target.get('before_proxy') or {},uuid=target.get('before_uuid'))
                     if target.get('before_groups') is not None:before['group_ids']=target['before_groups']
+                    entitlement=target.get('before_entitlement')
+                    if entitlement is None:
+                        # Prior builds already persisted these four values for
+                        # rotation. Preserve their original meaning on retry.
+                        entitlement={key:target[source] for key,source in (
+                            ('data_limit','total'),('used_traffic','used'),('expire','expires_at'),('status','status'))
+                            if source in target and (source!='status' or target[source] is not None)}
+                    before.update(entitlement)
                     api.verify_subscription_rotation(child,before,latest)
                 if body.action in {'renew','add_volume'} and int(latest.get('data_limit') or 0)!=target['total']:raise RuntimeError('quota not confirmed')
                 if body.action in {'renew','add_days'} and expiry(latest.get('expire'))!=expiry(target['expires_at']):raise RuntimeError('expiry not confirmed')

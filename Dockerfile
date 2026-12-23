@@ -39,6 +39,16 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends curl ca-certificates fonts-dejavu-core unzip ${RECEIPTS_OCR_PACKAGES} \
     && rm -rf /var/lib/apt/lists/*
 
+# Stamp only the fresh static export from this source and backend version.
+FROM runtime-base AS frontend-artifact
+WORKDIR /artifact-source
+COPY VERSION update.json ./
+COPY frontend ./frontend
+COPY app/core/frontend_artifact.py /tmp/frontend_artifact.py
+COPY --from=frontend-build /frontend/out ./frontend_out
+RUN python /tmp/frontend_artifact.py stamp --root /artifact-source \
+    && python /tmp/frontend_artifact.py verify --root /artifact-source
+
 # Optional archive/local-file route; BuildKit skips it for the default image source.
 FROM runtime-base AS xray-archive
 ARG XRAY_VERSION=26.9.9
@@ -68,6 +78,7 @@ COPY frontend/lib/miniapp-copy-catalog.json ./frontend/lib/miniapp-copy-catalog.
 COPY scripts ./scripts
 # Stop incomplete source deployments before an image with broken bot buttons is released.
 RUN python scripts/check_runtime_files.py
-COPY --from=frontend-build /frontend/out ./frontend_out
+COPY --from=frontend-artifact /artifact-source/frontend_out ./frontend_out
+RUN python -m app.core.frontend_artifact verify
 
 CMD ["python", "-m", "app.main"]

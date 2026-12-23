@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "version": "1.5.0",
-  "build": 13,
+  "build": 14,
   "channel": "main",
   "notes": {
-    "en": "Fix discount deletion: delete unused codes, archive referenced codes and retain order history; synchronized web and Telegram administration.",
-    "fa": "رفع مشکل حذف کد تخفیف؛ حذف کدهای استفاده‌نشده، آرشیو کدهای دارای سابقه و حفظ تاریخچه سفارش‌ها در پنل وب و ربات تلگرام."
+    "en": "Resolve legacy D BOT regression failures and restore consistent dashboard/report flows; validate provider and backup contracts, and gate releases on tested, freshly built source assets.",
+    "fa": "رفع خطاهای قدیمی D BOT، بهبود مسیر گزارش‌ها و پنل، اعتبارسنجی قرارداد پنل‌های فروش و بازیابی بکاپ و الزامی‌کردن تست و ساخت تازه پیش از انتشار."
   }
 }

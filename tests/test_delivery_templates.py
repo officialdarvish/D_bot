@@ -167,11 +167,24 @@ def test_saved_trial_text_is_used_before_delivery_and_reset_restores_default(edi
         bot=SimpleNamespace(send_photo=AsyncMock(),send_message=AsyncMock(),send_document=AsyncMock())
         from app.services import user_content
         monkeypatch.setattr(user_content,'background_bytes',AsyncMock(return_value=None))
-        monkeypatch.setattr(presenter,'make_qr_card',Mock(return_value='/tmp/dbot-test-no-real-qr.png'))
+        qr=Mock(return_value='/tmp/dbot-test-no-real-qr.png')
+        monkeypatch.setattr(presenter,'make_qr_card',qr)
         await presenter.send_service_info(bot,1,**values)
+        expected=caption
         if link:
             assert bot.send_photo.await_args.kwargs['caption']!=''
-        assert bot.send_message.await_args.args[1]==caption
+            if provider=='nx':
+                # NX imports must use the official format query parameter; the
+                # same copyable URL belongs in both the QR and customized text.
+                direct=LINK+'&format=v2ray'
+                expected=await presenter.build_delivery_caption(**{**values,'sub_link':direct})
+                expected+='\n\n📲 V2Ray / Base64'
+                assert qr.call_args.args[0]==direct
+                assert direct in plain_html(bot.send_message.await_args.args[1])
+            else:
+                assert qr.call_args.args[0]==link
+        assert bot.send_message.await_args.args[1]==expected
+        assert bot.send_message.await_args.kwargs['reply_markup'].inline_keyboard[-1][0].callback_data=='restart:start'
     asyncio.run(delivery())
     assert c.post('/admin/api/v2/custom-texts/reset',data={'key':entry['key']}).json()['ok']
     assert asyncio.run(presenter.build_delivery_caption(**values))==presenter.build_service_caption(**values)

@@ -8,6 +8,7 @@ from app.services.xui_service import XuiService
 from app.bot.handlers.admin import settings as menus
 from app.bot.service_presenter import build_service_caption
 from app.bot.config_delivery import plain_html
+from app.core.session_timeouts import WEB_SESSION_TIMEOUT, DEFAULT_SESSION_MINUTES
 
 
 @pytest.mark.asyncio
@@ -15,11 +16,12 @@ async def test_website_menu_displays_active_credentials_and_login_button(monkeyp
     url = 'https://site.example:8443/private-path/login'
     monkeypatch.setattr(menus, 'read_web_access', AsyncMock(return_value=SimpleNamespace(login_url=url,prefix='/private-path')))
     monkeypatch.setattr(menus, 'read_web_credentials', AsyncMock(return_value=SimpleNamespace(username='owner',password='A<&secret',password_available=True)))
-    monkeypatch.setattr(menus, 'get_setting_value', AsyncMock(side_effect=lambda key, default: default))
+    monkeypatch.setattr(menus, 'get_setting_value', AsyncMock(side_effect=lambda key, default='': '75' if key==WEB_SESSION_TIMEOUT else default))
     text = await menus._get_web_settings_text()
     assert url in text and '/private-path' in text
     assert '<code>owner</code>' in text
     assert '<code>A&lt;&amp;secret</code>' in text
+    assert '75 دقیقه' in text
     keyboard = await menus._website_kb()
     assert keyboard.inline_keyboard[0][0].url == url
 
@@ -28,8 +30,11 @@ async def test_website_menu_displays_active_credentials_and_login_button(monkeyp
 async def test_website_menu_hash_only_and_unconfigured_address(monkeypatch):
     monkeypatch.setattr(menus, 'read_web_access', AsyncMock(return_value=SimpleNamespace(login_url='http://SERVER_IP:8000/dbot/login',prefix='/dbot')))
     monkeypatch.setattr(menus, 'read_web_credentials', AsyncMock(return_value=SimpleNamespace(username='admin',password='',password_available=False)))
-    monkeypatch.setattr(menus, 'get_setting_value', AsyncMock(side_effect=lambda key, default: default))
-    assert 'تغییر Password' in await menus._get_web_settings_text()
+    monkeypatch.setattr(menus, 'get_setting_value', AsyncMock(side_effect=lambda key, default='': default))
+    text=await menus._get_web_settings_text()
+    assert 'تغییر Password' in text
+    assert f'{DEFAULT_SESSION_MINUTES} دقیقه' in text
+    assert '<code></code>' not in text
     assert all(button.url is None for row in (await menus._website_kb()).inline_keyboard for button in row)
 
 

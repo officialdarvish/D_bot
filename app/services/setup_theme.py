@@ -4,9 +4,13 @@ from html.parser import HTMLParser
 from pathlib import Path
 import re
 
+from app.core.frontend_artifact import runtime_error
+
 
 def panel_stylesheets(root: Path | None = None) -> str:
-    roots = [root] if root is not None else [Path(__file__).resolve().parents[2] / 'frontend_out', Path(__file__).resolve().parents[2] / 'frontend/out']
+    if root is None and runtime_error() is not None:
+        return ''
+    roots = [root] if root is not None else [Path(__file__).resolve().parents[2] / 'frontend_out']
     class Styles(HTMLParser):
         def __init__(self):
             super().__init__()

@@ -5763,3 +5763,14 @@ html.setup-embedded body::before, html.setup-embedded body::after { display: non
   .shell.section-discounts .modal-card:has(.field-expiry_mode) { scroll-padding-block:72px 124px; }
   .shell.section-discounts .modal-card:has(.field-expiry_mode) .form-actions { position:static; }
 }
+
+/* Download controls inherit the dashboard direction and keep the chart usable on narrow screens. */
+.revenue-export { display:flex; flex-wrap:wrap; align-items:flex-end; gap:10px; margin-block:8px 18px; }
+.revenue-export-dates { display:flex; flex-wrap:wrap; align-items:flex-end; gap:10px; min-width:0; }
+.revenue-export-dates label { display:grid; gap:5px; font-size:12px; color:var(--muted); min-width:0; }
+.revenue-export-dates input { min-width:0; max-width:100%; min-height:40px; padding:7px; color-scheme:dark; }
+@media (max-width:640px) {
+  .revenue-export, .revenue-export-dates { width:100%; }
+  .revenue-export-dates label { flex:1 1 125px; }
+  .revenue-export-dates .btn, .revenue-export > .btn { flex:1 1 100%; }
+}

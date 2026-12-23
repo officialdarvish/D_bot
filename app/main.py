@@ -103,6 +103,7 @@ class FreshCallbackOnlyMiddleware(BaseMiddleware):
         # These callbacks deliberately open a fresh main-menu message and should
         # never be blocked by the stale-message guard.
         'restart:start',
+        'report:home',  # Legacy persistent reports also open a fresh, gated menu.
         'rcmsg:', 'rcresolve:',  # Opaque case links are re-authorized by the receipt router.
         'rjoin:', 'paygwallet:review:', 'order:approve:', 'order:reject:', 'pending_receipts:',
         'wallet_topup:approve:', 'wallet_topup:reject:',

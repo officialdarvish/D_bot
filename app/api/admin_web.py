@@ -2670,14 +2670,19 @@ async def orders_report(request: Request, start_date: str | None = None, end_dat
 @router.get('/admin/orders-report/pdf')
 async def orders_report_pdf(request: Request, start_date: str | None = None, end_date: str | None = None, all: int = 0, _: str = Depends(_auth_user)):
     now = datetime.utcnow()
-    if all:
-        start_dt = datetime.strptime(start_date, '%Y-%m-%d') if start_date else datetime(1970, 1, 1)
-        end_dt = datetime.strptime(end_date, '%Y-%m-%d') + timedelta(days=1) if end_date else now + timedelta(days=1)
-        range_label = f'{start_dt.date().isoformat()} to {(end_dt-timedelta(days=1)).date().isoformat()}' if start_date or end_date else 'All sales from bot start'
-    else:
-        end_dt = datetime.strptime(end_date, '%Y-%m-%d') + timedelta(days=1) if end_date else now + timedelta(days=1)
-        start_dt = datetime.strptime(start_date, '%Y-%m-%d') if start_date else (now - timedelta(days=30))
-        range_label = f'{start_dt.date().isoformat()} to {(end_dt-timedelta(days=1)).date().isoformat()}'
+    try:
+        if all:
+            start_dt = datetime.strptime(start_date, '%Y-%m-%d') if start_date else datetime(1970, 1, 1)
+            end_dt = datetime.strptime(end_date, '%Y-%m-%d') + timedelta(days=1) if end_date else now + timedelta(days=1)
+            range_label = f'{start_dt.date().isoformat()} to {(end_dt-timedelta(days=1)).date().isoformat()}' if start_date or end_date else 'All sales from bot start'
+        else:
+            end_dt = datetime.strptime(end_date, '%Y-%m-%d') + timedelta(days=1) if end_date else now + timedelta(days=1)
+            start_dt = datetime.strptime(start_date, '%Y-%m-%d') if start_date else (now - timedelta(days=30))
+            range_label = f'{start_dt.date().isoformat()} to {(end_dt-timedelta(days=1)).date().isoformat()}'
+    except (ValueError, OverflowError) as exc:
+        raise HTTPException(400, 'Invalid report date. Use YYYY-MM-DD.') from exc
+    if start_dt >= end_dt:
+        raise HTTPException(400, 'Report start date must not be after end date.')
     async with SessionLocal() as s:
         orders = (await s.execute(select(Order).where(Order.status.in_({'paid', 'approved', 'completed'}), Order.created_at >= start_dt, Order.created_at < end_dt).order_by(Order.created_at.asc()))).scalars().all()
         user_ids = [o.user_id for o in orders]
@@ -6206,7 +6211,7 @@ async def factory_reset_settings(
     plans, users, orders, bot settings, backup configuration and local services
     are cleared; only web login/path access is retained to prevent lockout.
     """
-    if (confirmation or confirm).strip() != 'FACTORY RESET':
+    if (confirmation or confirm) != 'FACTORY RESET':
         return fail(request, 'Type FACTORY RESET exactly to confirm the factory reset.', 400)
 
     preserve_keys = {
@@ -6220,6 +6225,20 @@ async def factory_reset_settings(
             async with session.begin():
                 rows = (await session.execute(select(Setting).where(Setting.key.in_(preserve_keys)))).scalars().all()
                 preserved = {str(row.key): str(row.value or '') for row in rows}
+                # Receipt reviewer credentials and pairings have an optional card
+                # reference. Deleting payment cards alone would leave old reviewers
+                # authorized against orders created by the next installation.
+                from sqlalchemy import inspect
+                connection = await session.connection()
+                receipt_tables = await connection.run_sync(lambda conn: set(inspect(conn).get_table_names()))
+                if {'receipt_lab_credentials', 'receipt_lab_pairings'} & receipt_tables:
+                    from app.receipts.models import ReceiptCredential, ReceiptPairing
+                    if 'receipt_lab_credentials' in receipt_tables:
+                        await session.execute(update(ReceiptCredential).values(revoked=True))
+                    if 'receipt_lab_pairings' in receipt_tables:
+                        await session.execute(delete(ReceiptPairing))
+                # Do not erase receipt_auto_claims: consumed reference protection
+                # is permanent and deliberately independent of order retention.
                 # Break the database's cyclic/self references before delete order.
                 await session.execute(update(User).values(referred_by_user_id=None))
                 await session.execute(update(Server).values(category_id=None))
@@ -6238,7 +6257,7 @@ async def factory_reset_settings(
         })
     except Exception as exc:
         logger.exception('Factory Reset failed')
-        return JSONResponse({'ok': False, 'message': f'Factory Reset failed: {exc}'}, status_code=500)
+        return JSONResponse({'ok': False, 'message': 'Factory Reset failed. Local data was not reset.'}, status_code=500)
 
 
 # -----------------------------------------------------------------------------

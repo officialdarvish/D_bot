@@ -1,5 +1,6 @@
 'use client';
 import {DiscountHistory} from '@/components/discount-history';
+import {RevenueExport} from '@/components/revenue-export';
 import {PaymentMethods} from '@/components/payment-methods';
 import {ModuleSettings} from '@/components/module-settings';
 import { SessionTimeoutSettings, type WebSessionTimeout } from '@/components/session-timeout-settings';
@@ -643,6 +644,7 @@ function useApi<T>(path: string, reloadKey: number, setAuthRequired: (v: boolean
 }
 
 function DashboardSection({ reloadKey, setAuthRequired, show }: any) {
+  const {language, t} = useUiLanguage();
   const [resetting, setResetting] = useState(false);
   const [refreshCycle, setRefreshCycle] = useState(0);
   const { data, loading, error } = useApi<DashboardApi>('/admin/api/v2/dashboard', reloadKey + refreshCycle, setAuthRequired, true);
@@ -679,9 +681,10 @@ function DashboardSection({ reloadKey, setAuthRequired, show }: any) {
           <div className="panel-head">
             <div><h2>Revenue Overview</h2></div>
             <div className="actions">
-              <button className="btn" type="button" disabled={resetting} onClick={async () => { if (!window.confirm('Start a new permanent 30-day display period? Previous sales remain in Export.')) return; setResetting(true); try { await submitForm('/admin/api/v2/dashboard/revenue-reset', {}); setRefreshCycle((v) => v + 1); show?.('A new 30-day period has started. Previous sales remain in Export.', true); } catch (error) { show?.(String(error), false); } finally { setResetting(false); } }}><RefreshCw size={15} /> {resetting ? 'Resetting...' : 'Reset Display'}</button>
+              <button className="btn" type="button" disabled={resetting} onClick={async () => { if (!window.confirm(t('Start a new permanent 30-day display period? Previous sales remain in Export.'))) return; setResetting(true); try { await submitForm('/admin/api/v2/dashboard/revenue-reset', {}); setRefreshCycle((v) => v + 1); show?.('A new 30-day period has started. Previous sales remain in Export.', true); } catch (error) { show?.(String(error), false); } finally { setResetting(false); } }}><RefreshCw size={15} /> {resetting ? 'Resetting...' : 'Reset Display'}</button>
             </div>
           </div>
+          <RevenueExport cycleStart={data.revenue_cycle?.start} language={language} />
           <div className="panel-title-value"><strong>{toman(displaySales)}</strong><span className="stat-trend">{pct(displayTrend)} vs previous range</span></div>
           <div className="chart-wrap" dir="ltr">
             <RevenueChart data={chartData} ticks={chartTicks} />

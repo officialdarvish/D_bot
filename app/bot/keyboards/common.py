@@ -181,10 +181,10 @@ def reseller_package_label(volume_gb: int | float, price_text: str) -> str:
 
 
 def report_home_inline() -> InlineKeyboardMarkup:
-    """Home button for persistent audit/notification messages.
+    """Persistent restart for audit/notification messages.
 
-    The report itself must remain in chat. The callback handler removes only
-    this keyboard and opens a fresh main-menu page for the person who clicked.
+    The report remains in chat; restart opens a new, normally gated menu
+    rather than replacing the old report.
     """
     return InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(text='🔄 شروع مجدد ربات', callback_data='restart:start')

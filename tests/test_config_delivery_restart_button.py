@@ -4,6 +4,9 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 from dataclasses import dataclass
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -63,11 +66,45 @@ def test_restart_keyboard_is_not_duplicated_if_provided_by_caller():
     assert _callbacks(result) == [['restart:start']]
 
 
-def test_all_standard_config_cards_attach_restart_action():
-    src = (ROOT / 'app/bot/service_presenter.py').read_text('utf-8')
-    assert 'markup = config_restart_keyboard(markup)' in src
-    assert src.index('markup = config_restart_keyboard(markup)') < src.index('if sub_link and')
-    assert "reply_markup=markup" in src
+@pytest.mark.parametrize('case', ['qr', 'text', 'long_caption', 'qr_overflow'])
+async def test_all_standard_config_cards_attach_restart_action(monkeypatch, tmp_path, case):
+    from app.bot import service_presenter as presenter
+    from app.services import user_content
+    from qrcode.exceptions import DataOverflowError
+    from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+
+    qr = tmp_path / 'qr.png'
+    qr.write_bytes(b'local test image')
+    caption = 'Service details' if case != 'long_caption' else 'Long caption ' * 200
+    monkeypatch.setattr(presenter, 'build_delivery_caption', AsyncMock(return_value=caption))
+    monkeypatch.setattr(user_content, 'background_bytes', AsyncMock(return_value=None))
+    make = Mock(return_value=str(qr))
+    if case == 'qr_overflow':
+        make.side_effect = DataOverflowError()
+    monkeypatch.setattr(presenter, 'make_qr_card', make)
+    bot = SimpleNamespace(send_message=AsyncMock(), send_photo=AsyncMock(), send_document=AsyncMock())
+    original = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='Temporary', callback_data='svc:profile:42')]])
+    await presenter.send_service_info(bot, 42, 'customer', 'Trial', 10, 7,
+                                      None if case == 'text' else 'https://example.test/sub',
+                                      reply_markup=original)
+    if case == 'qr':
+        assert bot.send_photo.await_count == 1
+        assert bot.send_photo.await_args.kwargs['caption'] == caption
+        bot.send_message.assert_not_awaited()
+        sent = bot.send_photo.await_args
+    else:
+        sent = bot.send_message.await_args
+        assert sent.args == (42, caption)
+        if case == 'long_caption':
+            assert bot.send_photo.await_count == 1 and bot.send_photo.await_args.kwargs['reply_markup'] is None
+        else:
+            bot.send_photo.assert_not_awaited()
+    keyboard = sent.kwargs['reply_markup']
+    assert _callbacks(keyboard) == [['restart:start']]
+    assert _callbacks(original) == [['svc:profile:42']]
+    bot.send_document.assert_not_awaited()
+    if case in {'qr', 'long_caption'}:
+        assert not qr.exists()
 
 
 def test_special_delivery_paths_attach_restart_action():

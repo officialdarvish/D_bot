@@ -3,7 +3,11 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
+import ast
+import asyncio
+import pytest
+from test_miniapp import client
 
 import httpx
 
@@ -77,23 +81,117 @@ class Sanaei380CompatibilityTests(unittest.IsolatedAsyncioTestCase):
             await xui._client_api_request('GET', '/panel/api/server/status')
         xui.login.assert_not_awaited()
 
-    def test_runtime_performance_features_are_enabled(self) -> None:
-        main = (ROOT / 'app/main.py').read_text(encoding='utf-8')
-        config = (ROOT / 'app/core/config.py').read_text(encoding='utf-8')
-        sync = (ROOT / 'app/jobs/server_sync.py').read_text(encoding='utf-8')
-        defaults = (ROOT / 'app/database/defaults.py').read_text(encoding='utf-8')
-        common = (ROOT / 'app/bot/keyboards/common.py').read_text(encoding='utf-8')
-        api = (ROOT / 'app/api/main.py').read_text(encoding='utf-8')
-        self.assertIn('AiohttpSession(', main)
-        self.assertIn('TELEGRAM_HTTP_CONNECTION_LIMIT', main)
-        self.assertIn('REDIS_MAX_CONNECTIONS', main)
-        self.assertIn('XUI_MAX_KEEPALIVE_CONNECTIONS', config)
-        self.assertIn('DB_MAX_OVERFLOW', config)
-        self.assertIn('asyncio.Semaphore', sync)
-        self.assertIn('asyncio.gather', sync)
-        self.assertIn('_SETTINGS_CACHE_TTL_SECONDS', defaults)
-        self.assertIn('_BUTTON_SETTINGS_CACHE_TTL_SECONDS', common)
-        self.assertIn('default_response_class=ORJSONResponse', api)
+    async def test_runtime_performance_features_are_enabled(self) -> None:
+        # Startup now delegates Telegram sessions to a shared helper. Test
+        # the actual connector and bound its timeout/connection limit.
+        from app.services.telegram_connection import RuntimeConnection, build_telegram_session
+        from app.core.config import settings
+        from app.database import session as db
+        from app.api.main import app
+        from fastapi.responses import ORJSONResponse
+        with patch.object(settings, 'TELEGRAM_HTTP_TIMEOUT_SECONDS', 17), patch.object(settings, 'TELEGRAM_HTTP_CONNECTION_LIMIT', 41):
+            session = await build_telegram_session(RuntimeConnection('direct'))
+            try:
+                self.assertEqual(session.timeout, 17)
+                self.assertEqual(session._connector_init['limit'], 41)
+            finally:
+                await session.close()
+        with patch.object(settings, 'TELEGRAM_HTTP_TIMEOUT_SECONDS', 1), patch.object(settings, 'TELEGRAM_HTTP_CONNECTION_LIMIT', 1):
+            session = await build_telegram_session(RuntimeConnection('direct'))
+            try:
+                self.assertEqual(session.timeout, 5)
+                self.assertEqual(session._connector_init['limit'], 20)
+            finally:
+                await session.close()
+
+        # Verify the actual client constructor shares its pool and applies
+        # configured limits (no connection to the fictitious panel is made).
+        with patch.object(settings, 'XUI_MAX_CONNECTIONS', 16), patch.object(settings, 'XUI_MAX_KEEPALIVE_CONNECTIONS', 6), patch.object(
+            XUIClient, '_shared_clients', {}), patch.object(XUIClient, '_shared_auth_locks', {}), patch(
+            'app.xui.client.httpx.AsyncClient') as constructor:
+            first = XUIClient('https://panel.example','fixture','fake')
+            second = XUIClient('https://panel.example','fixture','fake')
+            self.assertIs(first.client, second.client)
+            constructor.assert_called_once()
+            limits = constructor.call_args.kwargs['limits']
+            self.assertEqual(limits.max_connections, 16)
+            self.assertEqual(limits.max_keepalive_connections, 6)
+
+        with patch.object(settings, 'DATABASE_URL', 'postgresql+asyncpg://localhost/test'), patch.object(
+            settings, 'DB_POOL_SIZE', 3), patch.object(settings, 'DB_MAX_OVERFLOW', 0):
+            self.assertEqual(db._engine_kwargs()['pool_size'], 3)
+            self.assertEqual(db._engine_kwargs()['max_overflow'], 0)
+            self.assertTrue(db._engine_kwargs()['pool_use_lifo'])
+
+        self.assertIs(app.router.default_response_class, ORJSONResponse)
+        # Keep integration wiring checks (don't start the live bot/Redis).
+        main=ast.parse((ROOT / 'app/main.py').read_text(encoding='utf-8'))
+        startup=next(node for node in main.body if isinstance(node,ast.AsyncFunctionDef) and node.name=='main')
+        calls=[node for node in ast.walk(startup) if isinstance(node,ast.Call)]
+        self.assertTrue(any(isinstance(c.func,ast.Name) and c.func.id=='build_telegram_session' for c in calls))
+        redis = next(c for c in calls if isinstance(c.func,ast.Attribute) and
+            c.func.attr=='from_url' and isinstance(c.func.value,ast.Name) and c.func.value.id=='Redis')
+        limit = next(k.value for k in redis.keywords if k.arg=='max_connections')
+        self.assertTrue(any(isinstance(node,ast.Attribute) and node.attr=='REDIS_MAX_CONNECTIONS' for node in ast.walk(limit)))
+
+
+@pytest.mark.parametrize('concurrency',[1, 2])
+async def test_sync_all_servers_respects_configured_concurrency(client,monkeypatch,concurrency):
+    from app.jobs import server_sync as sync
+    from app.database.models import Server
+    _,sessions=client
+    monkeypatch.setattr(sync,'SessionLocal',sessions)
+    monkeypatch.setattr(sync.settings,'SERVER_SYNC_CONCURRENCY',concurrency)
+    active=maximum=0
+    visited=[]
+    async def refresh(session, server):
+        nonlocal active,maximum
+        active+=1;maximum=max(maximum,active)
+        await asyncio.sleep(.01)
+        visited.append(server.id)
+        active-=1
+        return True,[],[],''
+    monkeypatch.setattr(sync,'refresh_server_inbounds',refresh)
+    await sync.sync_all_servers()
+    assert maximum==concurrency and sorted(visited)==[1,2]
+    async with sessions() as session:
+        for sid in (1,2):
+            assert (await session.get(Server,sid)).meta['sanaei_target_version']=='3.8.0'
+
+
+async def test_settings_and_button_snapshots_are_cached_then_invalidated(client,monkeypatch):
+    from app.database import defaults
+    from app.bot.keyboards import common
+    from app.database.models import Setting
+    _,sessions=client
+    keys=['fixture-cache',common.button_text_key('rules')]
+    async def write(value):
+        async with sessions() as session:
+            for key in keys:
+                await session.merge(Setting(key=key,value=value))
+            await session.commit()
+    await write('before')
+    monkeypatch.setattr(defaults,'SessionLocal',sessions)
+    monkeypatch.setattr(common,'SessionLocal',sessions)
+    # Freeze monotonic independently, avoiding races with slower CI DB calls.
+    from types import SimpleNamespace
+    monkeypatch.setattr(defaults,'time',SimpleNamespace(monotonic=lambda:10.0))
+    monkeypatch.setattr(common,'time',SimpleNamespace(monotonic=lambda:10.0))
+    defaults.invalidate_settings_cache()
+    common.invalidate_button_settings_cache()
+    try:
+        assert await defaults.get_setting_value(keys[0])=='before'
+        assert (await common._load_button_settings(['rules']))[keys[1]]=='before'
+        await write('after')
+        assert await defaults.get_setting_value(keys[0])=='before'
+        assert (await common._load_button_settings(['rules']))[keys[1]]=='before'
+        defaults.invalidate_settings_cache()
+        common.invalidate_button_settings_cache()
+        assert await defaults.get_setting_value(keys[0])=='after'
+        assert (await common._load_button_settings(['rules']))[keys[1]]=='after'
+    finally:
+        defaults.invalidate_settings_cache()
+        common.invalidate_button_settings_cache()
 
 
 if __name__ == '__main__':

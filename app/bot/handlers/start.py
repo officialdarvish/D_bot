@@ -873,13 +873,13 @@ async def _open_main_menu_from_callback(callback: CallbackQuery, state: FSMConte
 
 @router.callback_query(F.data == 'report:home')
 async def persistent_report_home(callback: CallbackQuery, state: FSMContext):
-    """Keep the audit/notification message, remove its Home button, open main menu."""
+    """Legacy report buttons stay usable without bypassing restart checks."""
     try:
         if callback.message:
             await callback.message.edit_reply_markup(reply_markup=None)
     except Exception:
         pass
-    await _open_main_menu_from_callback(callback, state, force_new_message=True)
+    await restart_from_button(callback, state)
 
 
 @router.callback_query(F.data == 'profile:home')

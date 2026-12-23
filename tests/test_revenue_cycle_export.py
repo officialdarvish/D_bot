@@ -55,8 +55,12 @@ def test_reset_and_export_wired_to_persistent_backend():
     assert 'dashboard_revenue_anchor_utc' in api
     assert 'monthly_rows=monthly_rows' in api
     assert "submitForm('/admin/api/v2/dashboard/revenue-reset', {})" in ui
-    assert 'Export All Months' in ui
-    assert 'Export Selected Dates' in ui
+    # Report controls are now isolated in the real dashboard component;
+    # TestClient and DOM tests verify the actual export behavior.
+    assert '<RevenueExport cycleStart={data.revenue_cycle?.start}' in ui
+    export = (ROOT / 'frontend/components/revenue-export.tsx').read_text(encoding='utf-8')
+    assert 'Export All History' in export
+    assert 'Export Selected Dates' in export
     assert 'displayReset' not in ui
 
 

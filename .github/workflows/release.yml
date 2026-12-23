@@ -1,50 +1,101 @@
-name: Publish version release
+name: Validate and publish version release
 on:
   push:
     branches: [main]
     paths:
       - VERSION
+      - update.json
       - 'docs/releases/v*-build.*.md'
       - .github/workflows/release.yml
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 concurrency:
-  group: publish-version-release
+  group: publish-version-release-${{ github.ref }}
   cancel-in-progress: false
 jobs:
-  publish:
-    if: github.repository == 'officialdarvish/D_bot'
+  validate:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    env:
+      BOT_TOKEN: '123456:fixture-token'
+      DATABASE_URL: 'sqlite+aiosqlite:///:memory:'
+      NEXT_TELEMETRY_DISABLED: '1'
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Validate release metadata
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-test.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Validate exact release metadata
         id: version
         run: |
-          python3 - <<'PY'
-          import json, os, re
-          from pathlib import Path
-          version=Path('VERSION').read_text().strip()
-          assert re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+',version), 'Invalid release version'
-          metadata=json.loads(Path('update.json').read_text())
-          assert metadata['version']==version
-          build=metadata['build']
-          assert type(build) is int and build > 0
-          tag=f'v{version}-build.{build}'
-          if not Path(f'docs/releases/{tag}.md').is_file():
-              tag=f'v{version}'
-          assert json.loads(Path('frontend/package.json').read_text())['version']==version
-          lock=json.loads(Path('frontend/package-lock.json').read_text())
-          assert lock['version']==lock['packages']['']['version']==version
-          assert Path(f'docs/releases/{tag}.md').is_file(), 'Release notes missing'
-          with open(os.environ['GITHUB_OUTPUT'],'a') as out:out.write(f'tag={tag}\n')
-          PY
-      - name: Package and publish exact source
+          tag=$(python -m scripts.package_release --tag-only)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Install pinned runtime and test dependencies
+        run: python -m pip install -r requirements-test.txt
+      - name: Install locked frontend dependencies
+        working-directory: frontend
+        run: npm ci --include=dev --no-audit --no-fund
+      - name: Frontend typecheck and unit tests
+        working-directory: frontend
+        run: |
+          npm run lint
+          node --test tests/*.test.cjs
+      - name: Build and verify fresh production export
+        run: python -m app.core.frontend_artifact build --skip-install
+      - name: Backend regression suite and required source files
+        run: |
+          python scripts/check_runtime_files.py
+          python -m pytest -n 2 --dist loadfile -q -rs tests
+      - name: Docker runtime build and asset validation
+        run: |
+          docker build --target runtime --tag dbot-release-check .
+          docker run --rm --entrypoint python dbot-release-check -m app.core.frontend_artifact verify
+      - name: Package exact Git source and verified export
+        run: python -m scripts.package_release --output-dir dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: validated-release
+          path: |
+            dist/D-Bot-${{ steps.version.outputs.tag }}.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: validate
+    if: github.repository == 'officialdarvish/D_bot' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: validated-release
+          path: dist
+      - name: Publish only the already validated build
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+          RELEASE_TAG: ${{ needs.validate.outputs.tag }}
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
@@ -53,10 +104,8 @@ jobs:
             echo "Release $tag already exists; keeping the published release unchanged."
             exit 0
           fi
-          archive="D-Bot-${tag}.zip"
-          git archive --format=zip --prefix="D-Bot-${tag}/" --output="$archive" HEAD
-          sha256sum "$archive" > SHA256SUMS.txt
-          gh release create "$tag" "$archive" SHA256SUMS.txt \
+          (cd dist && sha256sum --check SHA256SUMS.txt)
+          gh release create "$tag" "dist/D-Bot-${tag}.zip" dist/SHA256SUMS.txt \
             --target "$GITHUB_SHA" \
             --title "D BOT ${tag}" \
             --notes-file "docs/releases/${tag}.md" \

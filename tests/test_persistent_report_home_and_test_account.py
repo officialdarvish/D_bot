@@ -3,17 +3,33 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_persistent_reports_have_home_button_and_stale_guard_exception():
-    common = (ROOT / 'app/bot/keyboards/common.py').read_text()
-    main = (ROOT / 'app/main.py').read_text()
-    start = (ROOT / 'app/bot/handlers/start.py').read_text()
+async def test_persistent_reports_have_home_button_and_stale_guard_exception(monkeypatch):
+    from app.bot.keyboards.common import report_home_inline
+    from app import main
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
 
-    assert "InlineKeyboardButton(text='🏠 خانه', callback_data='report:home')" in common
-    assert "'report:home'," in main
-    assert "F.data == 'report:home'" in start
-    assert 'edit_reply_markup(reply_markup=None)' in start
-    assert '_open_main_menu_from_callback(callback, state, force_new_message=True)' in start
-
+    keyboard = report_home_inline()
+    assert [[b.callback_data for b in row] for row in keyboard.inline_keyboard] == [['restart:start']]
+    assert keyboard.inline_keyboard[0][0].text == '🔄 شروع مجدد ربات'
+    monkeypatch.setattr(main, 'get_ui_message_id', lambda chat_id: 99)
+    handled = AsyncMock(return_value='handled')
+    middleware = main.FreshCallbackOnlyMiddleware()
+    # Both the new restart action and messages sent with the legacy callback
+    # must work even when their message is no longer the active UI page.
+    for route in ('restart:start', 'report:home'):
+        message = SimpleNamespace(chat=SimpleNamespace(id=11), message_id=1,
+                                  edit_reply_markup=AsyncMock())
+        cb = SimpleNamespace(data=route, message=message, answer=AsyncMock())
+        assert await middleware(handled, cb, {}) == 'handled'
+        message.edit_reply_markup.assert_not_awaited()
+    message = SimpleNamespace(chat=SimpleNamespace(id=11), message_id=1,
+                              edit_reply_markup=AsyncMock())
+    stale = SimpleNamespace(data='tutorial:app:old', message=message, answer=AsyncMock())
+    assert await middleware(handled, stale, {}) is None
+    stale.answer.assert_awaited_once()
+    message.edit_reply_markup.assert_awaited_once_with(reply_markup=None)
+    assert handled.await_count == 2
 
 def test_new_user_join_report_has_persistent_home_button():
     start = (ROOT / 'app/bot/handlers/start.py').read_text()

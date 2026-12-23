@@ -24,21 +24,44 @@ async def test_sanaei_reset_clears_then_rotates_both_credentials(monkeypatch):
  assert calls==['clear','rotate']
 
 
-@pytest.mark.parametrize('unchanged_uuid',[False,True])
-async def test_pasarguard_native_reset_preserves_remote_account_and_quota(monkeypatch,unchanged_uuid):
+@pytest.mark.parametrize('changed',['none','unchanged_uuid','quota','usage','expiry','disabled','missing_quota','increased_usage'])
+async def test_pasarguard_native_reset_preserves_remote_account_and_quota(monkeypatch,changed):
+ # Only the actual panel I/O is mocked; exercise the complete HWID reset,
+ # revoke, response validation, and stale-read handling with one mutation.
  api=PasarGuardService();server=SimpleNamespace(panel_url='https://panel.example')
- before={'id':71,'subscription_url':'https://sub.example/old','proxy_settings':{'vless':{'id':'old'}},'data_limit':123,'used_traffic':12,'expire':'2030-01-01'}
- after={**before,'subscription_url':'https://sub.example/new','proxy_settings':{'vless':{'id':'old' if unchanged_uuid else 'new'}}}
- monkeypatch.setattr(api,'get_user',AsyncMock(side_effect=[deepcopy(before),deepcopy(after)]))
- clear=AsyncMock();rotate=AsyncMock(return_value=deepcopy(after))
- monkeypatch.setattr(api,'clear_user_hwids',clear);monkeypatch.setattr(api,'revoke_subscription',rotate)
- if unchanged_uuid:
-  with pytest.raises(RuntimeError,match='UUID'):await api.reset_hwid_and_rotate(server,'name')
+ before={'id':71,'subscription_url':'https://sub.example/old','group_ids':[1,2],
+         'proxy_settings':{'vless':{'id':'old'}},'data_limit':123,'used_traffic':12,
+         'expire':'2030-01-01','status':'disabled','hwid_limit':3}
+ after=deepcopy(before)
+ after.update(subscription_url='https://sub.example/new',proxy_settings={'vless':{'id':'new'}})
+ if changed=='unchanged_uuid':after['proxy_settings']['vless']['id']='old'
+ if changed=='quota':after['data_limit']=124
+ if changed=='usage':after['used_traffic']=0
+ if changed=='expiry':after['expire']='2030-01-02'
+ if changed=='disabled':after['status']='active'
+ if changed=='missing_quota':del after['data_limit']
+ if changed=='increased_usage':after['used_traffic']=14
+ calls=[];revoked=False
+ async def request(remote,method,path,**kwargs):
+  nonlocal revoked
+  assert remote is server
+  calls.append((method,path))
+  if method=='GET':return deepcopy(after if revoked else before)
+  if path=='/api/user/71/hwids/reset':return {'ok':True}
+  assert (method,path)==('POST','/api/user/by-username/name/revoke_sub')
+  revoked=True
+  return deepcopy(after)
+ monkeypatch.setattr(api,'_request',request)
+ sleep=AsyncMock();monkeypatch.setattr('app.services.pasarguard_service.asyncio.sleep',sleep)
+ if changed not in {'none','increased_usage'}:
+  with pytest.raises(RuntimeError,match='UUID|rotation'):await api.reset_hwid_and_rotate(server,'name')
  else:
   result=await api.reset_hwid_and_rotate(server,'name')
   assert result['uuid']=='new' and result['id']==71 and result['sub_link']=='https://sub.example/new'
-  assert all(result[k]==before[k] for k in ['data_limit','used_traffic','expire'])
- clear.assert_awaited_once();rotate.assert_awaited_once()
+  assert all(result[k]==before[k] for k in ['data_limit','expire','group_ids','status','hwid_limit'])
+  assert result['used_traffic']==after['used_traffic']
+ assert [call for call in calls if call[0]!='GET']==[
+     ('POST','/api/user/71/hwids/reset'),('POST','/api/user/by-username/name/revoke_sub')]
 
 
 async def test_failed_hwid_clear_never_rotates(monkeypatch):
@@ -144,7 +167,18 @@ async def test_telegram_tutorial_sends_manual_text_and_download(monkeypatch):
  await menus.tutorials(cb)
  assert cb.message.answer.await_args.args[0]=='متن دلخواه'
  buttons=[b for row in cb.message.answer.await_args.kwargs['reply_markup'].inline_keyboard for b in row]
- assert buttons[0].url=='https://example.com/client' and buttons[-1].callback_data=='restart:start'
+ assert buttons[0].url=='https://example.com/client' and buttons[-1].callback_data=='menu:tutorials'
+ # The current Back action must lead back to the tutorial catalogue rather
+ # than force the customer to restart and select Tutorials again.
+ page=AsyncMock();monkeypatch.setattr(menus,'ui_callback_message',page)
+ cb.data=buttons[-1].callback_data
+ await menus.tutorials(cb)
+ assert 'سیستم‌عامل' in page.await_args.args[1]
+ routes=[b.callback_data for row in page.await_args.kwargs['reply_markup'].inline_keyboard for b in row]
+ assert 'tutorial:os:ios' in routes and 'back:main' in routes
+ cb.data='tutorial:os:ios';await menus.tutorials(cb)
+ routes=[b.callback_data for row in page.await_args.kwargs['reply_markup'].inline_keyboard for b in row]
+ assert 'tutorial:app:app1' in routes and 'menu:tutorials' in routes
 
 
 def test_bot_editor_creates_empty_fields_then_edits_and_deletes(client,monkeypatch):

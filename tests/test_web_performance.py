@@ -50,6 +50,16 @@ async def test_static_assets_skip_database_and_are_compressed_and_cached(monkeyp
  from app.api import main
  lookup=AsyncMock(side_effect=AssertionError('static assets must not query WEB_PATH'))
  monkeypatch.setattr(main,'read_web_path',lookup)
+ # An unbuilt source checkout must never accidentally serve the tracked old
+ # export. Release CI builds the real export first and exercises caching/gzip.
+ if main.FRONTEND_ERROR is not None:
+  async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app),base_url='http://test') as c:
+   response=await c.get('/_next/static/chunks/old.js')
+   assert response.status_code==503 and response.headers['cache-control']=='no-store'
+   assert (await c.get('/health')).status_code==200
+   assert (await c.get('/api/admin/service-types')).status_code==401
+  lookup.assert_not_awaited()
+  return
  # Choose a chunk above the gzip middleware's minimum size.
  chunk=max((main.FRONTEND_OUT/'_next/static/chunks').glob('*.js'), key=lambda path: path.stat().st_size)
  relative='/'+chunk.relative_to(main.FRONTEND_OUT).as_posix()

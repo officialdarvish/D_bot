@@ -12,6 +12,7 @@ from app.database import models
 from app.database.defaults import get_setting_value, WELCOME_TEXT_DEFAULT
 from app.database.models import Order, User, Plan, Server, ClientService, Setting
 from app.core.config import settings
+from app.core.frontend_artifact import ERROR_DETAIL, runtime_error
 from app.services.nowpayments_service import NowPaymentsService
 from app.services.xui_service import XuiService
 from app.xui.client import XUIClient
@@ -43,6 +44,9 @@ from sqlalchemy import select
 
 app = FastAPI(title='D Bot API', default_response_class=ORJSONResponse)
 app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=4)
+FRONTEND_ERROR = runtime_error()
+if FRONTEND_ERROR is not None:
+    logging.getLogger(__name__).warning('Frontend export unavailable: %s', FRONTEND_ERROR)
 
 
 class _DropIpRecordAccessLog(logging.Filter):
@@ -69,6 +73,8 @@ async def web_path_middleware(request: Request, call_next):
     path = request.url.path or '/'
     # Public assets and fixed API routes do not depend on WEB_PATH. A cold
     # page downloads many chunks/fonts; never acquire a DB connection for each.
+    if FRONTEND_ERROR is not None and path.startswith(('/_next/', '/fonts/', '/static/')):
+        return JSONResponse({'detail': ERROR_DETAIL}, status_code=503, headers={'Cache-Control': 'no-store'})
     if path.startswith(('/_next/', '/fonts/', '/static/', '/api/', '/webhooks/', '/.well-known/dbot-license/')) or path in {'/health', '/miniapp', '/miniapp/', '/admin-miniapp', '/happ-launch'}:
         response = await call_next(request)
         if response.status_code == 200 and path.startswith('/_next/static/'):
@@ -94,6 +100,9 @@ async def web_path_middleware(request: Request, call_next):
             request.scope.setdefault('state', {})['dbot_web_prefix'] = prefix
             request.scope['path'] = stripped
             request.scope['raw_path'] = stripped.encode('utf-8')
+            if (FRONTEND_ERROR is not None and request.method in {'GET', 'HEAD'}
+                    and (stripped == '/login' or stripped.startswith('/setup/options/'))):
+                return JSONResponse({'detail': ERROR_DETAIL}, status_code=503, headers={'Cache-Control': 'no-store'})
             return await call_next(request)
 
     if path == '/' or any(path == base or path.startswith(base + '/') for base in managed):
@@ -277,6 +286,8 @@ async def missing_admin_api(path: str):
 FRONTEND_OUT = Path(__file__).resolve().parents[2] / 'frontend_out'
 
 def _frontend_file(path: str = '') -> Path:
+    if FRONTEND_ERROR is not None:
+        raise HTTPException(status_code=503, detail=ERROR_DETAIL)
     candidates = []
     clean = (path or '').strip('/')
     if clean:
@@ -290,11 +301,11 @@ def _frontend_file(path: str = '') -> Path:
             return candidate
     raise HTTPException(status_code=404, detail='Frontend build was not found. Run npm install && npm run build inside frontend, or rebuild the Docker image.')
 
-if (FRONTEND_OUT / '_next').exists():
+if FRONTEND_ERROR is None and (FRONTEND_OUT / '_next').exists():
     app.mount('/_next', StaticFiles(directory=str(FRONTEND_OUT / '_next')), name='next_static')
-if (FRONTEND_OUT / 'fonts').exists():
+if FRONTEND_ERROR is None and (FRONTEND_OUT / 'fonts').exists():
     app.mount('/fonts', StaticFiles(directory=str(FRONTEND_OUT / 'fonts')), name='miniapp_fonts')
-if (FRONTEND_OUT / 'd-bot-logo.png').exists():
+if FRONTEND_ERROR is None and (FRONTEND_OUT / 'd-bot-logo.png').exists():
     app.mount('/static', StaticFiles(directory=str(FRONTEND_OUT)), name='frontend_static')
 
 @app.get('/happ-launch', include_in_schema=False)
