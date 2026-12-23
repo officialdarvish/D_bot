@@ -2,6 +2,7 @@
 
 import {useEffect, useRef, useState, type FormEvent} from 'react';
 import {KeyRound, ExternalLink, RefreshCw, ShieldCheck} from 'lucide-react';
+import {ReviewerField, reviewerId, reviewerLink} from './receipt-link';
 import {fetchJson, submitForm} from '@/lib/api';
 import {useUiLanguage} from '@/lib/ui-language';
 import {publicWebPath} from '@/lib/web-path';
@@ -29,20 +30,21 @@ export function LicenceSection({reloadKey,setAuthRequired}:{reloadKey:number;set
   const t=(en:string, persian:string)=>fa?persian:en;
   const [config,setConfig]=useState<Config>();
   const [reviewer,setReviewer]=useState('');
-  const [link,setLink]=useState('');
+  const [issued,setIssued]=useState<{actor:string;link:string}>();
+  const link=issued?.actor===reviewer ? issued.link : '';
+  function clearLink(){setIssued(undefined);}
   useEffect(()=>{
-    if(!link)return;
-    const timer=setTimeout(()=>setLink(''),600000);
+    if(!issued)return;
+    const timer=setTimeout(()=>setIssued(undefined),600000);
     return ()=>clearTimeout(timer);
-  },[link]);
+  },[issued]);
   async function issue(actor:string) {
-    const result=await submitForm('/admin/api/v2/receipt-app/tokens',{role:'review',reviewer_id:actor});
-    setLink(result.token);
+    setIssued({actor,link:await reviewerLink(actor,fa)});
   }
   async function device(reset:boolean) {
     if(!reviewer||inFlight.current)return;
     if(reset&&!window.confirm(t('Revoke this reviewer’s device and unused links?', 'دسترسی گوشی و لینک‌های مصرف‌نشدهٔ این مدیر لغو شود؟')))return;
-    inFlight.current=true;setBusy(true);setError('');setLink('');setNotice('');
+    inFlight.current=true;setBusy(true);setError('');clearLink();setNotice('');
     try {
       if(reset){
         await submitForm(path+'/reset-device',{reviewer_id:reviewer});
@@ -63,16 +65,19 @@ export function LicenceSection({reloadKey,setAuthRequired}:{reloadKey:number;set
   }
   useEffect(()=>{
     const controller=new AbortController();
-    setError('');setLink('');setReviewer('');
+    setError('');clearLink();setReviewer('');setCode('');setNotice('');setConfig(undefined);
     fetchJson<Config>(path,controller.signal).then(result=>{
-      if(!controller.signal.aborted) setConfig(result);
+      if(!controller.signal.aborted){setConfig(result);setReviewer(reviewerId(result.reviewers));}
     }).catch(err=>{if(!controller.signal.aborted){setConfig(undefined);fail(err);}});
     return ()=>controller.abort();
   },[reloadKey]);
   async function refresh() {
     if(inFlight.current)return;
-    inFlight.current=true;setBusy(true);setError('');setNotice('');setLink('');
-    try{setConfig(await fetchJson<Config>(path));}
+    inFlight.current=true;setBusy(true);setError('');setNotice('');clearLink();
+    try{
+      const result=await fetchJson<Config>(path);
+      setConfig(result);setReviewer(reviewerId(result.reviewers,reviewer));
+    }
     catch(err){setConfig(undefined);fail(err);}
     finally{inFlight.current=false;setBusy(false);}
   }
@@ -80,15 +85,20 @@ export function LicenceSection({reloadKey,setAuthRequired}:{reloadKey:number;set
     event.preventDefault();
     if(inFlight.current||!code.trim())return;
     inFlight.current=true;setBusy(true);setError('');setNotice('');
-    const submitted=code.trim();setCode('');
+    const actor=reviewerId(config?.reviewers,reviewer);
+    const submitted=code.trim();setCode('');clearLink();
     try{
       const result=await submitForm(path+'/activate',{code:submitted}) as {license:Licence};
       setConfig(current=>current&&({...current,license:result.license}));
       if(result.license?.state==='active'){
-        setNotice(t('Licence activated. Select a reviewer for the APK link.','لایسنس فعال شد. مدیر دریافت‌کنندهٔ لینک را انتخاب کنید.'));
-        if(config?.reviewers?.length===1){
-          const actor=String(config.reviewers[0]);setReviewer(actor);
-          try{await issue(actor);setNotice(t('Licence verified.','لایسنس فعال و تأیید شد.'));}catch(err){fail(err);}
+        setNotice(t('Licence activated.','لایسنس فعال شد.'));
+        if(actor){
+          try{await issue(actor);}
+          catch(err){
+            setNotice(t('Activation succeeded. Retry link creation without entering the key again.',
+              'لایسنس فعال شد. برای ساخت لینک دوباره تلاش کنید. نیازی به ورود مجدد کد نیست.'));
+            fail(err);
+          }
         }
       }
     }catch(err){
@@ -101,10 +111,12 @@ export function LicenceSection({reloadKey,setAuthRequired}:{reloadKey:number;set
   const status=state?(labels[state]||labels.unavailable)[fa?0:1]:t('Checking…','در حال بررسی…');
   const active=state==='active';
   const canActivate=Boolean(config?.live_enabled&&config.activation_configured&&state&&['unused','expired','revoked','suspended','binding_mismatch'].includes(state));
+  const reviewerField=config?.live_enabled && <ReviewerField ids={config.reviewers} value={reviewer} busy={busy} fa={fa}
+    onChange={id=>{setReviewer(id);clearLink();setNotice('');setError('');}}/>;
   return <div dir={fa?'rtl':'ltr'} className="section-grid settings-grid" data-no-i18n="true">
     <section className="card">
       <div className="panel-head"><h2><KeyRound size={20}/> {t('Receipt management app','اپ مدیریت رسید')}</h2><span className={`badge ${active?'green':state?'red':''}`} role="status">{status}</span></div>
-      <p className="muted">{t('Your licence is securely verified and bound to this installation.','لایسنس به‌صورت امن اعتبارسنجی شده و به همین نصب متصل است.')}</p>
+      <p className="muted">{t('Enter the key only in D BOT web. After activation, paste the private link in the app.','کد لایسنس را فقط در وب D BOT وارد کنید. پس از فعال‌سازی، لینک خصوصی مدیر انتخابی را در اپ وارد کنید.')}</p>
       {error&&<p className="settings-error" role="alert">{error}</p>}
       {notice&&<p role="status">{notice}</p>}
       {config&&<div className="kvs">
@@ -115,23 +127,19 @@ export function LicenceSection({reloadKey,setAuthRequired}:{reloadKey:number;set
       {state==='unavailable'&&<p className="muted">{t('Licence verification is unavailable. Try again later.','اعتبارسنجی لایسنس ممکن نیست. بعداً دوباره تلاش کنید.')}</p>}
       {canActivate&&<form className="form-grid" onSubmit={activate}>
         <label className="form-field">{t('Licence key','کد لایسنس')}
-          <input type="password" dir="ltr" autoComplete="off" maxLength={60} value={code} onChange={event=>setCode(event.target.value)} placeholder="DBR1-…" required/>
+          <input type="password" dir="ltr" autoComplete="off" maxLength={60} disabled={busy} value={code} onChange={event=>setCode(event.target.value)} placeholder="DBR1-…" required/>
         </label>
         <p className="muted">{t('Open the licensed HTTPS panel and enable bot-to-bot communication in BotFather. The code will not be stored in this browser.','پنل HTTPS اصلی را باز کنید و ارتباط ربات‌به‌ربات را در BotFather فعال کنید. کد در مرورگر ذخیره نمی‌شود.')}</p>
+        {reviewerField}
         <button type="submit" className="btn primary" disabled={busy||!code.trim()}><ShieldCheck size={16}/> {t('Activate licence','فعال‌سازی لایسنس')}</button>
       </form>}
       {config?.live_enabled&&<div className="form-grid">
-        <label className="form-field">{t('APK reviewer','مدیر بررسی رسید در اپ')}
-          <select value={reviewer} disabled={busy} onChange={e=>{setReviewer(e.target.value);setLink('');}}>
-            <option value="">{t('Select reviewer','انتخاب مدیر')}</option>
-            {config.reviewers?.map(id=><option key={id} value={id}>{id}</option>)}
-          </select>
-        </label>
+        {!canActivate&&reviewerField}
         <div className="card-actions">
           <button className="btn primary" disabled={!active||busy||!reviewer} onClick={()=>void device(false)}>{t('Create APK link','ساخت لینک لایسنس APK')}</button>
           <button className="btn" disabled={busy||!reviewer} onClick={()=>void device(true)}>{t('Reset device','ریست دستگاه')}</button>
         </div>
-        {active&&link&&<label className="form-field">{t('Copy into app settings within 10 minutes. Single use.','لینک یک‌بارمصرف را تا ۱۰ دقیقه در تنظیمات اپ وارد کنید.')}
+        {active&&link&&<label className="form-field">{t('Paste this single-use link in Settings → Licence link within 10 minutes.','این لینک خصوصی و یک‌بارمصرف را تا ۱۰ دقیقه در «تنظیمات ← لینک لایسنس» اپ وارد کنید.')}
           <input dir="ltr" readOnly autoComplete="off" value={link} onFocus={e=>e.target.select()}/>
           <button type="button" className="btn" onClick={()=>navigator.clipboard.writeText(link).then(()=>setNotice(t('Copied','کپی شد'))).catch(()=>setError(t('Copy manually','لینک را دستی کپی کنید')))}>{t('Copy link','کپی لینک')}</button>
         </label>}

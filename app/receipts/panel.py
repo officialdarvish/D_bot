@@ -64,7 +64,10 @@ async def config():
                    for key in credentials]
         if license_info.get('state') not in {'test', 'active'}:
             # Revocation must remain available during an issuer outage.
-            return no_store(enabled=True, license=license_info, activation_configured=activation_configured(), reviewers=[], cards=[], devices=devices)
+            # Same authenticated reviewer list as /licence for pre-activation selection.
+            # No card data or pairing credential is returned here.
+            return no_store(enabled=True, license=license_info, activation_configured=activation_configured(),
+                            reviewers=settings.staff_ids if settings.RECEIPTS_ENABLED else [], cards=[], devices=devices)
         cards = (await session.execute(select(PaymentCard, ReceiptAccount).outerjoin(
             ReceiptAccount, ReceiptAccount.card_id == PaymentCard.id
         ).where(PaymentCard.is_active.is_(True)).order_by(PaymentCard.id))).all()

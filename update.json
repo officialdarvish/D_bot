@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "version": "1.5.0",
-  "build": 18,
+  "build": 19,
   "channel": "main",
   "notes": {
-    "en": "Pair the updated APK using a single-use link and a device key. Reset existing review devices under Licence and reconnect. Live updates and manual rejection for eligible receipts.",
-    "fa": "لینک یک‌بارمصرف و کلید اختصاصی دستگاه، دریافت تغییرات و رد دستی رسید. پس از نصب اپ جدید، در بخش Licence گوشی قبلی را ریست و دوباره متصل کنید."
+    "en": "Activate the licence in D BOT web and receive a private, single-use APK link for the selected reviewer. Existing Build 18 app connections remain valid.",
+    "fa": "کد را در وب D BOT فعال کنید و لینک خصوصی یک‌بارمصرف مدیر انتخابی را در اپ وارد کنید. اتصال‌های معتبر بیلد ۱۸ حفظ می‌شوند."
   }
 }

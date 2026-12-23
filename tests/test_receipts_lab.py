@@ -828,3 +828,40 @@ async def test_device_proof_replay_reset_and_repair(lab, monkeypatch):
     await sign_live_request(req)
     assert (await client.send(req)).status_code == 401
     assert (await pair(await issue())).status_code == 200
+
+
+async def test_panel_activation_and_link_recheck_are_separate(lab, monkeypatch):
+    import json
+    from fastapi import Request, HTTPException
+    from app.receipts import panel, license_client
+    _, sessions = lab
+    monkeypatch.setattr(panel, 'SessionLocal', sessions)
+    monkeypatch.setattr(panel, 'now_utc', routes.now_utc)
+    monkeypatch.setattr(settings, 'RECEIPTS_ENABLED', True)
+    monkeypatch.setattr(settings, 'RECEIPTS_TEST_ENABLED', False)
+    monkeypatch.setattr(panel, 'status', AsyncMock(return_value={'state': 'unused'}))
+    config = json.loads((await panel.config()).body)
+    assert 99 in config['reviewers'] and config['cards'] == [] and 'token' not in config
+    request = Request({'type':'http', 'scheme':'https', 'path':'/', 'query_string':b'',
+                       'headers':[(b'host', b'receipts.test')]})
+    monkeypatch.setattr(panel, 'activate', AsyncMock(return_value=LIVE))
+    activated = await panel.licence_activate(request, 'synthetic-only')
+    assert json.loads(activated.body) == {'ok': True, 'license': LIVE}
+    await panel.reset_device(request, 99)
+    # A successful activation cannot be reused after a change at the issuer.
+    for state, expected in [('suspended',403), ('revoked',403), ('expired',403), ('unavailable',503)]:
+        monkeypatch.setattr(license_client, 'status', AsyncMock(return_value={'state':state}))
+        with pytest.raises(HTTPException) as error:
+            await panel.issue_token(request, 'review', 99, 0, '', '')
+        assert error.value.status_code == expected
+    monkeypatch.setattr(license_client, 'status', AsyncMock(return_value=LIVE))
+    with pytest.raises(HTTPException) as error:
+        await panel.issue_token(request, 'review', 999999, 0, '', '')
+    assert error.value.status_code == 422
+    response = await panel.issue_token(request, 'review', 99, 0, '', '')
+    data = json.loads(response.body)
+    assert response.headers['cache-control'] == 'no-store'
+    assert data['expires_seconds'] == 600
+    path, secret = data['token'].split('#')
+    assert path == 'https://receipts.test/api/receipts/v1/pair'
+    assert len(secret) == 32 and 'synthetic-only' not in data['token']

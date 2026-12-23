@@ -3,6 +3,7 @@
 import {useEffect, useState, type FormEvent} from 'react';
 import {Copy, KeyRound, X} from 'lucide-react';
 import {AdminDialog} from '@/components/admin-dialog';
+import {ReviewerField, reviewerId, reviewerLink} from './receipt-link';
 import {fetchJson, submitForm} from '@/lib/api';
 import {useUiLanguage} from '@/lib/ui-language';
 
@@ -54,7 +55,7 @@ export function ReceiptAppSettings({onClose, onAuthRequired}: {onClose:() => voi
     const controller = new AbortController();
     fetchJson<Config>(apiPath, controller.signal).then(result => {
       setConfig(result);
-      setReviewer(result.reviewers?.[0]?.toString() || '');
+      setReviewer(reviewerId(result.reviewers));
     }).catch(error => { if (!controller.signal.aborted) fail(error); });
     return () => controller.abort();
   }, []);
@@ -66,7 +67,7 @@ export function ReceiptAppSettings({onClose, onAuthRequired}: {onClose:() => voi
   }, [token]);
 
   function selectCard(value: string) {
-    setCardId(value);
+    setToken('');setCardId(value);
     const card = config?.cards.find(card => String(card.id) === value);
     setPackageName(card?.package || '');
     setTitle(card?.title || '');
@@ -103,7 +104,8 @@ export function ReceiptAppSettings({onClose, onAuthRequired}: {onClose:() => voi
     finally { setBusy(false); }
   }
 
-  async function refreshLicense() {
+  async function refreshLicense(activating = false) {
+    setNotice('');setCopied(false);
     setBusy(true);
     setError('');
     setToken('');
@@ -111,11 +113,22 @@ export function ReceiptAppSettings({onClose, onAuthRequired}: {onClose:() => voi
     try {
       const result = await fetchJson<Config>(apiPath);
       setConfig(result);
-      setReviewer(result.reviewers?.[0]?.toString() || '');
+      const actor=reviewerId(result.reviewers,reviewer);
+      setReviewer(actor);
       setCardId('');
       setPackageName('');
       setTitle('');
       loadPolicy();
+      if (activating && result.license?.state==='active') {
+        setRole('review');
+        if (actor) {
+          try { setToken(await reviewerLink(actor,fa)); }
+          catch (error) {
+            setNotice(fa ? 'لایسنس فعال شد. ساخت لینک را بدون ورود مجدد کد تکرار کنید.' : 'Activated. Retry link creation without entering the key again.');
+            fail(error);
+          }
+        }
+      }
     } catch (error) {
       setConfig(current => current && ({...current, license:{state:'unavailable'}}));
       fail(error);
@@ -126,9 +139,10 @@ export function ReceiptAppSettings({onClose, onAuthRequired}: {onClose:() => voi
     event.preventDefault();
     setBusy(true);
     setError('');
+    setToken('');setLicenseCode('');setNotice('');
     try {
-      await submitForm(apiPath + '/license', {code: licenseCode.trim()});
-      await refreshLicense();
+      const result = await submitForm(apiPath + '/license', {code: licenseCode.trim()});
+      await refreshLicense(result.license?.state==='active');
     } catch (error) { fail(error); }
     finally { setBusy(false); }
   }
@@ -138,17 +152,19 @@ export function ReceiptAppSettings({onClose, onAuthRequired}: {onClose:() => voi
     setBusy(true);
     setError('');
     setToken('');
-    setCopied(false);
+    setCopied(false);setNotice('');
     try {
+      if(role==='review'){
+        setToken(await reviewerLink(reviewer,fa));
+        return;
+      }
       const result = await submitForm(apiPath + '/tokens', {
-        role, reviewer_id: Number(reviewer), card_id: Number(cardId),
+        role, card_id: Number(cardId),
         source_package: packageName, source_title: title,
       });
-      setToken(result.token);
-      if(role==='device') {
-        const updated=await fetchJson<Config>(apiPath);
-        setConfig(updated);loadPolicy(updated.cards.find(card=>String(card.id)===cardId));
-      }
+      const updated=await fetchJson<Config>(apiPath);
+      setConfig(updated);loadPolicy(updated.cards.find(card=>String(card.id)===cardId));
+      if(updated.license?.state===config?.license?.state) setToken(result.token);
     } catch (error) { fail(error); }
     finally { setBusy(false); }
   }
@@ -163,6 +179,8 @@ export function ReceiptAppSettings({onClose, onAuthRequired}: {onClose:() => voi
     finally { setBusy(false); }
   }
 
+  const reviewerField=config?.enabled && <ReviewerField ids={config.reviewers} value={reviewer} busy={busy} fa={fa}
+    onChange={id=>{setReviewer(id);setToken('');setNotice('');setError('');}}/>;
   const heading = fa ? 'اتصال اپ مدیریت رسید' : 'Connect Receipts App';
   const license = config?.license;
   const licensed = license?.state === 'active' || license?.state === 'test';
@@ -198,9 +216,11 @@ export function ReceiptAppSettings({onClose, onAuthRequired}: {onClose:() => voi
         </button>
         {!licensed && config.activation_configured && ['unused','expired','revoked','binding_mismatch','suspended'].includes(license.state) && <form className="form-grid" onSubmit={activateLicense}>
           <label className="form-field">{fa ? 'کد لایسنس' : 'License key'}
-            <input dir="ltr" type="password" value={licenseCode} onChange={event => setLicenseCode(event.target.value)}
+            <input dir="ltr" type="password" disabled={busy} value={licenseCode} onChange={event => setLicenseCode(event.target.value)}
               maxLength={60} autoComplete="off" placeholder="DBR1-…" required/>
           </label>
+          <p className="muted">{fa ? 'کد را فقط در وب D BOT وارد کنید. پس از فعال‌سازی، لینک خصوصی مدیر انتخابی ساخته می‌شود.' : 'Enter the key only in D BOT web. Activation creates a private link for the selected reviewer.'}</p>
+          {reviewerField}
           <button className="btn primary" type="submit" disabled={busy || !licenseCode.trim()}>
             {fa ? 'فعال‌سازی لایسنس' : 'Activate license'}
           </button>
@@ -209,26 +229,22 @@ export function ReceiptAppSettings({onClose, onAuthRequired}: {onClose:() => voi
       {config?.enabled && licensed && <>
         <form className="form-grid" onSubmit={generate}>
           <label className="form-field">{fa ? 'نقش گوشی' : 'Device role'}
-            <select value={role} onChange={event => {setRole(event.target.value as Role);setToken('');}}>
+            <select disabled={busy} value={role} onChange={event => {setRole(event.target.value as Role);setToken('');}}>
               <option value="review">{label('review')}</option><option value="device">{label('device')}</option>
             </select>
           </label>
-          {role === 'review' ? <label className="form-field">{fa ? 'آیدی تلگرام بررسی‌کننده' : 'Reviewer Telegram ID'}
-            <select required value={reviewer} onChange={event => setReviewer(event.target.value)}>
-              {config.reviewers.map(id => <option key={id} value={id}>{id}</option>)}
-            </select>
-          </label> : <>
+          {role === 'review' ? reviewerField : <>
             <label className="form-field">{fa ? 'کارت مقصد' : 'Destination bank card'}
-              <select required value={cardId} onChange={event => selectCard(event.target.value)}>
+              <select required disabled={busy} value={cardId} onChange={event => selectCard(event.target.value)}>
                 <option value="">{fa ? 'انتخاب کارت' : 'Select card'}</option>
                 {config.cards.map(card => <option key={card.id} value={card.id}>{card.name} · ••{card.suffix}</option>)}
               </select>
             </label>
             <label className="form-field">{fa ? 'شناسه برنامهٔ اعلان' : 'Notification source package'}
-              <input dir="ltr" value={packageName} onChange={event => setPackageName(event.target.value)} maxLength={200} required/>
+              <input dir="ltr" disabled={busy} value={packageName} onChange={event => {setToken('');setPackageName(event.target.value);}} maxLength={200} required/>
             </label>
             <label className="form-field">{fa ? 'عنوان دقیق اعلان' : 'Exact notification title'}
-              <input value={title} onChange={event => setTitle(event.target.value)} maxLength={100} required/>
+              <input disabled={busy} value={title} onChange={event => {setToken('');setTitle(event.target.value);}} maxLength={100} required/>
             </label>
           </>}
           <button className="btn primary" type="submit" disabled={busy || (role === 'review' && !reviewer)}><KeyRound size={16}/>{fa ? 'تولید لینک لایسنس' : 'Generate licence link'}</button>
@@ -271,7 +287,7 @@ export function ReceiptAppSettings({onClose, onAuthRequired}: {onClose:() => voi
           <button type="submit" className="btn primary" disabled={busy}>{fa ? 'ذخیره تنظیمات تطبیق' : 'Save matching policy'}</button>
         </form>}
         {token && <div className="form-grid">
-          <label className="form-field">{fa ? 'لینک لایسنس را در اپ وارد کنید. اعتبار 10 دقیقه.' : 'Paste this link in the app within 10 minutes.'}
+          <label className="form-field">{fa ? 'لینک خصوصی یک‌بارمصرف را تا ۱۰ دقیقه در «تنظیمات ← لینک لایسنس» اپ وارد کنید.' : 'Paste this link in the app within 10 minutes.'}
             <input dir="ltr" readOnly value={token} onFocus={event => event.currentTarget.select()} autoComplete="off"/>
           </label>
           <button className="btn" type="button" onClick={async () => {
