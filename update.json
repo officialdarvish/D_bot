@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "version": "1.5.0",
-  "build": 16,
+  "build": 17,
   "channel": "main",
   "notes": {
-    "en": "Dedicated Licence page with official issuer defaults and purchase link; universal Android receipt-app packaging and guarded unsigned CI artifact; repair Docker frontend staging.",
-    "fa": "بخش Licence مستقل با اتصال پیش‌فرض به سرویس رسمی و لینک خرید؛ بسته‌بندی یونیورسال اپ مدیریت رسید اندروید و ساخت آزمون APK بدون امضا؛ رفع مسیر ساخت Docker."
+    "en": "Hide licence issuer address from customer UI/API and current public source; use private deployment configuration and preserve signed legacy validation. Match revenue date controls to the dashboard theme.",
+    "fa": "حذف نشانی صادرکننده لایسنس از پنل، API و سورس عمومی؛ تنظیم خصوصی سمت سرور و حفظ اعتبارسنجی نصب قبلی؛ هماهنگ‌سازی ظاهر فیلدهای تاریخ داشبورد."
   }
 }

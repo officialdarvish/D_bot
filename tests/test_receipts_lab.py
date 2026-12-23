@@ -43,6 +43,7 @@ async def lab(tmp_path, monkeypatch):
     from app.receipts import approval
     monkeypatch.setattr(settings, 'RECEIPTS_ENABLED', False)
     monkeypatch.setattr(settings, 'RECEIPTS_TEST_ENABLED', True)
+    monkeypatch.setattr(settings, 'RECEIPTS_LICENSE_URL', 'https://issuer.example.org')
     monkeypatch.setattr(settings, 'RECEIPTS_TEST_BOT_USERNAME', 'test_receipts_bot')
     monkeypatch.setattr(settings, 'RECEIPTS_TEST_CUSTOMER_IDS', '55')
     monkeypatch.setattr(settings, 'PUBLIC_BASE_URL', 'https://receipts.test')

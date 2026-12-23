@@ -8,7 +8,7 @@ import {publicWebPath} from '@/lib/web-path';
 
 const path = '/admin/api/v2/licence';
 type Licence = {state:string; days_left?:number; id?:string; expires?:number};
-type Config = {ok:boolean; license:Licence; live_enabled:boolean; issuer:string|null; purchase_url:string};
+type Config = {ok:boolean; license:Licence; live_enabled:boolean; activation_configured:boolean; purchase_url:string};
 const labels:Record<string,[string,string]> = {
   active:['فعال','Active'], unused:['فعال‌نشده','Not activated'], expired:['منقضی','Expired'],
   suspended:['معلق','Suspended'], revoked:['باطل‌شده','Revoked'],
@@ -18,7 +18,7 @@ const labels:Record<string,[string,string]> = {
   invalid_panel_url:['دامنه اصلی HTTPS پنل نامعتبر است','Invalid HTTPS panel domain'],
   telegram_unavailable:['تلگرام در دسترس نیست','Telegram unavailable'],
   rate_limited:['تعداد درخواست‌ها زیاد است','Rate limited'],
-  unconfigured:['سرویس تنظیم نشده است','Issuer not configured'],
+  unconfigured:['سرویس تنظیم نشده است','Licence not configured'],
   unavailable:['اعتبارسنجی ممکن نیست','Verification unavailable'],
   disabled:['غیرفعال در تنظیمات سرور','Disabled on server'],
   test:['فقط حالت آزمایشی؛ بدون لایسنس واقعی','Simulation only; no live licence'],
@@ -71,20 +71,19 @@ export function LicenceSection({reloadKey,setAuthRequired}:{reloadKey:number;set
   const state=config?.license.state;
   const status=state?(labels[state]||labels.unavailable)[fa?0:1]:t('Checking…','در حال بررسی…');
   const active=state==='active';
-  const canActivate=Boolean(config?.live_enabled&&config.issuer&&state&&['unused','expired','revoked','suspended','binding_mismatch'].includes(state));
+  const canActivate=Boolean(config?.live_enabled&&config.activation_configured&&state&&['unused','expired','revoked','suspended','binding_mismatch'].includes(state));
   return <div dir={fa?'rtl':'ltr'} className="section-grid settings-grid" data-no-i18n="true">
     <section className="card">
       <div className="panel-head"><h2><KeyRound size={20}/> {t('Receipt management app','اپ مدیریت رسید')}</h2><span className={`badge ${active?'green':state?'red':''}`} role="status">{status}</span></div>
-      <p className="muted">{t('Your licence is verified by the central issuer and bound to this installation.','لایسنس توسط سرویس مرکزی اعتبارسنجی شده و به همین نصب متصل است.')}</p>
+      <p className="muted">{t('Your licence is securely verified and bound to this installation.','لایسنس به‌صورت امن اعتبارسنجی شده و به همین نصب متصل است.')}</p>
       {error&&<p className="settings-error" role="alert">{error}</p>}
       {notice&&<p role="status">{notice}</p>}
       {config&&<div className="kvs">
-        <div className="kv"><span>{t('Issuer','سرویس صادرکننده')}</span><strong dir="ltr">{config.issuer||'—'}</strong></div>
         {config.license.id&&<div className="kv"><span>{t('Licence ID','شناسه لایسنس')}</span><strong dir="ltr">{config.license.id}</strong></div>}
         {config.license.days_left!=null&&<div className="kv"><span>{t('Remaining days','روز باقی‌مانده')}</span><strong><bdi>{config.license.days_left}</bdi></strong></div>}
       </div>}
-      {config&&(!config.live_enabled||!config.issuer)&&<p className="muted">{t('Server configuration is disabled or incomplete. Ask the installation owner to verify RECEIPTS_ENABLED, the official issuer URL and its public key. Restart the bot and API after changes.','تنظیمات سرور غیرفعال یا ناقص است. مالک نصب باید RECEIPTS_ENABLED، آدرس سرویس مرکزی و کلید عمومی آن را بررسی و سپس ربات و API را راه‌اندازی مجدد کند.')}</p>}
-      {state==='unavailable'&&<p className="muted">{t('Do not enter a new key until the issuer connection and public key have been checked.','پیش از وارد کردن کد جدید، ارتباط سرویس مرکزی و کلید عمومی را بررسی کنید.')}</p>}
+      {config&&!active&&(!config.live_enabled||!config.activation_configured)&&<p className="muted">{t('Licence activation is not configured. Contact support.','فعال‌سازی لایسنس تنظیم نشده است. با پشتیبانی تماس بگیرید.')}</p>}
+      {state==='unavailable'&&<p className="muted">{t('Licence verification is unavailable. Try again later.','اعتبارسنجی لایسنس ممکن نیست. بعداً دوباره تلاش کنید.')}</p>}
       {canActivate&&<form className="form-grid" onSubmit={activate}>
         <label className="form-field">{t('Licence key','کد لایسنس')}
           <input type="password" dir="ltr" autoComplete="off" maxLength={60} value={code} onChange={event=>setCode(event.target.value)} placeholder="DBR1-…" required/>

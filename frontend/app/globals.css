@@ -5768,9 +5768,24 @@ html.setup-embedded body::before, html.setup-embedded body::after { display: non
 .revenue-export { display:flex; flex-wrap:wrap; align-items:flex-end; gap:10px; margin-block:8px 18px; }
 .revenue-export-dates { display:flex; flex-wrap:wrap; align-items:flex-end; gap:10px; min-width:0; }
 .revenue-export-dates label { display:grid; gap:5px; font-size:12px; color:var(--muted); min-width:0; }
-.revenue-export-dates input { min-width:0; max-width:100%; min-height:40px; padding:7px; color-scheme:dark; }
+/* The native date picker is kept, but its field uses the same dark panel
+   control tokens and dimensions as the rest of the admin form fields. */
+.revenue-export-dates .form-field input[type="date"] {
+  box-sizing:border-box;
+  min-width:0; max-width:100%;
+  height:var(--ui-control-h,40px); min-height:var(--ui-control-h,40px);
+  direction:ltr; text-align:left; color-scheme:dark;
+}
+.revenue-export-dates .form-field input[type="date"]::-webkit-calendar-picker-indicator {
+  cursor:pointer; opacity:.9;
+}
+.revenue-export-dates .form-field input[type="date"]:focus-visible {
+  outline:2px solid #8eb9f2; outline-offset:2px;
+}
+.revenue-export :is(a.btn,button.btn) { min-height:var(--ui-control-h,40px); text-decoration:none; }
+.revenue-export :is(a.btn,button.btn):is(:hover,:active) { transform:none; text-decoration:none; }
 @media (max-width:640px) {
   .revenue-export, .revenue-export-dates { width:100%; }
-  .revenue-export-dates label { flex:1 1 125px; }
+  .revenue-export-dates label { flex:1 1 135px; }
   .revenue-export-dates .btn, .revenue-export > .btn { flex:1 1 100%; }
 }

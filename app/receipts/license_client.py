@@ -14,7 +14,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi import HTTPException
 import httpx
 
-from app.core.config import settings
+from app.core.config import OFFICIAL_RECEIPTS_PUBLIC_KEY, is_legacy_receipts_issuer, settings
 from .license_protocol import TOKEN, bot_username, decode, encode, hostname, message, public_ip, verify
 
 STATE_DIR = Path("/var/lib/dbot/receipt-license")
@@ -56,6 +56,19 @@ class LicenseFailure(Exception):
 def issuer_url() -> str:
     value = settings.RECEIPTS_LICENSE_URL.strip().rstrip("/")
     try:
+        # Legacy deployments may have an existing binding using the old
+        # implicit issuer. Only recover the exact known issuer, not arbitrary
+        # URLs from local state. Entitlement still needs a fresh signed check.
+        if not value:
+            binding = read_state("binding.json")
+            if (not isinstance(binding, dict) or
+                    not LICENSE_ID.fullmatch(binding.get("id", "")) or
+                    not isinstance(binding.get("issuer"), str) or
+                    not is_legacy_receipts_issuer(binding["issuer"]) or
+                    settings.RECEIPTS_LICENSE_PUBLIC_KEY.strip() != OFFICIAL_RECEIPTS_PUBLIC_KEY):
+                raise ValueError
+            public_ip(binding["ip"])
+            value = binding["issuer"].strip().rstrip("/")
         parts = urlsplit(value)
         if parts.scheme != "https" or not parts.hostname or parts.path or parts.port not in (443, None):
             raise ValueError
@@ -63,8 +76,20 @@ def issuer_url() -> str:
             raise ValueError
         decode(settings.RECEIPTS_LICENSE_PUBLIC_KEY.strip(), 32)
         return "https://" + hostname(parts.hostname)
-    except ValueError as exc:
+    except (ValueError, KeyError, TypeError, OSError) as exc:
         raise LicenseFailure("unconfigured", 503) from exc
+
+
+def activation_configured() -> bool:
+    # Never submit customer activation codes to an issuer recovered from local
+    # binding state. A private, explicit server URL is required.
+    if not settings.RECEIPTS_LICENSE_URL.strip():
+        return False
+    try:
+        issuer_url()
+        return True
+    except LicenseFailure:
+        return False
 
 
 def panel_domain() -> str:
@@ -120,6 +145,8 @@ def sign(private, *fields) -> str:
 
 
 async def remote(path, body):
+    if path != "/v1/check" and not activation_configured():
+        raise LicenseFailure("unconfigured", 503)
     base = issuer_url()
     try:
         async with httpx.AsyncClient(timeout=10, trust_env=False, follow_redirects=False) as client:
@@ -220,7 +247,13 @@ def licensed_origin(request) -> bool:
 def scope_for(current):
     # A local namespace only. Every live operation still needs a fresh signed check.
     if current.get("state") == "active" and settings.RECEIPTS_ENABLED and current.get("id"):
-        identity = [current["id"], settings.RECEIPTS_LICENSE_URL.strip().rstrip("/").lower(),
+        try:
+            # Preserve the scope of existing credentials, including legacy
+            # installs whose URL came from the former official default.
+            origin = settings.RECEIPTS_LICENSE_URL.strip().rstrip("/").lower() or issuer_url()
+        except LicenseFailure:
+            return None
+        identity = [current["id"], origin,
                     settings.RECEIPTS_LICENSE_PUBLIC_KEY.strip(), panel_domain()]
         return sha256(json.dumps(identity).encode()).hexdigest()
     if current.get("state") == "test" and settings.RECEIPTS_TEST_ENABLED and not settings.RECEIPTS_ENABLED:
@@ -260,6 +293,8 @@ async def activate(code):
     if _activation.locked():
         raise LicenseFailure("busy", 409)
     async with _activation:
+        if not activation_configured():
+            raise LicenseFailure("unconfigured", 503)
         issuer = issuer_url()
         current = await status()
         if current.get("state") == "active":

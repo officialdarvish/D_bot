@@ -29,6 +29,11 @@ test('dashboard exports history and valid dates through the actual prefixed admi
     assert.equal(form.getAttribute('action'),'/secret/admin/orders-report/pdf');
     assert.equal(form.method,'get');
     assert.equal(form.elements.start_date.value,'2026-01-01');
+    for (const dateInput of [form.elements.start_date,form.elements.end_date]) {
+      assert.equal(dateInput.type,'date');
+      assert.equal(dateInput.closest('label').classList.contains('form-field'),true);
+      assert.equal(dateInput.dir,'ltr');
+    }
     assert.equal(form.elements.start_date.required,true);
     assert.equal(form.elements.end_date.required,true);
     assert.equal(form.querySelector('button').disabled,false);

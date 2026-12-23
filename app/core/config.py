@@ -1,13 +1,17 @@
 from functools import lru_cache
+from hashlib import sha256
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-# Operator-provided PUBLIC issuer key from the verified li.botgiftshop.ir
-# installation. Never embed the private issuer signing key. Managed issuer
-# upgrades preserve its existing .env; operators can explicitly replace the
-# public pin after an authorized key rotation.
-OFFICIAL_RECEIPTS_ISSUER = "https://li.botgiftshop.ir"
+# Public issuer verification key; never include private signing material.
+# Legacy URL fingerprint permits only the known prior issuer to be recovered
+# from local binding state; it is not encryption or a substitute for provisioning.
+OFFICIAL_RECEIPTS_ISSUER_FINGERPRINT = "cee6682f7ef064e47da996d1a432358c5af18e3620dc8744ce06dddd1e2373b0"
 OFFICIAL_RECEIPTS_PUBLIC_KEY = "OaPRr3Ym9bsZ7pnmd86ZOchQYACPCwuSTnFdg3GlwIM"
+
+def is_legacy_receipts_issuer(value: str) -> bool:
+    return sha256(value.strip().rstrip("/").lower().encode()).hexdigest() == OFFICIAL_RECEIPTS_ISSUER_FINGERPRINT
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file='.env', env_file_encoding='utf-8', extra='ignore')
@@ -28,7 +32,7 @@ class Settings(BaseSettings):
     # Enable the official license gate, not an entitlement. The receipt API
     # still requires a fresh, signed, bound active license.
     RECEIPTS_ENABLED: bool = True
-    RECEIPTS_LICENSE_URL: str = OFFICIAL_RECEIPTS_ISSUER
+    RECEIPTS_LICENSE_URL: str = ""
     RECEIPTS_LICENSE_PUBLIC_KEY: str = OFFICIAL_RECEIPTS_PUBLIC_KEY
     RECEIPTS_BOT_USERNAME: str = ''
     RECEIPTS_TEST_ENABLED: bool = False
@@ -101,16 +105,15 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def official_receipts_defaults(self):
-        # Older templates had both issuer fields blank. Supply the official pair
-        # only when BOTH are blank/missing or when the URL is the official issuer.
-        # A custom issuer never inherits the official key by mistake.
+        # No public URL default. Private deployment provisioning is required.
+        # Keep the known public pin for legacy recovery and explicit official
+        # installs; custom issuers must provision their own key.
         url = self.RECEIPTS_LICENSE_URL.strip()
         key = self.RECEIPTS_LICENSE_PUBLIC_KEY.strip()
-        if not url:
-            self.RECEIPTS_LICENSE_URL = OFFICIAL_RECEIPTS_ISSUER
-        if not key and self.RECEIPTS_LICENSE_URL.rstrip('/') == OFFICIAL_RECEIPTS_ISSUER:
-            self.RECEIPTS_LICENSE_PUBLIC_KEY = OFFICIAL_RECEIPTS_PUBLIC_KEY
-        if self.RECEIPTS_LICENSE_URL.rstrip('/') != OFFICIAL_RECEIPTS_ISSUER and 'RECEIPTS_LICENSE_PUBLIC_KEY' not in self.model_fields_set:
+        if not url or is_legacy_receipts_issuer(url):
+            if not key:
+                self.RECEIPTS_LICENSE_PUBLIC_KEY = OFFICIAL_RECEIPTS_PUBLIC_KEY
+        elif 'RECEIPTS_LICENSE_PUBLIC_KEY' not in self.model_fields_set:
             self.RECEIPTS_LICENSE_PUBLIC_KEY = ''
         return self
 

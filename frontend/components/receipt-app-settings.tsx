@@ -15,7 +15,7 @@ type BankCard = {id:number; name:string; suffix:string; package:string; title:st
 type License = {state:string; days_left?:number | null; id?:string};
 type Config = {
   license?:License;
-  enabled:boolean; reviewers:number[]; cards:BankCard[];
+  enabled:boolean; activation_configured?:boolean; reviewers:number[]; cards:BankCard[];
   devices:{id:number; role:Role; actor:number | null; card_id:number | null}[];
 };
 
@@ -196,7 +196,7 @@ export function ReceiptAppSettings({onClose, onAuthRequired}: {onClose:() => voi
         <button type="button" className="btn" disabled={busy} onClick={() => void refreshLicense()}>
           {fa ? 'بررسی دوبارهٔ لایسنس و دستگاه‌ها' : 'Refresh license and devices'}
         </button>
-        {!licensed && ['unused','expired','revoked','binding_mismatch','suspended'].includes(license.state) && <form className="form-grid" onSubmit={activateLicense}>
+        {!licensed && config.activation_configured && ['unused','expired','revoked','binding_mismatch','suspended'].includes(license.state) && <form className="form-grid" onSubmit={activateLicense}>
           <label className="form-field">{fa ? 'کد لایسنس' : 'License key'}
             <input dir="ltr" type="password" value={licenseCode} onChange={event => setLicenseCode(event.target.value)}
               maxLength={60} autoComplete="off" placeholder="DBR1-…" required/>

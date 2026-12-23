@@ -16,8 +16,8 @@ export function RevenueExport({cycleStart, language}: {cycleStart?: string; lang
     <form className="revenue-export-dates" action={path} method="get" onSubmit={(event) => {
       if (!valid) event.preventDefault();
     }}>
-      <label>{t('Start date (UTC)', 'تاریخ شروع (UTC)')}<input type="date" name="start_date" required value={start} onChange={(event) => setStart(event.target.value)} dir="ltr" /></label>
-      <label>{t('End date (UTC)', 'تاریخ پایان (UTC)')}<input type="date" name="end_date" required value={end} onChange={(event) => setEnd(event.target.value)} dir="ltr" /></label>
+      <label className="form-field">{t('Start date (UTC)', 'تاریخ شروع (UTC)')}<input type="date" name="start_date" required value={start} onChange={(event) => setStart(event.target.value)} dir="ltr" /></label>
+      <label className="form-field">{t('End date (UTC)', 'تاریخ پایان (UTC)')}<input type="date" name="end_date" required value={end} onChange={(event) => setEnd(event.target.value)} dir="ltr" /></label>
       <button className="btn" type="submit" disabled={!valid}><Download size={15} />{t('Export Selected Dates', 'خروجی بازه انتخابی')}</button>
       {!valid && <span className="muted" role="status">{t('Choose a valid date range.', 'یک بازه تاریخی معتبر انتخاب کنید.')}</span>}
     </form>

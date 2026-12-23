@@ -16,7 +16,7 @@ from app.core.config import settings
 from app.database.models import PaymentCard
 from app.database.session import SessionLocal
 from .api import access_digest
-from .license_client import LicenseFailure, TEXT, activate, issuer_url, panel_domain, require_active, status
+from .license_client import LicenseFailure, TEXT, activate, activation_configured, panel_domain, require_active, status
 from .matching import lock_account, now_utc
 from .models import ReceiptAccount, ReceiptAutoPolicy, ReceiptCredential, ReceiptPairing
 from .parse import normalize
@@ -64,7 +64,7 @@ async def config():
                    for key in credentials]
         if license_info.get('state') not in {'test', 'active'}:
             # Revocation must remain available during an issuer outage.
-            return no_store(enabled=True, license=license_info, reviewers=[], cards=[], devices=devices)
+            return no_store(enabled=True, license=license_info, activation_configured=activation_configured(), reviewers=[], cards=[], devices=devices)
         cards = (await session.execute(select(PaymentCard, ReceiptAccount).outerjoin(
             ReceiptAccount, ReceiptAccount.card_id == PaymentCard.id
         ).where(PaymentCard.is_active.is_(True)).order_by(PaymentCard.id))).all()
@@ -84,7 +84,7 @@ async def config():
                               'match_seconds': account.match_seconds if account else 60,
                               'wait_seconds': account.wait_seconds if account else 1800,
                               'ceiling': account.ceiling if account else 0})
-        return no_store(enabled=True, license=license_info, reviewers=settings.staff_ids, cards=all_cards, devices=devices)
+        return no_store(enabled=True, license=license_info, activation_configured=activation_configured(), reviewers=settings.staff_ids, cards=all_cards, devices=devices)
 
 
 @router.post('/license')
@@ -103,12 +103,8 @@ async def activate_license(request: Request, code: str = Form()):
 
 @licence_router.get('')
 async def licence_config():
-    try:
-        issuer = issuer_url()
-    except LicenseFailure:
-        issuer = None
     return no_store(license=await status(), live_enabled=settings.RECEIPTS_ENABLED,
-                    issuer=issuer, purchase_url='https://t.me/officialdarvish_bot')
+                    activation_configured=activation_configured(), purchase_url='https://t.me/officialdarvish_bot')
 
 
 @licence_router.post('/activate')
