@@ -49,11 +49,13 @@ case "$mode" in
       "$tools/apksigner" verify --print-certs "$1" | awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $NF}'
     }
     previous="$(cert "$DBOT_PREVIOUS_APK")"
-    [[ "$previous" =~ ^[0-9a-f]{64}$ ]] || exit 3
+    pinned="$(tr -d '[:space:]' < "$src/signing-certificate.sha256")"
+    [[ "$pinned" =~ ^[0-9a-f]{64}$ && "$previous" == "$pinned" ]] || {
+      echo 'Previous APK does not have the canonical 0.3.2+ signing certificate.' >&2; exit 3;
+    }
     previous_info="$("$tools/aapt" dump badging "$DBOT_PREVIOUS_APK")"
-    [[ "$previous_info" == "package: name='ir.dbot.receipts' versionCode='2' versionName='0.2.0'"* ||
-       "$previous_info" == "package: name='ir.dbot.receipts' versionCode='3' versionName='0.3.0'"* ||
-       "$previous_info" == "package: name='ir.dbot.receipts' versionCode='4' versionName='0.3.1'"* ]] || exit 3
+    previous_code="$(sed -n "s/^package: name='ir.dbot.receipts' versionCode='\([0-9][0-9]*\)'.*/\1/p" <<< "$previous_info")"
+    [[ "$previous_code" =~ ^[0-9]+$ && "$previous_code" -ge 5 && "$previous_code" -le "$version_code" ]] || exit 3
     signing=(--ks "$DBOT_RELEASE_KEYSTORE" --ks-key-alias "$DBOT_RELEASE_ALIAS" --ks-pass env:DBOT_RELEASE_PASS)
     if [[ -n "${DBOT_RELEASE_KEY_PASS:-}" ]]; then signing+=(--key-pass env:DBOT_RELEASE_KEY_PASS); fi
     ;;

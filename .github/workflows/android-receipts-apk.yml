@@ -27,9 +27,9 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-      - name: Install official Android SDK platform and build tools
+      - name: Fetch and verify official Android SDK and build tools from pinned AOSP
         run: |
-          sdkmanager --install "platforms;android-35" "build-tools;35.0.0"
+          bash android/receipts/fetch-aosp-build-tools.sh "$RUNNER_TEMP/receipt-aosp35"
       - name: Fetch and verify pinned Maven dependencies
         run: |
           mkdir -p "$RUNNER_TEMP/receipt-deps"
@@ -47,9 +47,9 @@ jobs:
           java -ea -cp "$RUNNER_TEMP/receipt-parser:$RUNNER_TEMP/receipt-deps/json.jar" ir.dbot.receipts.ParserTest
       - name: Build and verify universal unsigned APK
         run: |
-          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK missing}}"
-          export ANDROID_PLATFORM_JAR="$sdk_root/platforms/android-35/android.jar"
-          export ANDROID_BUILD_TOOLS="$sdk_root/build-tools/35.0.0"
+          sdk_root="$RUNNER_TEMP/receipt-aosp35"
+          export ANDROID_PLATFORM_JAR="$sdk_root/35/public/android.jar"
+          export ANDROID_BUILD_TOOLS="$sdk_root/tools/linux/bin"
           export ECJ_JAR="$RUNNER_TEMP/receipt-deps/ecj.jar"
           mkdir -p "$RUNNER_TEMP/receipt-apk"
           apk="$RUNNER_TEMP/receipt-apk/D-Bot-Receipts-0.3.2-universal-unsigned.apk"

@@ -34,13 +34,23 @@ bash android/receipts/build-apk.sh unsigned "$PWD/unsigned.apk"
 
 نسخهٔ preview یک برنامهٔ آفلاین مجزا با شناسهٔ ir.dbot.receipts.preview و کلید موقت است. سرویس اعلان، دسترسی شبکه و اتصال به سرور ندارد. برای نصب مجدد پیش‌نمایش با امضای دیگر فقط پیش‌نمایش قبلی را حذف کنید. نصب اصلی و صف آن را پاک نکنید. فایل unsigned برای نصب مستقیم نیست. هیچ‌یک به‌جای APK اصلی منتشر نمی‌شوند.
 
-برای به‌روزرسانی نصب اصلی، APK اصیل 0.2.0، 0.3.0 یا 0.3.1 و کلید قبلی را در محیط امن فراهم کنید. DBOT_PREVIOUS_APK، DBOT_RELEASE_KEYSTORE، DBOT_RELEASE_ALIAS و DBOT_RELEASE_PASS و در صورت نیاز DBOT_RELEASE_KEY_PASS را از طریق مدیریت اسرار تنظیم کنید. فایل کلید و رمزها را در پروژه یا چت قرار ندهید.
+نسخهٔ رسمی 0.3.2 اولین بسته با امضای جدید تأییدشدهٔ مالک است. برای به‌روزرسانی آن، APK اصیل 0.3.2 یا نسخهٔ رسمی جدیدتر با همان گواهی و کلید اختصاصی مالک را در محیط امن فراهم کنید. اثرانگشت عمومی گواهی در `signing-certificate.sha256` ثابت شده است. نسخه‌های قدیمی با امضای متفاوت قابل ارتقای مستقیم نیستند. DBOT_PREVIOUS_APK، DBOT_RELEASE_KEYSTORE، DBOT_RELEASE_ALIAS و DBOT_RELEASE_PASS و در صورت نیاز DBOT_RELEASE_KEY_PASS را از طریق مدیریت اسرار تنظیم کنید. فایل کلید و رمزها را در پروژه یا چت قرار ندهید.
 
 ```bash
 bash android/receipts/build-apk.sh release "$PWD/receipts-release.apk"
 ```
 
 اسکریپت نسخه، بسته و صحت امضای APK قبلی را بررسی می‌کند. فایل نهایی فقط در صورت یکسان بودن اثر انگشت SHA-256 گواهی قبلی و جدید تحویل می‌شود. در صورت عدم تطابق، برای نصب واقعی تصمیم مالک دربارهٔ مهاجرت لازم است. پیش از توزیع، نصب تازه، ارتقای درجا، صف رمزگذاری‌شده پس از reboot، اعلان و TalkBack روی دستگاه واقعی آزمون شوند.
+
+## ابزار ساخت بدون نصب SDK سراسری
+
+```bash
+bash android/receipts/fetch-aosp-build-tools.sh "$PWD/.android-tools"
+export ANDROID_PLATFORM_JAR="$PWD/.android-tools/35/public/android.jar"
+export ANDROID_BUILD_TOOLS="$PWD/.android-tools/tools/linux/bin"
+```
+
+ابزارها از کامیت ثابت رسمی Android Open Source Project دریافت و با SHA-256 بررسی می‌شوند؛ فایل‌های SDK، کلید خصوصی و رمز جزء سورس یا انتشار نیستند.
 
 ## آزمون
 
