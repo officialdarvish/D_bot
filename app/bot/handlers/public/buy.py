@@ -2,7 +2,7 @@ from app.bot.ui_navigation import receipt_message
 from app.bot.ui_navigation import terminal_delivery
 from datetime import datetime, timedelta
 import asyncio
-import random, string, re
+import random, string, re, secrets
 from aiogram import Router, F
 from aiogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery
 from aiogram.fsm.context import FSMContext
@@ -16,6 +16,7 @@ from app.database.models import User, Server, ServerCategory, Plan, PaymentCard,
 from app.bot.states.public_states import BuyFlow, QueryClient, DiscountInput
 from app.bot.states.admin_states import OrderReceiptReject
 from app.services.xui_service import XuiService
+from app.xui.client import SanaeiNodeApplyUnconfirmed
 from app.services.mikrotik_service import MikroTikService
 from app.services.pasarguard_service import PasarGuardService, PasarGuardUsernameConflict, pasarguard_username_error, PASARGUARD_USERNAME_TAKEN_ERROR
 from app.services.service_type_catalog import (
@@ -122,6 +123,14 @@ def processing_only_keyboard(text: str = '⏳ در حال ساخت سرویس...
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text=text, callback_data='noop')]
     ])
+
+def sanaei_review_keyboard(order_id: int) -> InlineKeyboardMarkup:
+    # First open the review instructions; the separate confirmation cannot be
+    # reached by an old ordinary receipt approval button.
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text='⚠️ بررسی دستی سنایی', callback_data=f'order:node_review:{order_id}')
+    ]])
+
 
 def failed_retry_keyboard(order_id: int, *, is_renewal: bool = False) -> InlineKeyboardMarkup:
     retry_text = '🔁 تلاش مجدد تمدید' if is_renewal else '🔁 تلاش مجدد خرید جدید'
@@ -1422,7 +1431,7 @@ async def process_approved_order_background(
                     await edit_admin_receipt_keyboard(bot, admin_receipt_chat_id, admin_receipt_message_id, approved_only_keyboard('✅ رسید تایید شد.', order_id=order_id))
                     await send_admin_notice(bot, admin_chat_id, f'✅ سفارش #{order_id} قبلاً پرداخت‌شده ثبت شده است.')
                     return
-                if order.status in {'rejected', 'cancelled'}:
+                if order.status in {'rejected', 'cancelled'} or (order.pricing_meta or {}).get('sanaei_node_review'):
                     return
                 if order.status != 'processing':
                     # The callback handler normally sets this before scheduling the task.
@@ -1597,6 +1606,8 @@ async def process_approved_order_background(
                     order.status = 'failed'
                     meta = dict(order.pricing_meta or {})
                     meta['receipt_last_failure'] = {'reason': receipt_failure_reason(exc), 'at': datetime.utcnow().isoformat()}
+                    if isinstance(exc, SanaeiNodeApplyUnconfirmed):
+                        meta['sanaei_node_review'] = {'operation': exc.operation, 'nodes': list(exc.nodes), 'nonce': secrets.token_urlsafe(9)}
                     order.pricing_meta = meta
                     await session.commit()
         except Exception:
@@ -1614,6 +1625,13 @@ async def process_approved_order_background(
             )
             return
 
+        if isinstance(exc, SanaeiNodeApplyUnconfirmed):
+            await edit_admin_receipt_keyboard(bot, admin_receipt_chat_id, admin_receipt_message_id, sanaei_review_keyboard(order_id))
+            await report_bot_error(bot, exc, context=f'Background admin approval service provisioning failed order_id={order_id}')
+            await send_admin_notice(bot, admin_chat_id, f'⚠️ سفارش #{order_id} نیازمند بررسی دستی سنایی است.\n{exc.review_message}\nتلاش مجدد عادی غیرفعال است.', reply_markup=sanaei_review_keyboard(order_id))
+            if buyer_chat_id and not (order and order.checkout_key):
+                await send_buyer_notice(bot, buyer_chat_id, '✅ رسید شما ثبت شده است.\n' + exc.user_message)
+            return
         await edit_admin_receipt_keyboard(bot, admin_receipt_chat_id, admin_receipt_message_id, failed_retry_keyboard(order_id, is_renewal=is_renewal_order))
         await report_bot_error(bot, exc, context=f'Background admin approval service provisioning failed order_id={order_id}')
         await send_admin_notice(
@@ -1631,6 +1649,26 @@ async def process_approved_order_background(
                 (('✅ رسید شما تایید شد، اما تمدید سرویس با مشکل موقت مواجه شده است.\n' if is_renewal_order else '✅ رسید شما تایید شد، اما خرید جدید با مشکل موقت مواجه شده است.\n')
                 + 'پشتیبانی در حال بررسی است و نتیجه از همین ربات اطلاع‌رسانی می‌شود.')
             )
+
+
+@router.callback_query(F.data.startswith('order:node_review:'))
+async def sanaei_node_review_cb(callback: CallbackQuery):
+    oid = int(callback.data.split(':')[-1])
+    async with SessionLocal() as session:
+        order = await session.get(Order, oid)
+        review = (order.pricing_meta or {}).get('sanaei_node_review') if order else None
+        if not order or not can_review_order(callback.from_user.id, order) or order.status != 'failed' or not review:
+            await safe_callback_answer(callback, 'سفارش نیازمند بررسی نیست یا دسترسی ندارید.', show_alert=True)
+            return
+    await callback.message.answer(
+        '⚠️ تغییر ممکن است روی سرور اصلی یا بعضی نودها ثبت شده باشد.\n'
+        'فقط اگر بررسی کردید که عملیات قبلی اعمال نشده یا تغییرات آن کاملاً برگشت داده شده و تکرار موجب ساخت یا تمدید دوباره نمی‌شود، دکمه زیر را بزنید. '
+        'اگر عملیات قبلی انجام شده، دوباره اجرا نکنید و سفارش را دستی تطبیق دهید.',
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text='تأیید بررسی و تلاش مجدد', callback_data=f'order:approve:node_checked:{review["nonce"]}:{oid}')
+        ]]),
+    )
+    await safe_callback_answer(callback)
 
 
 @router.callback_query(F.data.startswith('order:approve:'))
@@ -1670,6 +1708,16 @@ async def approve_order_cb(callback: CallbackQuery):
             await mark_message_status(callback, '❌ این رسید قبلاً رد/لغو شده است.')
             await safe_callback_answer(callback, 'این رسید قبلاً رد یا لغو شده است.', show_alert=True)
             return
+        node_review = (order.pricing_meta or {}).get('sanaei_node_review')
+        is_review_confirmation = (callback.data or '').startswith('order:approve:node_checked:')
+        explicitly_checked = bool(node_review and node_review.get('nonce') and (callback.data or '') == f'order:approve:node_checked:{node_review["nonce"]}:{oid}')
+        if node_review and not explicitly_checked:
+            await safe_callback_answer(callback, 'ابتدا وضعیت نودها را دستی بررسی کنید.', show_alert=True)
+            await edit_admin_receipt_keyboard(bot, admin_receipt_chat_id, admin_receipt_message_id, sanaei_review_keyboard(oid))
+            return
+        if is_review_confirmation and not explicitly_checked:
+            await safe_callback_answer(callback, 'این تأیید بررسی دیگر معتبر نیست.', show_alert=True)
+            return
         if order.status not in {'waiting_receipt', 'failed'}:
             await mark_message_status(callback, f'⚠️ وضعیت سفارش: {order.status}')
             await safe_callback_answer(callback, f'وضعیت سفارش: {order.status}', show_alert=True)
@@ -1678,6 +1726,9 @@ async def approve_order_cb(callback: CallbackQuery):
         order.status = 'processing'
         meta = dict(order.pricing_meta or {})
         meta['receipt_processing_started_at'] = datetime.utcnow().isoformat()
+        if explicitly_checked:
+            meta.pop('sanaei_node_review', None)
+            meta['sanaei_node_review_checked_at'] = datetime.utcnow().isoformat()
         order.pricing_meta = meta
         await session.commit()
 
@@ -1709,6 +1760,9 @@ async def reject_order_cb(callback: CallbackQuery, state: FSMContext):
             return
         if not can_review_order(callback.from_user.id, order):
             await safe_callback_answer(callback, 'شما مسئول بررسی این سفارش نیستید.', show_alert=True)
+            return
+        if (order.pricing_meta or {}).get('sanaei_node_review'):
+            await safe_callback_answer(callback, 'ابتدا نتیجه عملیات روی نودها را بررسی کنید.', show_alert=True)
             return
         if order.status == 'paid':
             await mark_message_status(callback, '✅ این رسید قبلاً تایید شده است.')
@@ -1762,6 +1816,10 @@ async def reject_order_reason(message: Message, state: FSMContext):
         if not can_review_order(message.from_user.id, order):
             await state.clear()
             await message.answer('❌ شما مسئول بررسی این سفارش نیستید.')
+            return
+        if (order.pricing_meta or {}).get('sanaei_node_review'):
+            await state.clear()
+            await message.answer('ابتدا نتیجه عملیات روی نودها را بررسی کنید.')
             return
         if order.status == 'paid':
             await state.clear()

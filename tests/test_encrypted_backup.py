@@ -270,7 +270,8 @@ def test_cli_archive_encrypts_database_env_and_project_without_bundled_key(tmp_p
                 await session.commit()
         await engine.dispose()
     asyncio.run(seed_cli())
-    (application/'.env').write_text(f'BOT_TOKEN=123456:TEST_ONLY\nFERNET_KEY={fixture_fernet_key}\nDATABASE_URL={database_url}\nBACKUP_ENCRYPTION_KEY={key}\nBACKUP_ENCRYPTION_KEY_FILE={tmp_path/'private'/'backup.key'}\nPOSTGRES_USER=dbot\n')
+    backup_key_path=tmp_path/'private'/'backup.key'
+    (application/'.env').write_text(f'BOT_TOKEN=123456:TEST_ONLY\nFERNET_KEY={fixture_fernet_key}\nDATABASE_URL={database_url}\nBACKUP_ENCRYPTION_KEY={key}\nBACKUP_ENCRYPTION_KEY_FILE={backup_key_path}\nPOSTGRES_USER=dbot\n')
     (application/'code.py').write_text('print("demo")\n')
     docker = bins/'docker'
     # The actual control script, actual Python CLI and actual crypto run. Only

@@ -33,7 +33,7 @@ _context = ContextVar('dbot_ui_context', default=None)
 _role = ContextVar('dbot_ui_role', default=None)
 _bypass = ContextVar('dbot_ui_internal_transport', default=False)
 _receipt_flow = ContextVar('dbot_receipt_flow', default=False)
-RECEIPT_ACTIONS=('order:approve:','order:reject:','wallet_topup:approve:','wallet_topup:reject:','resadmin:req_approve:','resadmin:req_reject:','pgadmin:approve:','pgadmin:reject:','paygwallet:review:')
+RECEIPT_ACTIONS=('order:approve:','order:reject:','order:node_review:','wallet_topup:approve:','wallet_topup:reject:','resadmin:req_approve:','resadmin:req_reject:','pgadmin:approve:','pgadmin:reject:','paygwallet:review:')
 logger = logging.getLogger(__name__)
 CALLBACK_ACK_TIMEOUT = 3
 _redis = None
@@ -390,7 +390,7 @@ async def dispatch_ui_method(bot, method, send):
     if not outgoing and not editing: return await send(method)
     markup = getattr(method, 'reply_markup', None)
     independent = role!='page' and outgoing and isinstance(markup, InlineKeyboardMarkup) and any(
-        any((b.callback_data or '').startswith(prefix) for prefix in ('order:approve:', 'order:reject:', 'wallet_topup:approve:', 'wallet_topup:reject:', 'pgadmin:approve:', 'pgadmin:reject:', 'resadmin:req_approve:', 'resadmin:req_reject:', 'resadmin:access_approve:', 'paygwallet:review:'))
+        any((b.callback_data or '').startswith(prefix) for prefix in ('order:approve:', 'order:reject:', 'order:node_review:', 'wallet_topup:approve:', 'wallet_topup:reject:', 'pgadmin:approve:', 'pgadmin:reject:', 'resadmin:req_approve:', 'resadmin:req_reject:', 'resadmin:access_approve:', 'paygwallet:review:'))
         for row in markup.inline_keyboard for b in row)
     if independent:
         return await send(method.model_copy(update={'reply_markup':normalize_markup(markup)}))

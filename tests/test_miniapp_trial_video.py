@@ -300,3 +300,16 @@ def test_tutorial_seek_serves_exact_ranges_without_gzip_and_closes_files(client,
                 user=await s.get(User,1);user.is_blocked=True;await s.commit()
         asyncio.run(block())
         assert c.get(url,headers={'Range':'bytes=0-1'}).status_code==403 and len(tracked)==before
+
+
+def test_pending_sanaei_trial_keeps_entitlement_for_review(trials,monkeypatch):
+    from app.xui.client import SanaeiNodeApplyUnconfirmed
+    c,sessions,values,calls,failed=trials
+    pending=AsyncMock(side_effect=SanaeiNodeApplyUnconfirmed(operation='add',nodes=[7]))
+    monkeypatch.setattr(trial,'_create_test_account_on_target',pending)
+    assert c.post('/api/miniapp/trial',headers=H,json={'key':str(uuid.uuid4())}).status_code==200
+    asyncio.run(actions.process_operations())
+    data=c.get('/api/miniapp/trial',headers=H).json()
+    assert data['used'] and data['operation']['status']=='failed'
+    assert data['operation']['result']['retryable'] is False
+    assert pending.await_count==2

@@ -16,7 +16,7 @@ from app.database.models import User, Server, ClientService, TestAccountUsage, T
 from app.database.defaults import get_setting_value
 from app.bot.keyboards.common import BTN_TEST_ACCOUNT, CB_TEST_ACCOUNT, back_main_inline, report_home_inline
 from app.bot.service_presenter import send_service_info
-from app.xui.client import XuiClientPayload
+from app.xui.client import XuiClientPayload, SanaeiNodeApplyUnconfirmed
 from app.services.xui_service import XuiService
 from app.services.mikrotik_service import MikroTikService
 from app.services.pasarguard_service import PasarGuardService
@@ -445,7 +445,7 @@ async def handle_test_account(target, telegram_id: int, username: str | None, *,
             )
             successes.append(created)
         except Exception as exc:
-            failures.append({'server_id': item.get('server_id'), 'error': str(exc)})
+            failures.append({'server_id': item.get('server_id'), 'error': str(exc), 'node_review': isinstance(exc, SanaeiNodeApplyUnconfirmed)})
             await report_bot_error(
                 target.bot,
                 exc,
@@ -454,6 +454,14 @@ async def handle_test_account(target, telegram_id: int, username: str | None, *,
             )
 
     if not successes:
+        # A known-pending node write may already have provisioned a trial.
+        # Keep its reserved entitlement for manual review rather than create a second one.
+        if any(failure.get('node_review') for failure in failures):
+            await _delete_progress_message(progress_message)
+            message = SanaeiNodeApplyUnconfirmed.user_message
+            if not native:
+                await ui_page(target, message, reply_markup=back_main_inline())
+            return {'ok':False,'message':message,'retryable':False}
         # Nothing was delivered; release the entitlement so a normal user can retry.
         if usage_id is not None:
             async with SessionLocal() as session:

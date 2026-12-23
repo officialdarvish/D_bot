@@ -130,7 +130,10 @@ async def pending_receipts_detail(callback: CallbackQuery):
             file_id = order.receipt_file_id
             desc = order_summary(order, user, plan, server, service, event='🧾 رسید تأییدنشده')
             desc += '\n\nوضعیت: ' + receipt_status_label(order.status)
-            if order.status == 'processing':
+            if (order.pricing_meta or {}).get('sanaei_node_review'):
+                desc += '\n⚠️ نتیجه اعمال تغییر در نودهای سنایی نامشخص است؛ قبل از تکرار، بررسی دستی لازم است.'
+                actions = [('⚠️ بررسی دستی سنایی', f'order:node_review:{oid}')]
+            elif order.status == 'processing':
                 desc += '\nاین سفارش در حال پردازش است؛ تأیید مجدد و رد رسید تا پایان عملیات غیرفعال است.'
                 actions = []
             else:

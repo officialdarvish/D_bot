@@ -6,7 +6,7 @@ import httpx
 
 from app.core.security import decrypt_text
 from app.database.models import Server, Plan
-from app.xui.client import XUIClient, XuiClientPayload
+from app.xui.client import XUIClient, XuiClientPayload, SanaeiNodeApplyUnconfirmed
 
 logger = logging.getLogger(__name__)
 _PLAN_HWID_SYNC_TASKS: set[asyncio.Task] = set()
@@ -524,6 +524,8 @@ class XuiService:
 
             try:
                 created = await xui.add_client_to_inbounds(clean_ids, payload)
+            except SanaeiNodeApplyUnconfirmed:
+                raise
             except Exception as exc:
                 # A panel may have had inbounds deleted/recreated manually. Refresh
                 # once with the same session, then retry only for an ID-related error.
@@ -582,6 +584,9 @@ class XuiService:
             # applied only after the client exists on the panel.
             try:
                 await self._apply_plan_group(xui, panel_email, selected_group)
+            except SanaeiNodeApplyUnconfirmed:
+                # The master may already have applied the group; do not delete the client.
+                raise
             except Exception:
                 # The newly created client is not yet recorded in D Bot's DB.
                 # Undo only THIS successful creation if its required group
@@ -589,6 +594,8 @@ class XuiService:
                 # an untracked client behind on the panel.
                 try:
                     await xui.delete_client_by_email(panel_email)
+                except SanaeiNodeApplyUnconfirmed:
+                    raise
                 except Exception:
                     logger.exception('Could not roll back new client after group assignment failed: %s', panel_email)
                 raise
@@ -658,6 +665,8 @@ class XuiService:
         seen: set[int] = set()
         while current is not None and id(current) not in seen:
             seen.add(id(current))
+            if isinstance(current, SanaeiNodeApplyUnconfirmed):
+                return False
             if isinstance(current, httpx.TransportError):
                 return True
             message = f'{type(current).__name__}: {current}'.lower()
@@ -756,6 +765,8 @@ class XuiService:
             attach_returned = True
             try:
                 await xui.attach_client(panel_email, required_ids)
+            except SanaeiNodeApplyUnconfirmed:
+                raise
             except Exception as attach_exc:
                 attach_returned = False
                 if not self._is_transient_panel_error(attach_exc):
@@ -796,6 +807,8 @@ class XuiService:
                     await xui.bulk_attach_clients([panel_email], missing_ids or required_ids)
                     panel_ids = required_ids
                     membership_verified = True
+                except SanaeiNodeApplyUnconfirmed:
+                    raise
                 except Exception as bulk_exc:
                     if not self._is_transient_panel_error(bulk_exc):
                         return None
@@ -827,6 +840,8 @@ class XuiService:
                     try:
                         await xui.detach_client(panel_email, extra_ids)
                         detach_returned = True
+                    except SanaeiNodeApplyUnconfirmed:
+                        raise
                     except Exception as detach_exc:
                         if not self._is_transient_panel_error(detach_exc):
                             return None
@@ -930,6 +945,8 @@ class XuiService:
             reconciled = await self._reconcile_reseller_renew_after_timeout(
                 server, identifiers, total_gb, expire_days, inbound_mode=inbound_mode, inbound_ids=list(inbound_ids or [])
             )
+        except SanaeiNodeApplyUnconfirmed:
+            raise
         except Exception:
             reconciled = None
         if reconciled:

@@ -168,3 +168,38 @@ def test_long_receipt_details_are_not_lost_in_media_caption(receipts,monkeypatch
     assert bot.send_photo.await_args.kwargs['reply_markup'] is None
     assert long in bot.send_message.await_args.args[1]
     assert 'order:approve:10' in codes(bot.send_message.await_args.kwargs['reply_markup'])
+
+
+def test_sanaei_pending_receipt_requires_explicit_review(receipts,monkeypatch):
+    from app.xui.client import SanaeiNodeApplyUnconfirmed
+    sessions,bot=receipts
+    build=AsyncMock(side_effect=SanaeiNodeApplyUnconfirmed(operation="add",nodes=[7]))
+    monkeypatch.setattr(buy,'build_service',build)
+    async def run():
+        await buy.process_approved_order_background(10,bot,admin_chat_id=99)
+        async with sessions() as s:
+            order=await s.get(Order,10)
+            assert order.status=='failed'
+            review=order.pricing_meta['sanaei_node_review']
+            assert review['operation']=='add' and review['nodes']==[7] and review['nonce']
+            confirmation=f'order:approve:node_checked:{review["nonce"]}:10'
+            assert order.receipt_file_id=='telegram-receipt'
+        await inbox.pending_receipts_detail(callback(bot))
+        assert 'order:node_review:10' in codes(bot.send_photo.await_args.kwargs['reply_markup'])
+        assert 'order:approve:10' not in codes(bot.send_photo.await_args.kwargs['reply_markup'])
+        await buy.approve_order_cb(callback(bot,data='order:approve:10'))
+        await buy.process_approved_order_background(10,bot)
+        build.assert_awaited_once()
+        queued=[]
+        monkeypatch.setattr(buy,'asyncio',SimpleNamespace(create_task=lambda coro:queued.append(coro)))
+        await buy.approve_order_cb(callback(bot,uid=88,data=confirmation))
+        assert not queued
+        await buy.approve_order_cb(callback(bot,data=confirmation))
+        assert len(queued)==1
+        await queued[0]
+        assert build.await_count==2
+        async with sessions() as s:
+            assert (await s.get(Order,10)).pricing_meta['sanaei_node_review']['nonce'] != review['nonce']
+        await buy.approve_order_cb(callback(bot,data=confirmation))
+        assert len(queued)==1
+    asyncio.run(run())

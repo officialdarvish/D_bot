@@ -11,6 +11,7 @@ from app.services.reseller_billing import server_allows,is_payg
 from app.services.miniapp_runtime import native_event,NativeState
 from app.services.live_pricing import plan_price_label
 from app.services.trial_policy import trial_enabled, trial_duration
+from app.xui.client import SanaeiNodeApplyUnconfirmed
 
 router=APIRouter(prefix='/api/miniapp',tags=['Mini App native actions'])
 log=logging.getLogger(__name__)
@@ -405,7 +406,7 @@ async def process_operations():
                             if activity:sid=activity.service_id
                     if success:
                         status='done';result={'service_id':sid if action!='delete' else None,'message':'عملیات با موفقیت انجام شد.'}
-                    else:result={'message':next((t for t in reversed(quiet.texts) if '❌' in t or 'کافی نیست' in t or 'فعال نیست' in t),'عملیات تکمیل نشد؛ برای بررسی با پشتیبانی تماس بگیرید.')}
+                    else:result={'message':next((t for t in reversed(quiet.texts) if '❌' in t or 'کافی نیست' in t or 'فعال نیست' in t or 'وضعیت اعمال تغییرات' in t),'عملیات تکمیل نشد؛ برای بررسی با پشتیبانی تماس بگیرید.')}
                 # Commit success BEFORE delivery: network delivery cannot trigger
                 # another allocation, renewal or financial debit.
                 async with SessionLocal() as s:
@@ -419,7 +420,10 @@ async def process_operations():
             log.exception('Mini App action failed operation=%s',oid)
             async with SessionLocal() as s:
                 op=await s.get(MiniAppOperation,oid)
-                if op.status!='done':op.status='failed';op.result={'message':'انجام عملیات ناموفق بود؛ قبل از تلاش مجدد با پشتیبانی بررسی کنید.'};await s.commit()
+                if op.status!='done':
+                    op.status='failed'
+                    op.result=({'message':exc.user_message,'retryable':False} if isinstance(exc,SanaeiNodeApplyUnconfirmed) else {'message':'انجام عملیات ناموفق بود؛ قبل از تلاش مجدد با پشتیبانی بررسی کنید.'})
+                    await s.commit()
 
 async def recover_operations():
     async with SessionLocal() as s:

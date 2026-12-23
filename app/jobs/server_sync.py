@@ -9,6 +9,7 @@ from app.core.config import settings
 from app.database.models import Server, Plan, ResellerBuildConfig, ClientService
 from app.services.panel_snapshot import apply_panel_expiry, reset_volume_alerts
 from app.services.xui_service import XuiService
+from app.xui.client import SANAEI_TARGET_VERSION
 from app.services.mikrotik_service import MikroTikService
 from app.services.pasarguard_service import PasarGuardService
 from app.services.reseller_service import apply_reseller_usage_delta, release_reserved_volume, drop_inactive_reservation
@@ -235,7 +236,7 @@ async def sync_all_servers() -> None:
                         ok, old_ids, new_ids, err = await refresh_server_inbounds(session, server)
                         if ok:
                             meta = dict(server.meta or {})
-                            meta['sanaei_target_version'] = '3.8.0'
+                            meta['sanaei_target_version'] = SANAEI_TARGET_VERSION
                             meta['sanaei_api_profile'] = 'panel-api-v3'
                             server.meta = meta
                             await session.commit()

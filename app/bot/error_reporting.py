@@ -80,6 +80,9 @@ def _error_reason_fa(exc: BaseException) -> str:
     text = str(exc or '').strip()
     low = f'{type(exc).__name__} {text}'.lower()
 
+    from app.xui.client import SanaeiNodeApplyUnconfirmed
+    if isinstance(exc, SanaeiNodeApplyUnconfirmed):
+        return exc.review_message
     if type(exc).__name__ == 'PasarGuardCreateUnconfirmed':
         return 'نتیجه ساخت اکانت در پاسارگارد نامشخص است؛ پیش از تکرار عملیات، نام را در پنل بررسی کنید تا اکانت تکراری ساخته نشود.'
     if 'query is too old' in low or 'query id is invalid' in low or 'response timeout expired' in low:
@@ -233,5 +236,6 @@ async def show_generic_error(event: Any, reply_markup: Any = None, text: str = G
 async def handle_user_facing_error(event: Any, exc: BaseException, context: str = '', reply_markup: Any = None, bot: Any = None) -> None:
     await report_bot_error(_event_bot(event, bot), exc, context=context, event=event)
     from app.services.pasarguard_service import PasarGuardCreateUnconfirmed
-    text = exc.user_message if isinstance(exc, PasarGuardCreateUnconfirmed) else GENERIC_USER_ERROR_TEXT
+    from app.xui.client import SanaeiNodeApplyUnconfirmed
+    text = exc.user_message if isinstance(exc, (PasarGuardCreateUnconfirmed, SanaeiNodeApplyUnconfirmed)) else GENERIC_USER_ERROR_TEXT
     await show_generic_error(event, reply_markup=reply_markup, text=text)

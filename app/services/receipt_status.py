@@ -13,6 +13,9 @@ def receipt_status_label(status: str) -> str:
 
 def receipt_failure_reason(exc: Exception) -> str:
     """Persist a fixed safe explanation, never URLs, tokens or raw provider errors."""
+    from app.xui.client import SanaeiNodeApplyUnconfirmed
+    if isinstance(exc, SanaeiNodeApplyUnconfirmed):
+        return exc.review_message
     text = str(exc).lower()
     if 'inbound' in text or 'اینباند' in text:
         return 'اینباندهای معتبر پلن یا اتصال آن‌ها روی پنل را بررسی و اصلاح کنید؛ سپس تلاش مجدد را بزنید.'

@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "version": "1.5.0",
-  "build": 14,
+  "build": 15,
   "channel": "main",
   "notes": {
-    "en": "Resolve legacy D BOT regression failures and restore consistent dashboard/report flows; validate provider and backup contracts, and gate releases on tested, freshly built source assets.",
-    "fa": "رفع خطاهای قدیمی D BOT، بهبود مسیر گزارش‌ها و پنل، اعتبارسنجی قرارداد پنل‌های فروش و بازیابی بکاپ و الزامی‌کردن تست و ساخت تازه پیش از انتشار."
+    "en": "Sanaei 3x-ui 3.13 JSON API compatibility, node application confirmation and guarded manual review of uncertain orders; retain legacy API support. Fix Python 3.11 backup test syntax.",
+    "fa": "سازگاری API سنایی ۳.۱۳.۰ و نسخه‌های قبلی، کنترل اعمال تغییر روی نودها و بررسی دستی سفارش‌های نامشخص؛ رفع ناسازگاری تست بکاپ با پایتون ۳.۱۱."
   }
 }

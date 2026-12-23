@@ -31,7 +31,7 @@ from app.services.reseller_service import (
 from app.services.xui_service import XuiService
 from app.services.mikrotik_service import MikroTikService
 from app.services.pasarguard_service import PasarGuardService, pasarguard_username_error, PASARGUARD_USERNAME_TAKEN_ERROR
-from app.xui.client import XuiClientPayload
+from app.xui.client import XuiClientPayload, SanaeiNodeApplyUnconfirmed
 from app.core.config import settings
 from app.database.defaults import get_setting_value, WELCOME_TEXT_DEFAULT
 from app.services.plan_order import saved_plan_order, sort_by_saved_order
@@ -1647,13 +1647,14 @@ async def finish_reseller_create(message: Message, state: FSMContext, hwid_limit
                 error=e,
                 extra_meta={'operation_id': operation_id, 'failure_stage': 'panel_create', 'hwid_limit': hwid_limit},
             )
-            try:
-                if server and getattr(server, 'server_type', None) == 'xui':
-                    await XuiService().delete_client(server, username)
-                elif server and getattr(server, 'server_type', None) == 'mikrotik':
-                    await MikroTikService().delete_user(server, username)
-            except Exception:
-                pass
+            if not isinstance(e, SanaeiNodeApplyUnconfirmed):
+                try:
+                    if server and getattr(server, 'server_type', None) == 'xui':
+                        await XuiService().delete_client(server, username)
+                    elif server and getattr(server, 'server_type', None) == 'mikrotik':
+                        await MikroTikService().delete_user(server, username)
+                except Exception:
+                    pass
             logger.exception(
                 'Reseller create user failed for telegram_id=%s username=%s server_id=%s volume=%s days=%s',
                 message.from_user.id, username, server_id_value, volume, days,

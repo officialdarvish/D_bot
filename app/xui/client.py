@@ -16,7 +16,78 @@ import httpx
 from app.core.config import settings
 
 GB = 1024 ** 3
-SANAEI_TARGET_VERSION = "3.8.0"
+# The modern JSON Client API remains compatible with 3.8.x and later.
+# Target is the release contract reviewed/tested by D BOT, not the live server version.
+SANAEI_MIN_API_VERSION = "3.8.0"
+SANAEI_TARGET_VERSION = "3.13.0"
+
+
+class SanaeiNodeApplyUnconfirmed(RuntimeError):
+    """The master may have committed a write but node application is not confirmed.
+
+    Never classify this as an ordinary transport failure or retry a mutation based
+    on a read of the master's desired state alone.
+    """
+
+    user_message = (
+        "⚠️ وضعیت اعمال تغییرات روی سرور هنوز تأیید نشده است. "
+        "لطفاً عملیات یا پرداخت را دوباره انجام ندهید و با پشتیبانی در ارتباط باشید."
+    )
+    review_message = (
+        "سنایی اعمال تغییر روی یک یا چند نود را تأیید نکرده است. "
+        "ممکن است تغییر روی پنل اصلی ثبت شده باشد. قبل از هر تلاش مجدد، "
+        "وضعیت واقعی کانفیگ روی همه نودها و پنل اصلی را بررسی کنید."
+    )
+
+    def __init__(self, *, operation: str = "client write", nodes: Iterable[int] = ()) -> None:
+        self.operation = operation
+        self.nodes = tuple(sorted(set(nodes)))
+        # No raw response, credentials, or reason string (e.g. timeout) in the
+        # exception; higher layers must not mistake a node failure for a transport retry.
+        super().__init__(f"3x-ui node application unconfirmed: {operation}; nodes={self.nodes}")
+
+
+def _require_node_application(data: Any, method: str, path: str) -> None:
+    """Check optional 3.13 node results as well as the older nodePending flag.
+
+    Absent fields are expected for standalone and older servers. Protobuf is
+    explicitly negotiated by node peers only; this client requests JSON.
+    """
+    if method.upper() not in {"POST", "PUT", "PATCH", "DELETE"} or not isinstance(data, dict):
+        return
+    nodes: set[int] = set()
+    unconfirmed = False
+    # The official envelope is obj. Also tolerate direct/legacy response shapes.
+    for obj in (data, *(data.get(key) for key in ("obj", "data", "result"))):
+        if not isinstance(obj, dict):
+            continue
+        pending = obj.get("nodePending")
+        if pending is True or pending == 1 or str(pending).strip().lower() == "true":
+            unconfirmed = True
+        outcome = obj.get("deleteOutcome")
+        if outcome not in (None, "", "applied", "verified_absent"):
+            unconfirmed = True
+        results = obj.get("nodeResults")
+        if results is not None and not isinstance(results, list):
+            unconfirmed = True
+        for row in results if isinstance(results, list) else ():
+            if not isinstance(row, dict) or row.get("status") != "applied":
+                unconfirmed = True
+                if isinstance(row, dict):
+                    try:
+                        node_id = int(row.get("nodeId"))
+                        if node_id > 0:
+                            nodes.add(node_id)
+                    except (ValueError, TypeError):
+                        pass
+    if unconfirmed:
+        # Only the constant operation family is reported, not path parameters.
+        tail = path.split("/panel/api/clients/", 1)[-1].split("?", 1)[0].split("/")
+        action = tail[-1] if tail[-1] in {"attach", "detach", "externalLinks"} else tail[0]
+        if action not in {"add", "update", "del", "attach", "detach", "externalLinks", "resetTraffic", "updateTraffic", "hwids", "groups", "bulkAdjust", "bulkEnable", "bulkDisable", "bulkDel", "bulkCreate", "bulkAttach", "bulkDetach", "bulkResetTraffic", "resetAllTraffics", "delDepleted", "delOrphans"}:
+            action = "client write"
+        raise SanaeiNodeApplyUnconfirmed(operation=action, nodes=nodes)
+
 
 
 
@@ -580,6 +651,7 @@ class XUIClient:
             if not await self.login():
                 raise
             data = await self._request(method, path, **kwargs)
+        _require_node_application(data, method, path)
         if not self._is_success(data):
             raise RuntimeError(self._error_message(data) or f"3x-ui Client API {method} {path} failed")
         return data
@@ -965,7 +1037,7 @@ class XUIClient:
         if "allowedIPs" in out:
             out["allowedIPs"] = self._normalize_string_list(out.get("allowedIPs"))
 
-        for int_key in ("limitIp", "limitHwid", "totalGB", "expiryTime", "tgId", "reset", "resetDay", "resetMax", "resetCount", "persistentKeepalive", "keepAlive"):
+        for int_key in ("limitIp", "limitHwid", "totalGB", "expiryTime", "tgId", "reset", "resetDay", "resetWeekday", "resetMax", "resetCount", "persistentKeepalive", "keepAlive"):
             if int_key in out and out.get(int_key) is not None:
                 try:
                     out[int_key] = int(out.get(int_key) or 0)
@@ -1601,11 +1673,15 @@ class XUIClient:
         if not verified and not real_enabled:
             try:
                 await self.bulk_set_enabled([email], True)
+            except SanaeiNodeApplyUnconfirmed:
+                raise
             except Exception as exc:
                 enable_error = exc
                 try:
                     await self.set_client_enabled(email, True)
                     enable_error = None
+                except SanaeiNodeApplyUnconfirmed:
+                    raise
                 except Exception as fallback_exc:
                     enable_error = fallback_exc
             if enable_error is None:
@@ -1668,6 +1744,8 @@ class XUIClient:
             attach_error: Exception | None = None
             try:
                 await self.attach_client(email, attach_ids)
+            except SanaeiNodeApplyUnconfirmed:
+                raise
             except Exception as exc:
                 attach_error = exc
                 # If attach-all timed out, it may still have been committed.
@@ -1686,6 +1764,8 @@ class XUIClient:
                     try:
                         await self.bulk_attach_clients([email], still_missing)
                         attach_error = None
+                    except SanaeiNodeApplyUnconfirmed:
+                        raise
                     except Exception as fallback_exc:
                         attach_error = fallback_exc
                         # bulkAttach can have the same ambiguous timeout. One
@@ -1744,6 +1824,8 @@ class XUIClient:
                 try:
                     await self.detach_client(email, extra_ids)
                     detach_returned = True
+                except SanaeiNodeApplyUnconfirmed:
+                    raise
                 except Exception as exc:
                     detach_error = exc
                     if not self._is_transient_transport_error(exc):
@@ -1835,6 +1917,8 @@ class XUIClient:
             try:
                 data = await self.delete_client_by_email(candidate)
                 return {"result": data, "email": candidate}
+            except SanaeiNodeApplyUnconfirmed:
+                raise
             except httpx.HTTPStatusError as exc:
                 status = exc.response.status_code if exc.response is not None else 0
                 errors.append(f"{candidate}: HTTP {status}")
@@ -1850,6 +1934,8 @@ class XUIClient:
             try:
                 data = await self.delete_client_by_email(email)
                 return {"result": data, "email": email}
+            except SanaeiNodeApplyUnconfirmed:
+                raise
             except Exception as exc:
                 errors.append(f"{email}: {exc}")
 

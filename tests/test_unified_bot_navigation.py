@@ -168,18 +168,19 @@ async def test_copied_content_survives_deleted_user_input_and_keeps_caption_over
  assert tg.calls[-1].__api_method__=='sendPhoto' and tg.calls[-1].caption=='Review this receipt'
  assert tg.calls[-1].message_thread_id==42
 
-async def test_independent_receipt_notification_keeps_review_controls_and_current_form(env):
+@pytest.mark.parametrize('route',['order:approve:1','order:node_review:1'])
+async def test_independent_receipt_notification_keeps_review_controls_and_current_form(env,route):
  bot,tg,dp,text,click,events=env
  await text('/start');record=await ui.load_ui(bot,11);mid=record['active']['id']
  ctx=ui.UiContext(bot,11,None,None,record)
  token=ui._context.set(ctx)
  try:
-  approval=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='Approve',callback_data='order:approve:1')]])
+  approval=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='Approve',callback_data=route)]])
   sent=await bot.send_message(11,'Receipt received',reply_markup=approval)
  finally:ctx.closed=True;ui._context.reset(token)
  assert sent.message_id!=mid and tg.messages[mid].text=='Main'
  assert (await ui.load_ui(bot,11))['active']['id']==mid
- assert sent.reply_markup.inline_keyboard[0][0].callback_data=='order:approve:1'
+ assert sent.reply_markup.inline_keyboard[0][0].callback_data==route
 
 async def test_background_refresh_cannot_edit_terminal_or_retired_page(env):
  bot,tg,dp,text,click,events=env
@@ -315,17 +316,18 @@ async def test_proactive_completed_notice_has_only_restart_without_interrupting_
  assert (await ui.load_ui(bot,11))['active']['id']==mid
 
 
-async def test_receipt_review_keeps_original_media_caption_and_status_button(env):
+@pytest.mark.parametrize('route',['order:approve:999','order:node_review:999'])
+async def test_receipt_review_keeps_original_media_caption_and_status_button(env,route):
  bot,tg,dp,text,click,events=env
  router=dp.sub_routers[0]
- @router.callback_query(F.data=='order:approve:999')
+ @router.callback_query(F.data==route)
  async def review(c):
   status=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='Approved',callback_data='noop')]])
   await c.message.edit_reply_markup(reply_markup=status)
   await c.message.edit_caption(caption='Next approval step')
   await c.message.delete()
   await c.message.answer('Buyer delivery result')
- receipt=await bot.send_photo(11,'receipt-file',caption='Original receipt caption',reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='Approve',callback_data='order:approve:999')]]))
+ receipt=await bot.send_photo(11,'receipt-file',caption='Original receipt caption',reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='Approve',callback_data=route)]]))
  begin=len(tg.calls);await click('Approve',msg=receipt)
  mutations=[m for m in tg.calls[begin:] if getattr(m,'message_id',None)==receipt.message_id]
  assert [m.__api_method__ for m in mutations]==['editMessageReplyMarkup']
