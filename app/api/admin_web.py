@@ -17,6 +17,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response, 
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse, FileResponse
 from starlette.background import BackgroundTask
 from sqlalchemy import select, func, update, delete, String, text, case
+from sqlalchemy.exc import IntegrityError
 
 from app.services.discount_history import discount_status, panel_time, parse_expiry, usage_history
 from app.services.discount_service import remove_discount
@@ -4515,7 +4516,7 @@ async def pay_del(request: Request, pid:int, _: str = Depends(_auth_user)):
 @router.get('/admin-legacy/discounts', response_class=HTMLResponse)
 async def discounts(request: Request, _: str = Depends(_auth_user)):
     async with SessionLocal() as s:
-        items=(await s.execute(select(DiscountCode).order_by(DiscountCode.id.desc()))).scalars().all()
+        items=(await s.execute(select(DiscountCode).where(DiscountCode.archived_at.is_(None)).order_by(DiscountCode.id.desc()))).scalars().all()
         srvs=(await s.execute(select(Server).order_by(Server.id.desc()))).scalars().all()
         cats=(await s.execute(select(ServerCategory).order_by(ServerCategory.name))).scalars().all()
         plans=(await s.execute(select(Plan).order_by(Plan.title))).scalars().all()
@@ -4546,7 +4547,11 @@ async def disc_add(request: Request, _: str = Depends(_auth_user)):
                                 allowed_plan_ids=plan_ids)
         _discount_settings(await request.form(), discount)
         s.add(discount)
-        await s.commit()
+        try:
+            await s.commit()
+        except IntegrityError:
+            await s.rollback()
+            return fail(request, 'Discount code already exists (including archived codes)', 409)
     return ok(request, '/admin/discounts', 'Done')
 
 @router.post('/admin/discounts/{did}/edit')
@@ -4556,16 +4561,21 @@ async def disc_edit(request: Request, did:int, _: str = Depends(_auth_user)):
         obj = await s.get(DiscountCode, did, with_for_update=True)
         if not obj:
             raise HTTPException(404, 'Discount not found')
+        if obj.archived_at is not None:
+            return fail(request, 'Archived discount cannot be edited or reactivated', 409)
         await _validate_discount_scope(s, server_ids, category_ids, plan_ids)
         form = await request.form()
         _discount_settings(form, obj)
         if 'allowed_category_ids' in form: obj.allowed_category_ids=category_ids
         if 'allowed_plan_ids' in form: obj.allowed_plan_ids=plan_ids
         obj.code=code; obj.discount_type=discount_type; obj.value=value; obj.max_uses=max_uses; obj.per_user_limit=per_user_limit; obj.allowed_server_ids=server_ids
-        await s.commit()
+        try:
+            await s.commit()
+        except IntegrityError:
+            await s.rollback()
+            return fail(request, 'Discount code already exists (including archived codes)', 409)
     return ok(request, '/admin/discounts', 'Done')
 @router.post('/admin/discounts/{did}/delete')
-@router.get('/admin/discounts/{did}/delete')
 async def disc_del(request: Request, did:int, _: str = Depends(_auth_user)):
     async with SessionLocal() as s:
         obj = await s.get(DiscountCode, did, with_for_update=True)
@@ -4573,7 +4583,7 @@ async def disc_del(request: Request, did:int, _: str = Depends(_auth_user)):
             deleted = await remove_discount(s, obj)
             await s.commit()
             if not deleted:
-                return ok(request, '/admin/discounts', 'Discount disabled to preserve history')
+                return ok(request, '/admin/discounts', 'Discount removed from list; history archived')
     return ok(request, '/admin/discounts', 'Discount code deleted')
 
 @router.get('/admin-legacy/resellers', response_class=HTMLResponse)
@@ -6913,9 +6923,12 @@ async def discount_history(did: int, response: Response, q: str = Query('', max_
 
 
 @router.get('/admin/api/v2/discounts')
-async def api_v2_discounts(_: str = Depends(_auth_user)):
+async def api_v2_discounts(include_archived: bool = False, _: str = Depends(_auth_user)):
     async with SessionLocal() as s:
-        items=(await s.execute(select(DiscountCode).order_by(DiscountCode.id.desc()))).scalars().all()
+        query = select(DiscountCode).order_by(DiscountCode.id.desc())
+        if not include_archived:
+            query = query.where(DiscountCode.archived_at.is_(None))
+        items=(await s.execute(query)).scalars().all()
         servers=(await s.execute(select(Server))).scalars().all()
         categories=(await s.execute(select(ServerCategory).order_by(ServerCategory.name))).scalars().all()
         plans=(await s.execute(select(Plan).order_by(Plan.title))).scalars().all()
@@ -6930,7 +6943,7 @@ async def api_v2_discounts(_: str = Depends(_auth_user)):
         for sid in server_ids:
             srv=srv_by_id.get(sid)
             server_names.append(((srv.meta or {}).get('display_name') or srv.name) if srv else f'Server #{sid}')
-        out.append({'id':d.id,'code':d.code,'discount_type':d.discount_type,'value':int(d.value or 0),'max_uses':d.max_uses,'per_user_limit':d.per_user_limit,'used_count':d.used_count,'expires_at':panel_time(d.expires_at),'status':discount_status(d, now),'is_active':d.is_active,'allowed_server_ids':server_ids,'allowed_server_names':server_names,'allowed_category_ids':d.allowed_category_ids or [],'allowed_plan_ids':d.allowed_plan_ids or [],'allowed_category_names':[category_names.get(i,f'Category #{i}') for i in (d.allowed_category_ids or [])],'allowed_plan_names':[plan_names.get(i,f'Plan #{i}') for i in (d.allowed_plan_ids or [])]})
+        out.append({'id':d.id,'code':d.code,'discount_type':d.discount_type,'value':int(d.value or 0),'max_uses':d.max_uses,'per_user_limit':d.per_user_limit,'used_count':d.used_count,'expires_at':panel_time(d.expires_at),'archived_at':panel_time(d.archived_at),'status':discount_status(d, now),'is_active':d.is_active,'allowed_server_ids':server_ids,'allowed_server_names':server_names,'allowed_category_ids':d.allowed_category_ids or [],'allowed_plan_ids':d.allowed_plan_ids or [],'allowed_category_names':[category_names.get(i,f'Category #{i}') for i in (d.allowed_category_ids or [])],'allowed_plan_names':[plan_names.get(i,f'Plan #{i}') for i in (d.allowed_plan_ids or [])]})
     return {'ok':True,'timezone':settings.TZ,'items':out,'categories':[{'id':c.id,'name':c.name} for c in categories],'plans':[{'id':p.id,'title':p.title,'category_id':p.category_id} for p in plans]}
 
 def _parse_reseller_server_selection(raw: str) -> list[int]:

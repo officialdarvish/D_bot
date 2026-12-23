@@ -1943,7 +1943,7 @@ async def discount_code_finish(message: Message, state: FSMContext):
 async def discount_list(callback: CallbackQuery):
     if not admin(callback.from_user.id): return
     async with SessionLocal() as session:
-        items = (await session.execute(select(DiscountCode).order_by(DiscountCode.id.desc()).limit(30))).scalars().all()
+        items = (await session.execute(select(DiscountCode).where(DiscountCode.archived_at.is_(None)).order_by(DiscountCode.id.desc()).limit(30))).scalars().all()
     if not items:
         await edit_or_answer(callback, 'هنوز کد تخفیفی ثبت نشده است.', reply_markup=InlineKeyboardMarkup(inline_keyboard=[[back_button('admin:discounts')]])); await callback.answer(); return
     lines = ['📋 لیست کدهای تخفیف\n']
@@ -1964,8 +1964,8 @@ async def discount_toggle(callback: CallbackQuery):
     if not admin(callback.from_user.id): return
     did = int(callback.data.split(':')[-1])
     async with SessionLocal() as session:
-        d = await session.get(DiscountCode, did)
-        if d:
+        d = await session.get(DiscountCode, did, with_for_update=True)
+        if d and d.archived_at is None:
             d.is_active = not d.is_active
             await session.commit()
     await discount_list(callback)
@@ -1977,8 +1977,8 @@ async def discount_detail(callback: CallbackQuery, state: FSMContext):
     did = int(callback.data.split(':')[-1])
     async with SessionLocal() as session:
         d = await session.get(DiscountCode, did)
-    if not d:
-        await callback.answer('کد پیدا نشد.', show_alert=True); return
+    if not d or d.archived_at is not None:
+        await callback.answer('کد حذف شده یا پیدا نشد.', show_alert=True); return
     kind = 'درصدی' if d.discount_type == 'percent' else 'مبلغی'
     val = f'{d.value}٪' if d.discount_type == 'percent' else f'{d.value:,} تومان'
     limit = 'نامحدود' if d.max_uses == 0 else f'{d.max_uses} بار'
@@ -2020,7 +2020,10 @@ async def discount_edit_value_save(message: Message, state: FSMContext):
     except ValueError:
         await ui_message(message, 'فقط عدد وارد کنید.'); return
     async with SessionLocal() as session:
-        d = await session.get(DiscountCode, did)
+        d = await session.get(DiscountCode, did, with_for_update=True)
+        if not d or d.archived_at is not None:
+            await state.clear()
+            await ui_message(message, 'کد حذف شده یا پیدا نشد.', reply_markup=discounts_kb()); return
         if d.discount_type == 'percent' and not (1 <= value <= 100):
             await ui_message(message, 'درصد باید بین 1 تا 100 باشد.'); return
         d.value = value; await session.commit()
@@ -2040,7 +2043,11 @@ async def discount_edit_max_save(message: Message, state: FSMContext):
     except ValueError:
         await ui_message(message, 'فقط عدد وارد کنید.'); return
     async with SessionLocal() as session:
-        d = await session.get(DiscountCode, did); d.max_uses = value; await session.commit()
+        d = await session.get(DiscountCode, did, with_for_update=True)
+        if not d or d.archived_at is not None:
+            await state.clear()
+            await ui_message(message, 'کد حذف شده یا پیدا نشد.', reply_markup=discounts_kb()); return
+        d.max_uses = value; await session.commit()
     await state.clear(); await ui_message(message, '✅ سقف کلی تغییر کرد.', reply_markup=discounts_kb())
 
 @router.callback_query(F.data.startswith('discount:edit_user:'))
@@ -2057,7 +2064,11 @@ async def discount_edit_user_save(message: Message, state: FSMContext):
     except ValueError:
         await ui_message(message, 'فقط عدد وارد کنید.'); return
     async with SessionLocal() as session:
-        d = await session.get(DiscountCode, did); d.per_user_limit = value; await session.commit()
+        d = await session.get(DiscountCode, did, with_for_update=True)
+        if not d or d.archived_at is not None:
+            await state.clear()
+            await ui_message(message, 'کد حذف شده یا پیدا نشد.', reply_markup=discounts_kb()); return
+        d.per_user_limit = value; await session.commit()
     await state.clear(); await ui_message(message, '✅ محدودیت هر کاربر تغییر کرد.', reply_markup=discounts_kb())
 
 @router.callback_query(F.data.startswith('discount:delete:'))
@@ -2081,7 +2092,7 @@ async def discount_delete(callback: CallbackQuery):
             deleted = await remove_discount(session, d)
             await session.commit()
             if not deleted:
-                await callback.message.answer('برای حفظ تاریخچه، کد تخفیف غیرفعال شد.')
+                await callback.message.answer('کد تخفیف حذف شد؛ تاریخچه استفاده در آرشیو وب‌پنل حفظ شد.')
     await discount_list(callback)
 
 

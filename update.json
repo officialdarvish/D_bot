@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "version": "1.5.0",
-  "build": 12,
+  "build": 13,
   "channel": "main",
   "notes": {
-    "en": "Licensed multi-project receipt connection and explicit bank-notification/SMS matching policy; live automatic approval is disabled until owner configuration and requires an exclusive card, unique exact reference and durable claim.",
-    "fa": "اتصال چند پروژه و منبع اعلان بانک یا پیامک با همان لایسنس؛ تأیید خودکار زنده پیش‌فرض خاموش است و فقط با کارت اختصاصی، شناسه پیگیری یکتا و ثبت مصرف تراکنش اجرا می‌شود."
+    "en": "Fix discount deletion: delete unused codes, archive referenced codes and retain order history; synchronized web and Telegram administration.",
+    "fa": "رفع مشکل حذف کد تخفیف؛ حذف کدهای استفاده‌نشده، آرشیو کدهای دارای سابقه و حفظ تاریخچه سفارش‌ها در پنل وب و ربات تلگرام."
   }
 }

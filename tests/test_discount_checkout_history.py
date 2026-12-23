@@ -85,9 +85,14 @@ def test_history_counts_and_unknown_orders(native, admin):
     assert legacy['order_id'] is None and legacy['amount_irt'] is None
     assert api.get(url + '?q=%25').json()['total'] == 0
     assert api.get(url + '?page_size=101').status_code == 422
-    api.post('/admin/discounts/1/delete', headers=JSON)
-    assert api.get(ADMIN).json()['items'][0]['status'] == 'inactive'
+    assert api.post('/admin/discounts/1/delete', headers=JSON).status_code == 200
+    assert api.get(ADMIN).json()['items'] == []
+    archived = api.get(ADMIN + '?include_archived=true').json()['items'][0]
+    assert archived['status'] == 'archived' and archived['archived_at'] and not archived['is_active']
     assert api.get(url).json()['total'] == 4
+    assert api.post('/admin/discounts/1/delete', headers=JSON).status_code == 200
+    assert api.get(url).json()['total'] == 4
+    assert api.post('/admin/discounts/1/edit', headers=JSON, data=form(is_active='true')).status_code == 409
 
 
 def mock_delivery(buy, monkeypatch):

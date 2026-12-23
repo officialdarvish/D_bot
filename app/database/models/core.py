@@ -89,6 +89,7 @@ class DiscountCode(Base):
     used_count: Mapped[int] = mapped_column(Integer, default=0)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 class DiscountUsage(Base):
     __tablename__ = 'discount_usages'

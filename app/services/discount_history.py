@@ -43,6 +43,8 @@ def parse_expiry(form, previous=None):
 
 
 def discount_status(discount, now):
+    if discount.archived_at is not None:
+        return 'archived'
     if not discount.is_active:
         return 'inactive'
     if discount.expires_at and discount.expires_at <= now:

@@ -216,7 +216,7 @@ async def apply_reseller_discount(session, code: str | None, amount: int, user_i
     if not code:
         return amount, None, None
     clean = code.strip().upper().replace(' ', '')
-    d = (await session.execute(select(DiscountCode).where(DiscountCode.code == clean, DiscountCode.is_active == True))).scalar_one_or_none()
+    d = (await session.execute(select(DiscountCode).where(DiscountCode.code == clean, DiscountCode.is_active == True, DiscountCode.archived_at.is_(None)).with_for_update())).scalar_one_or_none()
     if not d:
         return amount, 'کد تخفیف معتبر نیست.', None
     if d.expires_at and d.expires_at <= datetime.utcnow():

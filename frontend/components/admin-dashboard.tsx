@@ -124,7 +124,7 @@ type PlanItem = { custom_tariff?:Record<string,number|boolean>; id: number; titl
 type ServerGroupsApi = { ok: boolean; items: { server_id: number; groups: { name: string; client_count?: number | null }[]; error?: string }[] };
 type ResellerPackage = { inbound_mode?:'automatic'|'manual';inbound_ids?:number[];id: number; title: string; server_id?: number; volume_gb: number; price_irt: number; pricing_currency?: 'IRT' | 'USD'; price_usd?: string; reseller_validity_days: number; is_active: boolean };
 type PaymentItem = { id: number; server_type: string; server_id?: number; card_number: string; owner_name: string; reviewer_telegram_id?: number | null; is_active: boolean };
-type DiscountItem = { id: number; code: string; discount_type: string; value: number; max_uses: number; per_user_limit: number; used_count: number; expires_at?: string | null; status: 'active' | 'inactive' | 'expired'; is_active: boolean; allowed_server_ids?: number[]; allowed_server_names?: string[]; allowed_category_ids?: number[]; allowed_category_names?: string[]; allowed_plan_ids?: number[]; allowed_plan_names?: string[] };
+type DiscountItem = { id: number; code: string; discount_type: string; value: number; max_uses: number; per_user_limit: number; used_count: number; expires_at?: string | null; status: 'active' | 'inactive' | 'expired' | 'archived'; archived_at?: string | null; is_active: boolean; allowed_server_ids?: number[]; allowed_server_names?: string[]; allowed_category_ids?: number[]; allowed_category_names?: string[]; allowed_plan_ids?: number[]; allowed_plan_names?: string[] };
 type ResellerItem = { entry_kind?:string; entry_id?:number; request_status?:string; panel_username?:string; billing_mode?: 'volume' | 'payg'; wallet_balance_irt?: number; billing_last_run_at?: string; id: number; user: UserItem; server_id?: number | null; allowed_server_ids?: number[]; inbound_policies?: Record<string, { mode: 'manual' | 'automatic'; inbound_ids: number[]; group_name?:string }>; inbound_mode?: 'automatic' | 'manual'; inbound_ids?: number[]; group_name?: string; total_bytes: number; used_bytes: number; reserved_bytes: number; remaining_bytes?: number; expires_at?: string; is_active: boolean; created_at?: string };
 type ResellerServiceItem = { id: number; username: string; panel_username?: string; server_id?: number | null; server_name?: string; server_type?: string; plan_title?: string; total_bytes: number; used_bytes: number; remaining_bytes: number; used_percent: number; expires_at?: string; created_at?: string; is_active: boolean; disabled_reason?: string };
 type ResellerActivityItem = { id: number; action: string; action_label?: string; service_id?: number | null; username: string; server_id?: number | null; server_name?: string; volume_bytes: number; previous_volume_bytes?: number; duration_days?: number; expires_at?: string; created_at?: string; released_bytes?: number; old_used_bytes?: number; old_unused_bytes?: number; added_bytes?: number; deducted_bytes?: number; requested_volume_bytes?: number; quota_before_bytes?: number; quota_after_bytes?: number; quota_remaining_after_bytes?: number; quota_delta_bytes?: number; quota_snapshot_version?: number; service_total_before_bytes?: number; service_total_after_bytes?: number; status?: string; error_type?: string; error_message?: string; failure_stage?: string; operation_id?: string; request_id?: number | null; package_title?: string; legacy_quota_snapshot_unavailable?: boolean; source?: string };
@@ -437,10 +437,16 @@ export function AdminDashboard({ initialSection }: { initialSection: SectionKey 
   }
 
   async function runAction(path: string, message = 'Action completed') {
-    if (!window.confirm('Are you sure?')) return;
+    const discountDelete = /^\/admin\/discounts\/\d+\/delete$/.test(path);
+    const confirmation = discountDelete
+      ? 'Delete this discount? Used codes will be archived to preserve order history.'
+      : 'Are you sure?';
+    if (!window.confirm(discountDelete && document.documentElement.lang === 'fa'
+      ? 'این کد حذف شود؟ در صورت وجود سابقه، تاریخچه سفارش‌ها در آرشیو حفظ می‌شود.'
+      : confirmation)) return;
     try {
-      const result = await getAction(path);
-      show(path.startsWith('/admin/discounts/') ? result?.message || message : message, true);
+      const result = discountDelete ? await submitForm(path, {}) : await getAction(path);
+      show(discountDelete ? result?.message || message : message, true);
       setReloadKey((x) => x + 1);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -1137,24 +1143,26 @@ function PaymentsSection({ query, reloadKey, setAuthRequired, openModal, runActi
 
 function DiscountsSection({ query, reloadKey, setAuthRequired, openModal, runAction }: any) {
   const [history, setHistory] = useState<DiscountItem>();
+  const [showArchived, setShowArchived] = useState(false);
   const fa = useUiLanguage().language === 'fa';
-  const discounts = useApi<ApiList<DiscountItem> & { timezone: string; categories: {id:number;name:string}[]; plans: {id:number;title:string;category_id?:number}[] }>('/admin/api/v2/discounts', reloadKey, setAuthRequired);
+  const discounts = useApi<ApiList<DiscountItem> & { timezone: string; categories: {id:number;name:string}[]; plans: {id:number;title:string;category_id?:number}[] }>('/admin/api/v2/discounts' + (showArchived ? '?include_archived=true' : ''), reloadKey, setAuthRequired);
   const srvs = useApi<ApiList<ServerItem>>('/admin/api/v2/servers', reloadKey, setAuthRequired);
   if (discounts.loading || srvs.loading) return <SkeletonGrid />;
   if (discounts.error || !discounts.data) return <EmptyState message={discounts.error || 'Discounts could not be loaded.'} />;
-  const rows = filterItems(discounts.data.items, query, ['code', 'discount_type']);
+  const rows = filterItems(discounts.data.items.filter(d => showArchived ? d.status === 'archived' : d.status !== 'archived'), query, ['code', 'discount_type']);
   const srvOpts = serverOptions(srvs.data?.items || []);
   const categoryOpts = (discounts.data.categories || []).map(c => ({value:c.id,label:`${c.name} (#${c.id})`}));
   const categoryNames = new Map((discounts.data.categories || []).map(c => [c.id,c.name]));
   const planOpts = (discounts.data.plans || []).map(p => ({value:p.id,label:`${p.title} (#${p.id})${p.category_id ? ' — ' + (categoryNames.get(p.category_id) || `#${p.category_id}`) : ''}`}));
   const timezone = discounts.data.timezone;
   const form = (discount?: DiscountItem) => discountForm(srvOpts, categoryOpts, planOpts, timezone, fa, discount);
-  const labels = {active: 'Active', inactive: 'Inactive', expired: 'Expired'};
+  const labels = {active: 'Active', inactive: 'Inactive', expired: 'Expired', archived: 'Archived'};
   return <>
     {history && <DiscountHistory discount={history} onClose={() => setHistory(undefined)} onAuthRequired={setAuthRequired}/>}
     <p className="muted">Leave a scope empty for no restriction. When categories and plans are selected, both must match.</p>
     <div className="filterbar">
       <button className="btn primary" onClick={() => openModal(form())}><Plus size={16} /> Add Discount</button>
+      <button className="btn" aria-pressed={showArchived} onClick={() => setShowArchived(v => !v)}>{showArchived ? 'Current discount codes' : 'Archived discount codes'}</button>
       <span className="badge">{rows.length} codes</span>
     </div>
     <div className="section-grid">
@@ -1173,8 +1181,10 @@ function DiscountsSection({ query, reloadKey, setAuthRequired, openModal, runAct
         ]}
         actions={<>
           <button className="btn" onClick={() => setHistory(d)}>Usage History</button>
-          <button className="btn" onClick={() => openModal(form(d))}>Edit</button>
-          <button className="btn danger" onClick={() => runAction('/admin/discounts/' + d.id + '/delete', 'Discount deleted')}>Delete</button>
+          {d.status !== 'archived' && <>
+            <button className="btn" onClick={() => openModal(form(d))}>Edit</button>
+            <button className="btn danger" onClick={() => runAction('/admin/discounts/' + d.id + '/delete', 'Discount deleted')}>Delete</button>
+          </>}
         </>} />)}
     </div>
   </>;

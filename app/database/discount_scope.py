@@ -1,4 +1,4 @@
-"""Add discount scope columns to existing SQLite/PostgreSQL installations."""
+"""Add discount scope and archive columns to existing SQLite/PostgreSQL installations."""
 from sqlalchemy import inspect
 
 
@@ -8,3 +8,6 @@ async def ensure_discount_scope_columns(conn):
         if name not in columns:
             suffix = 'IF NOT EXISTS ' if conn.dialect.name == 'postgresql' else ''
             await conn.exec_driver_sql(f"ALTER TABLE discount_codes ADD COLUMN {suffix}{name} JSON DEFAULT '[]'")
+    if 'archived_at' not in columns:
+        suffix = 'IF NOT EXISTS ' if conn.dialect.name == 'postgresql' else ''
+        await conn.exec_driver_sql(f"ALTER TABLE discount_codes ADD COLUMN {suffix}archived_at TIMESTAMP")

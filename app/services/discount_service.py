@@ -31,6 +31,7 @@ async def apply_discount_amount(
             select(DiscountCode).where(
                 func.upper(DiscountCode.code) == clean,
                 DiscountCode.is_active == True,  # noqa: E712
+                DiscountCode.archived_at.is_(None),
             ).with_for_update()
         )
     ).scalar_one_or_none()
@@ -140,11 +141,17 @@ async def release_order_discount_usage(session, order: Order, status: str) -> bo
 
 
 async def remove_discount(session, discount: DiscountCode) -> bool:
-    """Only unused codes may be deleted. Used codes keep their ID and audit trail."""
-    if (discount.used_count or
+    """Delete an unused code; archive a referenced code without touching its ledger.
+
+    Callers must lock the code row before calling. Archived codes are never
+    reactivated or physically deleted by a repeated delete request.
+    """
+    if (discount.archived_at is not None or discount.used_count or
             await session.scalar(select(DiscountUsage.id).where(DiscountUsage.discount_id == discount.id).limit(1)) or
             await session.scalar(select(DiscountRelease.id).where(DiscountRelease.discount_id == discount.id).limit(1))):
         discount.is_active = False
+        if discount.archived_at is None:
+            discount.archived_at = datetime.utcnow()
         return False
     await session.delete(discount)
     return True
