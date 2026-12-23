@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "version": "1.5.0",
-  "build": 19,
+  "build": 20,
   "channel": "main",
   "notes": {
-    "en": "Activate the licence in D BOT web and receive a private, single-use APK link for the selected reviewer. Existing Build 18 app connections remain valid.",
-    "fa": "کد را در وب D BOT فعال کنید و لینک خصوصی یک‌بارمصرف مدیر انتخابی را در اپ وارد کنید. اتصال‌های معتبر بیلد ۱۸ حفظ می‌شوند."
+    "en": "Licence now shows the key field before activation. Verify the key, choose a reviewer and click Create APK link. Aligned controls and clearer HTTPS and issuer setup guidance.",
+    "fa": "کادر ورود کد در صفحهٔ Licence پیش از فعال‌سازی نمایش داده می‌شود. پس از تأیید، مدیر را انتخاب و «ساخت لینک APK» را بزنید. چیدمان دکمه‌ها و راهنمای تنظیمات سرور بهبود یافت."
   }
 }

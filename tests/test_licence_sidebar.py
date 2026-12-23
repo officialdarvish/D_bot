@@ -67,6 +67,12 @@ async def test_licence_owner_route_and_original_activation_gate(monkeypatch):
         assert result.status_code==200 and result.headers['Cache-Control']=='no-store'
         assert result.json()['purchase_url']=='https://t.me/officialdarvish_bot'
         assert result.json()['activation_configured'] is True
+        assert result.json()['panel_ready'] is True
+        monkeypatch.setattr(settings,'PUBLIC_BASE_URL','https://other.example.org')
+        wrong_host = await web.get(endpoint,headers=admin)
+        assert wrong_host.json()['panel_ready'] is False
+        assert 'other.example.org' not in wrong_host.text
+        monkeypatch.setattr(settings,'PUBLIC_BASE_URL','https://panel.example.org')
         assert 'issuer' not in result.json() and 'issuer.example.org' not in result.text
         assert OFFICIAL_RECEIPTS_PUBLIC_KEY not in result.text
         assert (await web.post(endpoint+'/activate',data={'code':'fixture'},headers={'Cookie':admin['Cookie']})).status_code==403

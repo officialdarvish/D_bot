@@ -28,6 +28,7 @@ function component(name, api) {
     '@/components/admin-dialog': {AdminDialog:({children})=>children}
   };
   function load(id) {
+    if (id === './licence-section.css') return {};
     if (id === './receipt-link') return component('receipt-link', api);
     return deps[id] || require(id);
   }
@@ -49,7 +50,7 @@ for (const [file, name] of [['licence-section','LicenceSection'],['receipt-app-s
       const calls = [];
       let state = 'unused';
       const api = {
-        fetchJson:async()=>({ok:true,enabled:true,live_enabled:true,activation_configured:true,
+        fetchJson:async()=>({ok:true,enabled:true,live_enabled:true,panel_ready:true,activation_configured:true,
           reviewers,license:{state},cards:[],devices:[]}),
         submitForm:async(url,data)=>{
           calls.push({url,data});
@@ -68,13 +69,26 @@ for (const [file, name] of [['licence-section','LicenceSection'],['receipt-app-s
       try {
         await act(async()=>root.render(React.createElement(View,{reloadKey:1})));
         await change(query('input[type=password]'),'synthetic-key');
-        if(scenario==='multiple'){
+        const separate = name==='LicenceSection';
+        const create = ()=>query('.licence-row button.primary[type=button]');
+        if(separate) assert.ok(create().disabled);
+        if(scenario==='multiple'&&!separate){
           assert.equal(query('select').value,'');
           assert.equal(query('form').checkValidity(),false);
           await change(query('select'),'20');
         }
         await act(async()=>query('form').requestSubmit());
         assert.deepEqual(calls[0].data,{code:'synthetic-key'});
+        if(separate){
+          assert.equal(calls.length,1);
+          if(scenario==='multiple'){
+            assert.equal(query('select').value,'');
+            assert.ok(create().disabled);
+            await change(query('select'),'20');
+          }
+          assert.equal(create().disabled,scenario==='suspended');
+          await act(async()=>create().click());
+        }
         assert.equal(calls.length,scenario==='suspended'?1:2);
         if(calls.length===2){
           assert.equal(calls[1].url,'/admin/api/v2/receipt-app/tokens');
@@ -97,4 +111,29 @@ for (const [file, name] of [['licence-section','LicenceSection'],['receipt-app-s
       } finally { await act(async()=>root.unmount()); }
     });
   }
+}
+
+for (const reason of ['unconfigured','wrong-host','unavailable']) {
+  test('Key stays visible but activation and pairing are blocked: '+reason, async()=>{
+    const calls=[];
+    const api={
+      fetchJson:async()=>({ok:true,live_enabled:true,panel_ready:reason!=='wrong-host',
+        activation_configured:reason!=='unconfigured',reviewers:[10],
+        license:{state:reason==='wrong-host'?'unused':reason}}),
+      submitForm:async(url)=>{calls.push(url);}
+    };
+    const View=component('licence-section',api).LicenceSection;
+    const container=document.getElementById('root');
+    const root=createRoot(container);
+    try {
+      await act(async()=>root.render(React.createElement(View,{reloadKey:1})));
+      const key=container.querySelector('input[type=password]');
+      assert.ok(key);
+      await change(key,'synthetic-key');
+      assert.ok(container.querySelector('button[type=submit]').disabled);
+      assert.ok(container.querySelector('button.primary[type=button]').disabled);
+      await act(async()=>container.querySelector('form').requestSubmit());
+      assert.deepEqual(calls,[]);
+    } finally {await act(async()=>root.unmount());}
+  });
 }

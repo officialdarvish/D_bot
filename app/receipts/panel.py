@@ -105,9 +105,17 @@ async def activate_license(request: Request, code: str = Form()):
 
 
 @licence_router.get('')
-async def licence_config():
+async def licence_config(request: Request):
+    # Report readiness without disclosing the configured host or issuer.
+    # POST handlers independently enforce the origin on every action.
+    try:
+        panel_origin(request)
+        panel_ready = True
+    except HTTPException:
+        panel_ready = False
     return no_store(reviewers=sorted(settings.staff_ids), license=await status(), live_enabled=settings.RECEIPTS_ENABLED,
-                    activation_configured=activation_configured(), purchase_url='https://t.me/officialdarvish_bot')
+                    panel_ready=panel_ready, activation_configured=activation_configured(),
+                    purchase_url='https://t.me/officialdarvish_bot')
 
 
 @licence_router.post('/activate')

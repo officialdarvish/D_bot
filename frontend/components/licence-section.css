@@ -1,0 +1,58 @@
+/* Keep both action columns aligned even when the sidebar changes width. */
+.settings-grid > .licence-panel {
+  container: licence / inline-size;
+  gap: 20px;
+}
+.licence-panel .licence-heading,
+.licence-panel .licence-heading h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.licence-panel .licence-heading {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+}
+.licence-panel .licence-heading h2 svg { color: #a7baff; }
+.licence-panel .licence-row {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) repeat(2,clamp(168px,21cqi,210px));
+  align-items: end;
+  gap: 12px;
+  margin: 0;
+}
+.licence-panel .licence-row > * { min-width: 0; }
+.licence-panel .licence-row .btn,
+.licence-panel .licence-row .form-field :is(input,select) {
+  width: 100%;
+  min-height: 46px;
+  padding: 9px 12px;
+  margin: 0;
+  border-radius: 9px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.licence-panel .licence-row .btn { align-items: center; justify-content: center; }
+.licence-panel .licence-row svg { flex: none; }
+.licence-panel .licence-summary { display: grid; gap: 4px; overflow-wrap: anywhere; }
+.licence-panel .licence-footer {
+  align-items: center;
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.licence-panel :is(.licence-footer,.licence-result) > :first-child { grid-column: span 2; }
+.licence-panel p { margin: 0; line-height: 1.75; overflow-wrap: anywhere; font-size: 14px; }
+.licence-panel .licence-warning { color: #fcd694; }
+.licence-panel .licence-notice { color: #86efcf; }
+@container licence (max-width: 660px) {
+  .licence-panel .licence-row { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; align-items: stretch; }
+  .licence-panel .licence-row > :first-child,
+  .licence-panel :is(.licence-footer,.licence-result) > .btn { grid-column: 1/-1; }
+  .licence-panel .licence-row .btn { font-size: 13px; padding-inline: 6px; gap: 5px; }
+  .licence-panel .licence-row .form-field :is(input,select) { font-size: 16px; }
+}
+@container licence (max-width: 310px) {
+  .licence-panel .licence-row { grid-template-columns: minmax(0,1fr); }
+}
