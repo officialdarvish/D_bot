@@ -119,7 +119,7 @@ export function ReceiptAppSettings({onClose, onAuthRequired}: {onClose:() => voi
       loadPolicy(activating ? undefined : result.cards.find(card=>String(card.id)===cardId));
       if (activating && result.license?.state==='active') {
         setRole('review');
-        if (actor) {
+        if (actor && !result.devices.some(d=>d.role==='review'&&String(d.actor)===actor)) {
           try { setToken(await reviewerLink(actor,fa)); }
           catch (error) {
             setNotice(fa ? 'لایسنس فعال شد. ساخت لینک را بدون ورود مجدد کد تکرار کنید.' : 'Activated. Retry link creation without entering the key again.');
@@ -145,8 +145,11 @@ export function ReceiptAppSettings({onClose, onAuthRequired}: {onClose:() => voi
     finally { setBusy(false); }
   }
 
+  const paired=Boolean(config?.devices?.some(d=>d.role===role && (role==='review'
+    ?String(d.actor)===reviewer:String(d.card_id)===cardId)));
   async function generate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if(paired)return;
     setBusy(true);
     setError('');
     setToken('');
@@ -181,7 +184,7 @@ export function ReceiptAppSettings({onClose, onAuthRequired}: {onClose:() => voi
     setError('');
     try {
       await submitForm(apiPath + '/devices/' + id + '/revoke', {});
-      setConfig(current => current && ({...current,devices:current.devices.filter(device => device.id !== id)}));
+      setConfig(await fetchJson<Config>(apiPath));
     } catch (error) { fail(error); }
     finally { setBusy(false); }
   }
@@ -255,7 +258,9 @@ export function ReceiptAppSettings({onClose, onAuthRequired}: {onClose:() => voi
             </label>
             <p>{fa?'پس از اتصال گوشی، «افزودن منبع» را بزنید و نمونهٔ واقعی را با گردش حساب تطبیق دهید. عنوان و شناسهٔ برنامه روی گوشی تشخیص داده می‌شوند.':'Pair the phone, choose Add source, then check a real sample against your statement. The phone detects the package and title.'}</p>
           </>}
-          <button className="btn primary" type="submit" disabled={busy || (role==='review' ? !reviewer : !cardId||!bank)}><KeyRound size={16}/>{fa ? 'تولید لینک لایسنس' : 'Generate licence link'}</button>
+          {paired&&<p role="status">{fa?'این گوشی ثبت شده است و لینک تازه لازم ندارد.':'This phone is paired. No new link is needed.'}</p>}
+          {role==='review'&&<p className="muted">{fa?'برای دریافت اعلان روی گوشی مالک، در تنظیمات DApp منابع بانکی را باز کنید. نقش گوشی اعلان برای دستگاه جداگانه است.':'Owners can open Bank sources in DApp on this phone. Choose Notification device for a separate phone.'}</p>}
+          <button className="btn primary" type="submit" disabled={busy || paired || (role==='review' ? !reviewer : !cardId||!bank)}><KeyRound size={16}/>{fa ? 'تولید لینک لایسنس' : 'Generate licence link'}</button>
         </form>
         {role==='device' && config.cards.find(card=>String(card.id)===cardId)?.configured && <form className="form-grid" onSubmit={savePolicy}>
           <h3>{fa?'منابع همین کارت':'Sources on this card'}</h3>

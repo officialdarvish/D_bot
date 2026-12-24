@@ -27,7 +27,7 @@ public final class HeartbeatJob extends JobService {
                 JSONArray profiles = store.profiles();
                 for (int i = 0; i < profiles.length() && !stopped; i++) {
                     JSONObject profile = profiles.getJSONObject(i);
-                    if (!"dbot".equals(profile.optString("project"))) continue;
+                    if (profile.has("_parent") || !"dbot".equals(profile.optString("project"))) continue;
                     again = true;
                     try {
                         Server.send(profile.getString("host"), profile.getString("token"), "GET", "/heartbeat", null);

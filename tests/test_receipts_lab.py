@@ -968,3 +968,84 @@ async def test_dapp_day_chart_is_scoped_and_not_paginated(lab):
     assert 'confirmed_hourly_irt' not in (await client.get('/orders?today=false',headers=auth(REVIEWER))).json()
     assert (await client.get('/orders/5000',headers=auth(REVIEWER))).json()['bank_id']=='saman'
     assert (await client.get('/orders/5004',headers=auth(REVIEWER))).status_code==404
+
+
+async def test_one_link_owner_phone_and_receiver_revocation(lab,monkeypatch):
+    from app.receipts import panel,license_client
+    from fastapi import Request
+    client,sessions=lab
+    await enable_live_access(sessions,monkeypatch)
+    monkeypatch.setattr(panel,'SessionLocal',sessions)
+    monkeypatch.setattr(panel,'now_utc',routes.now_utc)
+    monkeypatch.setattr(license_client,'status',AsyncMock(return_value=LIVE))
+    monkeypatch.setattr(routes.banks,'time',SimpleNamespace(time=lambda:PAID.replace(tzinfo=timezone.utc).timestamp()-10))
+    async with sessions.begin() as s:
+        s.add(PaymentCard(id=2,card_number='9999999999996801',owner_name='Fixture',server_type='all'))
+    body={'bank_id':'saman','suffix':'6801'}
+    path='/accounts/2/receiver'
+    assert (await client.post(path,headers=auth(REVIEWER),json=body)).status_code==403
+    assert (await client.post(path,headers=auth(DEVICE),json=body)).status_code==403
+    assert 'receiver_banks' not in (await client.get('/accounts',headers=auth(REVIEWER))).json()
+    assert (await client.get('/heartbeat',headers=auth(OWNER))).status_code==200
+    accounts=(await client.get('/accounts',headers=auth(OWNER))).json()
+    assert accounts['receiver_banks'] and '9999999999996801' not in str(accounts)
+    assert next(a for a in accounts['items'] if a['card_id']==2)['receiver_available']
+    assert (await client.post('/accounts/1/receiver',headers=auth(OWNER),json=dict(body,suffix='4821'))).status_code==409
+    assert (await client.post(path,headers=auth(OWNER),json=dict(body,suffix='0000'))).status_code==409
+    assert (await client.post(path,headers=auth(OWNER),json=dict(body,bank_id='unknown'))).status_code==422
+    reply=(await client.post(path,headers=auth(OWNER),json=body)).json()
+    assert 'token' not in reply
+    rid=reply['receiver']
+    assert (await client.post(path,headers=auth(OWNER),json=body)).json()['receiver']==rid
+    assert (await client.post(path,headers=auth(OWNER),json=dict(body,bank_id='melli'))).status_code==409
+    q='?receiver='+str(rid)
+    assert (await client.get('/bank-sources',headers=auth(OWNER))).status_code==403
+    assert (await client.get('/bank-sources'+q,headers=auth(REVIEWER))).status_code==403
+    assert (await client.get('/bank-sources'+q,headers=auth(DEVICE))).status_code==403
+    src={'action':'add','bank_id':'saman','registry_version':1,'app_package':'android.telephony.sms',
+         'source_kind':'bank_sms','notification_title':'0999920000','confirmed':True,'sample_complete':True}
+    evt=notice(source_kind='bank_sms',source_title=src['notification_title'],source_package=src['app_package'],
+               suffix='6801',reference='a'*64)
+    assert (await client.post('/signals'+q,headers=auth(OWNER),json=evt)).status_code==422
+    result=await client.post('/bank-sources'+q,headers=auth(OWNER),json=src)
+    assert result.json()['sources'][0]['approval_status']=='manual_only'
+    assert (await client.post('/signals'+q,headers=auth(OWNER),json=dict(evt,source_title='other'))).status_code==422
+    for new in (True,False):
+        assert (await client.post('/signals'+q,headers=auth(OWNER),json=evt)).json()['new'] is new
+    assert (await client.get('/orders',headers=auth(OWNER))).status_code==200
+    request=Request({'type':'http','scheme':'https','path':'/','query_string':b'','headers':[(b'host',b'receipts.test')]})
+    await panel.reset_device(request,99)
+    assert (await client.get('/bank-sources'+q,headers=auth(OWNER))).status_code==401
+    async with sessions() as s:
+        assert (await s.get(ReceiptCredential,rid)).revoked
+        assert await s.scalar(select(func.count()).select_from(routes.ReceiptVerifiedSignal))==0
+        assert await s.scalar(select(func.count()).select_from(routes.ReceiptApproval))==0
+
+
+async def test_signed_renewal_never_extends_replay_outage_or_expired_session(lab,monkeypatch):
+    from app.receipts import license_client
+    client,sessions=lab
+    await enable_live_access(sessions,monkeypatch)
+    status=AsyncMock(return_value=LIVE)
+    monkeypatch.setattr(license_client,'status',status)
+    async def expiry():
+        async with sessions() as s:
+            return await s.scalar(select(ReceiptCredential.expires_at).where(ReceiptCredential.actor==99))
+    original=await expiry()
+    for state in ('suspended','unavailable','expired','revoked'):
+        status.return_value={'state':state}
+        assert (await client.get('/heartbeat',headers=auth(OWNER))).status_code in (403,503)
+        assert await expiry()==original
+    status.return_value=LIVE
+    client.event_hooks['request'].clear()
+    request=client.build_request('GET','/heartbeat',headers=auth(OWNER))
+    assert (await client.send(request)).status_code==401 and await expiry()==original
+    await sign_live_request(request)
+    assert (await client.send(request)).status_code==200
+    renewed=await expiry()
+    assert renewed==routes.now_utc()+timedelta(days=30)
+    monkeypatch.setattr(routes,'now_utc',lambda:renewed-timedelta(days=1))
+    assert (await client.send(request)).status_code==401 and await expiry()==renewed
+    monkeypatch.setattr(routes,'now_utc',lambda:renewed)
+    await sign_live_request(request)
+    assert (await client.send(request)).status_code==401 and await expiry()==renewed

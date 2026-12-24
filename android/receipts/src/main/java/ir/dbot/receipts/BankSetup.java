@@ -26,8 +26,9 @@ final class BankSetup {
         if (SystemClock.elapsedRealtime()>=until) clear();
         return visible && !profile.isEmpty() && profile.equals(id);
     }
+    static synchronized boolean waitingSms(String id) { return waiting(id) && "direct_sms".equals(kind); }
     static synchronized JSONObject begin(JSONObject session,String type) throws Exception {
-        if (!visible || !type.matches("bank_sms|bank_notification")) throw new Server.Error(422);
+        if (!visible || !type.matches("direct_sms|bank_sms|bank_notification")) throw new Server.Error(422);
         clear();
         profile=session.getString("_id");
         kind=type;
@@ -40,7 +41,9 @@ final class BankSetup {
         return new JSONObject().put("waiting",active).put("sample",active ? sample : null);
     }
 
+    static final String DIRECT="android.telephony.sms";
     static String cert(Context ctx,String pkg) {
+        if (DIRECT.equals(pkg)) return "";
         try {
             PackageManager pm=ctx.getPackageManager();
             Signature[] signatures;
@@ -67,11 +70,14 @@ final class BankSetup {
         if (!title.matches("[+\\p{L}\\p{N}_ .()‌-]{1,64}") || !title.matches(".*[\\p{L}\\p{N}].*")
             || title.matches("(?i).*(رمز|ورود|تایید|تأیید|otp|password|https?|تومان|ریال|مبلغ|مانده|balance|passcode|verification|\\p{N}{13}).*")
             || !BankParser.candidate(a.getString("bank_id"),body)) return;
-        String sms=Telephony.Sms.getDefaultSmsPackage(ctx);
-        if (sms!=null && pkg.equals(sms)!=kind.equals("bank_sms")) return;
-        if(kind.equals("bank_sms") && sms==null) return;
+        if (DIRECT.equals(pkg)!=kind.equals("direct_sms")) return;
+        if (!DIRECT.equals(pkg)) {
+            String sms=Telephony.Sms.getDefaultSmsPackage(ctx);
+            if (sms!=null && pkg.equals(sms)!=kind.equals("bank_sms")) return;
+            if (kind.equals("bank_sms") && sms==null) return;
+        }
         JSONObject parsed=NotificationParser.parse(pkg,body,a.getString("suffix"),ZoneId.of(session.getString("timezone")));
-        sample=new JSONObject().put("id",UUID.randomUUID().toString()).put("source_kind",kind)
+        sample=new JSONObject().put("id",UUID.randomUUID().toString()).put("source_kind",DIRECT.equals(pkg)?"bank_sms":kind)
             .put("app_package",pkg).put("notification_title",title).put("signing_cert",cert(ctx,pkg))
             .put("reported",contains(a.optJSONArray("candidates"),BankParser.senderHint(title))||contains(a.optJSONArray("candidate_packages"),pkg))
             .put("complete",parsed!=null && parsed.has("reference"));
@@ -98,7 +104,7 @@ final class BankSetup {
         if(method.equals("removeSource")) change=new JSONObject().put("action","remove").put("source_id",args.getString("source_id"));
         if(change!=null) change.put("bank_id",account.getString("bank_id")).put("registry_version",account.getInt("registry_version"));
         JSONObject reply=Server.send(session.getString("host"),session.getString("token"),
-            change==null?"GET":"POST","/bank-sources",change);
+            change==null?"GET":"POST",SecureStore.receiverPath(session,"/bank-sources"),change);
         if(!reply.getString("bank_id").equals(account.getString("bank_id")) || reply.getInt("registry_version")!=1)
             throw new Server.Error(409);
         store.updateSources(id,reply.getJSONArray("sources"));
@@ -114,6 +120,7 @@ final class BankSetup {
         JSONObject found=null;
         for(int i=0;i<sources.length();i++) {
             JSONObject row=sources.getJSONObject(i);
+            if(DIRECT.equals(pkg) && !"bank_sms".equals(row.optString("source_kind"))) continue;
             if(!pkg.equals(row.optString("app_package")) || !title.equals(row.optString("notification_title"))
                 || !account.getString("bank_id").equals(row.optString("bank_id")) || row.optInt("registry_version")!=1
                 || !"manual_only".equals(row.optString("approval_status")) || now>=row.optLong("valid_until") || !cert(ctx,pkg).equals(row.optString("signing_cert"))) continue;

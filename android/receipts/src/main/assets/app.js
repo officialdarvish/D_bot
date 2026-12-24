@@ -113,7 +113,8 @@ function native(method, args) {
   return new Promise((resolve, reject) => {
     const id = ++serial;
     pending.set(id, {resolve, reject});
-    window.ReceiptNative.call(id, method, JSON.stringify({...args, profile_id:session.profile_id || ''}));
+    window.ReceiptNative.call(id, method, JSON.stringify({...args, profile_id:session.profile_id || '',
+      ...(bankProfile&&bankMethods.has(method)?{bank_profile:bankProfile}:{})}));
   });
 }
 
@@ -121,12 +122,14 @@ const bar=document.getElementById('bar');
 const photo=document.getElementById('photo');
 let demoBank=false;
 let sourceEditor=false;
+let bankProfile='';
+const bankMethods=new Set(['receiverSession','learn','sample','cancelLearn','confirmSource','removeSource','bankSources','notificationAccess','smsAccess','retry']);
 let connection='checking';
 let decisionPending=false;
 let bankEnglish=false;
 let previousScroll=0;
 const bt=(fa,en)=>bankEnglish?en:fa;
-const bankScreen=()=>demo ? demoBank : session.role==='device' && !adding;
+const bankScreen=()=>demo ? demoBank : (!!bankProfile||session.role==='device') && !adding;
 const project=()=>session.project==='dlicence'?'D Licence':'D BOT';
 const faDigits=v=>String(v).replace(/[0-9]/g,d=>'۰۱۲۳۴۵۶۷۸۹'[d]);
 const stamp=v=>ltr(v?faDigits(v):null);
@@ -176,7 +179,7 @@ async function api(method,args){
     const id=session.profile_id;
     try{
       const data=await native(method,args);
-      if(!demo && session.profile_id===id)indicate('online');
+      if(!demo && session.profile_id===id && method!=='retry')indicate('online');
       return data;
     } catch(e){
       if(!demo && id===session.profile_id && (!e.status||[401,403,503].includes(e.status)))indicate('offline');
@@ -232,6 +235,7 @@ function back(){
     return;
   }
   if(sourceEditor){closeSource();return;}
+  if(bankProfile){bankProfile='';bankEnglish=false;render(true);return;}
   if(demoBank){demoBank=false;bankEnglish=false;render(true);return;}
   if(current!=='today')navigate('today');
   else title.focus();
@@ -242,7 +246,7 @@ async function selectProject(id){
   try{
     await native('selectProfile',{id});
     session=await native('session');
-    adding=false;sourceEditor=false;connection='checking';bankEnglish=false;
+    adding=false;sourceEditor=false;bankProfile='';connection='checking';bankEnglish=false;
     navigate('today');
   }catch(e){
     showError(e);
@@ -252,7 +256,8 @@ async function selectProject(id){
 }
 async function addProject(){
   try{
-    if(session.role==='device'&&session.account&&session.account.bank_id)await native('cancelLearn');
+    if(bankProfile||(session.role==='device'&&session.account&&session.account.bank_id))await native('cancelLearn');
+    bankProfile='';
     sourceEditor=false;adding=true;selected=null;detailData=null;render(true);
   }catch(e){showError(e);}
 }
@@ -269,13 +274,13 @@ function projectBar(){
   projects.hidden=true;
   const isBank=bankScreen(), loginVisible=!demo&&(!session.connected||adding);
   const secondary=selected||isBank;
-  const top=secondary?node('div',{class:'bar-title'},selected||demoBank||sourceEditor?
+  const top=secondary?node('div',{class:'bar-title'},selected||demoBank||sourceEditor||bankProfile?
     actionIcon('back',bt('بازگشت','Back'),back):null,node('strong',null,title.textContent)):brand();
   const status=node('span',{id:'connection'});
   const controls=node('div',{class:'controls'});
   if(isBank||loginVisible)controls.append(button(bt('English','فارسی'),()=>{bankEnglish=!bankEnglish;render();},'lang'));
   if(!loginVisible){
-    if(demo||selected)controls.append(status);
+    if(demo||selected||bankProfile)controls.append(status);
     else {
       const switcher=button([status,icon('down')],toggleProjects,'switcher');
       switcher.id='switcher';switcher.setAttribute('aria-expanded','false');
@@ -289,7 +294,7 @@ function projectBar(){
   context.hidden=demo||loginVisible||!session.host;
   replace(context,context.hidden?[]:[ltr(project()),'·',ltr(session.host)]);
   title.className=secondary||loginVisible?'sr':'';
-  if(demo||!session.connected||adding||selected){replace(projects,[]);return;}
+  if(demo||!session.connected||adding||selected||bankProfile){replace(projects,[]);return;}
   const options=(session.profiles||[]).map(p=>[p.id,(p.project==='dlicence'?'D Licence':'D BOT')+
     ' · '+(p.role==='device'?bt('اعلان · ••','Notifications · ••')+p.suffix:bt('بررسی','Review'))+' · '+p.host]);
   const select=dropdown(options,session.profile_id);
@@ -302,16 +307,14 @@ function login(){
   const errors=node('p',{role:'alert'});
   const submit=node('button',{type:'submit',class:'primary'},icon('link'),bt('اتصال به پنل','Connect'));
   const form=node('form',{class:'card stack login'},node('h2',null,bt('اتصال به پنل','Connect to panel')),
-    node('p',{class:'muted'},bt('لینک خصوصی را از پنل بگیرید. کد خرید لایسنس را فقط در وب وارد کنید.',
-      'Get a private link from the panel. Enter your purchase code on the web only.')),
+    node('p',{class:'muted'},bt('لینک خصوصی پنل را فقط یک بار وارد کنید. اتصال روی همین گوشی ذخیره می‌شود.',
+      'Enter the private panel link once. Your connection is saved on this phone.')),
     field(bt('لینک لایسنس','Licence link'),token),errors,submit);
   form.onsubmit=async e=>{
     e.preventDefault();submit.disabled=true;errors.textContent='';
     try{
       await native('pair',{panel_token:token.value.trim()});token.value='';
-      session=await native('session');adding=false;connection='online';
-      if(session.role!=='device')bankEnglish=false;
-      navigate('today');
+      await restore(true);
     }catch(error){errors.textContent=bankEnglish?(error.status===409?'Check for an existing profile for this card or project.':
       error.status===422?'Enter a valid pairing link.':sourceError(error)):error.message;}
     finally{submit.disabled=false;}
@@ -338,9 +341,9 @@ async function closeSource(){
 }
 
 async function device(version){
-  const refreshed=demo?{account:demoAccount,queued:0}:await native('session');
+  const refreshed=demo?{account:demoAccount,queued:0}:await native(bankProfile?'receiverSession':'session');
   if(version!==rendering)return;
-  if(!demo)session=refreshed;
+  if(!demo&&!bankProfile)session=refreshed;
   const account=refreshed.account||{}, id=refreshed.profile_id;
   const current=()=>version===rendering&&(demo||id===session.profile_id);
   const box=node('div',{class:'stack device',dir:bankEnglish?'ltr':'rtl',lang:bankEnglish?'en':'fa'});
@@ -348,7 +351,7 @@ async function device(version){
   const showSourceError=e=>{
     if(current()){notice.className='error';notice.textContent=sourceError(e);}
   };
-  const permission=button(bt('دسترسی اعلان‌ها','Notification access'),()=>native('notificationAccess').catch(showSourceError));
+  const permission=session.access?null:button(bt('دسترسی اعلان‌ها','Notification access'),()=>native('notificationAccess').catch(showSourceError));
   const panel=node('div',{class:'card stack enrollment'});
   const list=node('section',{class:'card sources'});
   const action=async(method,args)=>{
@@ -360,14 +363,15 @@ async function device(version){
   const identity=account.bank_id?(bankEnglish?account.bank_en:bankName(account)):bt('حساب متصل','Paired account');
   box.append(node('section',{class:'card-art'},node('img',{src:'card.svg',class:'art',alt:''}),
     node('h2',null,identity),ltr('••••  '+(bankEnglish?account.suffix:faDigits(account.suffix)))),notice);
-  if(!demo && (session.warning||session.syncNotice))box.append(message(bt('اعلان‌های ارسال‌نشده را بررسی کنید.','Check unsent notifications.')));
+  if(!demo && (refreshed.warning||refreshed.syncNotice))box.append(message(bt('اعلان‌های ارسال‌نشده را بررسی کنید.','Check unsent notifications.')));
   if(!sourceEditor)box.append(list);
   const safety=framed([icon('shield'),bt('بررسی دستی فعال است','Manual review is active')],'safe');
   const more=node('div',{class:'stack tools'},node('p',{class:'muted mini'},bt('صف رمزگذاری‌شده: ','Encrypted queue: '),ltr(refreshed.queued)),
-    permission,
+    accessPanel(true),permission,
     button(bt('ارسال مجدد و تازه‌سازی','Retry and refresh'),()=>action('retry')),
-    button(bt('قطع اتصال دستگاه','Disconnect phone'),disconnect,'warn'));
+    bankProfile?button(bt('بازگشت به تنظیمات','Back to settings'),back):button(bt('قطع اتصال دستگاه','Disconnect phone'),disconnect,'warn'));
   if(!demo && !sourceEditor)box.append(more);
+  if(!demo && sourceEditor && session.access)box.append(accessPanel(true));
   replace(content,[box]);
   if(!account.bank_id){
     list.append(node('h2',null,bt('اتصال قبلی','Legacy pairing')),node('p',null,account.title||'—',' · ',account.sms_title||''),
@@ -385,10 +389,11 @@ async function device(version){
       rows=data.sources;online=true;notice.textContent=bt('اتصال پنل برقرار است','Panel connected');notice.className='sr';
     }catch(e){if(!current())return;notice.textContent=sourceError(e);}
   }else notice.textContent='';
-  const kindLabel=k=>k==='bank_sms'?bt('پیامک بانک','SMS notification'):bt('اعلان موبایل‌بانک','Bank app');
+  const kindLabel=k=>k==='direct_sms'?bt('پیامک مستقیم','Direct SMS'):k==='bank_sms'?bt('اعلان برنامهٔ پیامک','SMS notification'):bt('اعلان موبایل‌بانک','Bank app');
   function sourceInfo(s){
     return node('div',{class:'stack mini'},node('strong',null,kindLabel(s.source_kind),' · ',node('bdi',null,s.notification_title)),
-      ltr(s.app_package),node('small',{class:'muted'},bt('گواهی: ','Certificate: '),ltr(s.signing_cert||bt('نامشخص','Unavailable'))));
+      s.app_package==='android.telephony.sms'?bt('دریافت مستقیم پیامک','Direct SMS'):
+        [ltr(s.app_package),node('small',{class:'muted'},bt('گواهی: ','Certificate: '),ltr(s.signing_cert||bt('نامشخص','Unavailable')))]);
   }
   list.append(node('h2',null,bt('منابع ثبت‌شده','Registered sources')));
   if(!rows.length)list.append(node('p',{class:'muted mini'},bt('هنوز منبعی ثبت نشده است.','No sources added yet.')));
@@ -398,7 +403,7 @@ async function device(version){
       if(window.confirm(bt('این منبع حذف شود؟','Remove this source?')))action('removeSource',{source_id:s.source_id});
     },'warn');
     remove.disabled=!online;
-    const label=!sms&&s.app_package==='com.samanpr.blu'?bt('اعلان بلو','Blu notification'):kindLabel(s.source_kind);
+    const label=sms&&s.app_package==='android.telephony.sms'?bt('پیامک مستقیم','Direct SMS'):!sms&&s.app_package==='com.samanpr.blu'?bt('اعلان بلو','Blu notification'):kindLabel(s.source_kind);
     const head=node('summary',{class:'source-row'},framed(icon(sms?'sms':'bank'),'glyph'),
       node('span',{class:'grow'},node('strong',null,label),node('bdi',{class:'muted mini',dir:'ltr'},sms?s.notification_title:s.app_package)),
       expired?node('strong',{class:'waiting'},bt('منقضی','Expired')):framed(icon('tick'),'check'),icon('down'));
@@ -452,6 +457,17 @@ async function device(version){
   }
   async function start(kind){
     try{
+      const a=session.access, direct=kind==='direct_sms';
+      if(a&&!(direct?a.sms:a.listener)){
+        notice.className='banner';
+        notice.textContent=direct?bt('برای دریافت مستقیم فقط مجوز پیامک جدید لازم است. اگر محدود بود، «اعلان برنامهٔ پیامک» را انتخاب کنید.',
+          'Allow new SMS, or choose SMS notification if Android restricts access.'):
+          bt('برای این منبع، دسترسی خواندن اعلان‌ها را به DApp بدهید و سپس منبع را دوباره انتخاب کنید.',
+          'Grant DApp notification access and select the source again.');
+        const permissionCard=document.getElementById('access');
+        if(permissionCard&&permissionCard.scrollIntoView)permissionCard.scrollIntoView({block:'start'});
+        return;
+      }
       await native('learn',{kind});
       if(!current())return;
       sourceEditor=true;
@@ -461,10 +477,12 @@ async function device(version){
     }catch(e){showSourceError(e);}
   }
   panel.append(node('h2',null,bt('افزودن منبع','Add source')),
-    permission,
-    node('p',null,bt('پس از دادن دسترسی، نوع اعلان را انتخاب کنید. برای هر فرستندهٔ تازه همین کار را تکرار کنید.',
-      'Grant access, then select a notification type. Repeat for each new sender.')));
-  for(const kind of ['bank_notification','bank_sms']){
+    ...(permission?[permission]:[]),
+    node('p',null,bt('نوع منبع را انتخاب کنید. قبل از ثبت، نمونهٔ واریز را با گردش حساب تطبیق دهید.',
+      'Choose a source. Compare a deposit with your statement before saving.')));
+  const kinds=['bank_notification','bank_sms'];
+  if(session.access&&session.access.telephony)kinds.push('direct_sms');
+  for(const kind of kinds){
     const b=button(kindLabel(kind),()=>start(kind),'primary');b.disabled=!online;panel.append(b);
   }
   if(sourceEditor)panel.append(button(bt('بازگشت','Back'),back));
@@ -475,12 +493,14 @@ async function device(version){
 }
 
 async function disconnect() {
-  const prompt=session.role==='device' && session.queued
-    ?bt('با قطع اتصال، اعلان‌های ارسال‌نشده پاک می‌شوند. ادامه می‌دهید؟','Disconnecting clears unsent notifications. Continue?')
-    :bt('اتصال این پروفایل قطع شود؟','Disconnect this profile?');
+  if(session.queued){
+    showError(new Error(bt('اعلان ارسال‌نشده دارید. ابتدا ارسال مجدد را انجام دهید.','Retry queued events before disconnecting.')));
+    return;
+  }
+  const prompt=bt('اتصال ذخیره‌شده حذف شود؟ برای اتصال دوباره ممکن است ریست در پنل و لینک جدید لازم باشد.','Remove this connection? Reconnecting may require a panel reset and new link.');
   if(!window.confirm(prompt))return;
   try {
-    await native('disconnect');sourceEditor=false;connection='checking';bankEnglish=false;
+    await native('disconnect');bankProfile='';sourceEditor=false;connection='checking';bankEnglish=false;
     session = await native('session'); selected = null; detailData = null; current = 'today'; adding = false; filter = ''; search = ''; pageOffset = 0;
     render(true);
   } catch (e) { showError(e); }
@@ -577,6 +597,8 @@ async function list(version){
     pageOffset=0;render();
   };
   const overview=today?[hero(requested),counters(requested.counts||{}),
+    !demo&&session.access&&session.project==='dbot'&&!session.access.monitor?
+      button([icon('bank'),'منابع بانکی و فعالیت پس‌زمینه',icon('left')],()=>navigate('settings'),'wide'):null,
     node('div',{class:'section-head'},node('h2',null,'آخرین رسیدها'),button(['مشاهده همه',icon('left')],()=>navigate('receipts'),'text-btn'))]:
     [form,current==='follow'?message('رسیدهای نیازمند بررسی و پرونده‌های باز'):filters,
      search?button('پاک کردن جست‌وجو',()=>navigate(current,filter),'text-btn'):null];
@@ -726,6 +748,115 @@ document.getElementById('issue-form').addEventListener('submit', async e => {
   finally { submit.disabled = false; }
 });
 
+// Only the Android bridge can address a linked receiver. No bearer reaches this page.
+function accessPanel(receiving) {
+  const box=node('section',{class:'card stack access',id:'access'});
+  if(!session.access||demo)return null;
+  const draw=()=>{
+    const a=session.access;
+    const hint=node('p',{class:'mini muted',role:'status'});
+    const rows=[];
+    function access(name,enabled,action,help,blocked=false){
+      const b=button([node('span',{class:'grow'},name),
+        node('span',{class:enabled?'confirmed':'waiting'},enabled?bt('فعال','On'):bt('تنظیم','Set up')),
+        icon('left')],async()=>{
+          b.disabled=true;
+          try{
+            if(action==='monitor'){
+              await native('monitor',{enabled:!enabled});
+              setTimeout(window.refreshPermissions,750);
+            }else{
+              await native(action);
+              if(action==='smsAccess'||action==='alerts')
+                hint.textContent=bt('اگر پنجرهٔ مجوز باز نشد، تنظیمات برنامه را بررسی کنید.','If no dialog appears, check App settings.');
+            }
+          }catch(e){hint.textContent=e.message;}finally{b.disabled=blocked;}
+        },'wide');
+      b.disabled=blocked;
+      rows.push(node('div',{class:'permit'},b,node('p',{class:'mini muted'},help)));
+    }
+    if(!receiving&&session.project==='dbot'){
+      access(bt('اعلان‌های DApp','DApp alerts'),a.notifications,'alerts',
+        bt('فقط تغییر فهرست رسیدها، بدون اطلاعات بانکی.','Inbox changes only, without bank data.'));
+      access(a.monitor?bt('توقف پایش رسیدها','Stop monitoring'):bt('پایش زندهٔ رسیدها','Live inbox sync'),a.monitor,'monitor',
+        !a.notifications?bt('اول اعلان‌های DApp را فعال کنید.','Enable DApp alerts first.'):
+        bt('با اعلان دائمی تا توقف شما یا محدودیت اندروید. بعد از راه‌اندازی مجدد، پایش را دوباره روشن کنید.',
+          'Visible until stopped by you or Android. Restart monitoring after a reboot.'),!a.notifications&&!a.monitor);
+    }
+    if(receiving){
+      access(bt('دسترسی به اعلان‌ها','Notification access'),a.listener,'notificationAccess',
+        bt('اندروید امکان خواندن اعلان‌ها را می‌دهد. فقط رویدادهای بانکی مطابق با منابع تأییدشده ارسال می‌شوند.',
+          'Android allows reading notifications. Only matching events from approved sources are sent.'));
+      if(a.telephony)access(bt('دریافت پیامک جدید','Receive new SMS'),a.sms,a.sms?'appSettings':'smsAccess',
+        bt('اختیاری برای دریافت مستقیم. متن پیامک و رمز ذخیره یا ارسال نمی‌شود. اگر دستگاه اجازه نداد، از اعلان پیامک استفاده کنید.',
+          'Optional direct delivery. No raw texts or codes are stored or sent. Use SMS notifications if restricted.'));
+    }
+    access(bt('معافیت باتری','Battery exemption'),a.battery,'battery',
+      bt('در تنظیمات باتری، DApp را روی «بدون محدودیت» بگذارید.','Choose Unrestricted for DApp in battery settings.'));
+    replace(box,[node('h2',null,bt('فعالیت پس‌زمینه','Background activity')),...rows,hint,
+      button(bt('تنظیمات برنامه در اندروید','Android app settings'),()=>native('appSettings').catch(showError),'text-btn')]);
+  };
+  box.redraw=draw;draw();return box;
+}
+window.refreshPermissions=async()=>{
+  if(demo||!session.connected||!session.access)return;
+  const id=session.profile_id;
+  try{
+    const access=await native('permissions');
+    if(session.profile_id!==id||!access)return;
+    session.access=access;
+    const panel=document.getElementById('access');
+    if(panel)panel.redraw();
+  }catch(e){announce.textContent=e.message;}
+};
+
+function sourcePicker(result,version){
+  if(demo)return button([icon('bank'),'منابع بانکی',icon('left')],()=>{demoBank=true;render(true);},'wide');
+  const box=node('section',{class:'stack picker'},node('h2',null,'منابع بانکی'));
+  const phones=(session.profiles||[]).filter(p=>p.host===session.host && p.project===session.project && p.role==='device');
+  for(const p of phones)box.append(button([icon('bank'),'گوشی اعلان ',ltr('•••• '+faDigits(p.suffix)),icon('left')],
+    ()=>selectProject(p.id),'wide'));
+  const supported=session.project==='dbot' && result.editable && Array.isArray(result.receiver_banks);
+  const cards=supported?result.items.filter(a=>a.receiver_available&&!phones.some(p=>p.suffix===a.suffix)):[];
+  if(cards.length){
+    const select=dropdown(cards.map(a=>[String(a.card_id),(a.bank_fa?bankName(a):'کارت')+' · '+faDigits(a.suffix)]),String(cards[0].card_id));
+    const banks=dropdown([['','انتخاب بانک']].concat(result.receiver_banks.map(b=>[b.bank_id,b.fa])),'');
+    const bankRow=field('بانک کارت',banks);
+    const note=node('p',{class:'mini muted',role:'status'});
+    const chosen=()=>cards.find(c=>String(c.card_id)===select.value);
+    const open=button([icon('bank'),'منابع بانکی این گوشی'],async()=>{
+      const card=chosen(),bank=card.bank_id||banks.value;
+      if(!bank||open.disabled)return;
+      open.disabled=true;select.disabled=banks.disabled=true;
+      try{
+        const result=await api('receiver',{card_id:card.card_id,suffix:card.suffix,bank_id:bank});
+        if(version!==rendering)return;
+        if(!result.local_id)throw new Error('ثبت روی این گوشی کامل نشد.');
+        bankProfile=result.local_id;sourceEditor=false;render(true);
+      }catch(e){
+        note.className='error mini';note.textContent=e.message;
+        select.disabled=banks.disabled=open.disabled=false;
+      }
+    },'primary');
+    const sync=()=>{
+      const card=chosen();
+      bankRow.hidden=!!card.bank_id;
+      banks.value=card.bank_id||'';
+      open.disabled=!banks.value;
+      note.className='mini muted';
+      note.textContent='همین اتصال کافی است. یک کارت فقط می‌تواند یک گوشی دریافت‌کننده داشته باشد.';
+    };
+    select.onchange=sync;banks.onchange=()=>{open.disabled=!banks.value;};sync();
+    box.append(field('کارت مقصد',select),bankRow,note,open);
+  }else if(!phones.length){
+    box.append(node('p',{class:'mini muted'},supported?'کارت فعال و سازگار در پنل پیدا نشد. کارت‌ها و اتصال‌های قبلی را در روش‌های پرداخت بررسی کنید.':
+      session.project!=='dbot'?'اتصال منابع این پنل از تنظیمات همان پروژه مدیریت می‌شود.':
+      result.editable?'برای دریافت اعلان با همین اتصال، پنل D BOT را به بیلد ۲۵ یا جدیدتر به‌روز کنید. لینک تازه لازم نیست.':
+      'ثبت منابع بانکی روی همین گوشی مختص مالک پنل است.'));
+  }
+  return box;
+}
+
 async function settings(version) {
   const result = await api('accounts');
   if (version !== rendering) return;
@@ -773,20 +904,13 @@ async function settings(version) {
     });
     return node('details',{class:'card account'},node('summary',null,icon('bank'),'حساب ',ltr('•••• '+faDigits(account.suffix)),icon('down')),form);
   });
-  const sources=button([icon('bank'),'منابع بانکی',icon('left')],async()=>{
-    if(demo){demoBank=true;render(true);return;}
-    const same=(session.profiles||[]).filter(p=>p.host===session.host && p.project===session.project && p.role==='device');
-    if(same.length===1)return selectProject(same[0].id);
-    if(!same.length)return addProject();
-    projects.hidden=false;document.getElementById('switcher').setAttribute('aria-expanded','true');
-    projects.querySelector('select').focus();
-  },'wide');
   replace(content,[framed([
-    framed([node('h2',null,'اتصال و منابع'),sources,
-      !demo?button([icon('link'),'افزودن لینک لایسنس',icon('left')],addProject,'wide'):null,
-      node('p',{class:'mini muted'},demo?'در پیش‌نمایش، اطلاعات فقط روی همین صفحه تغییر می‌کند.':'برای ثبت منبع، پروفایل گوشی دریافت اعلان را انتخاب یا با لینک خودش اضافه کنید.')],'card stack'),
+    framed([sourcePicker(result,version),
+      demo?node('p',{class:'mini muted'},'در پیش‌نمایش، اطلاعات فقط روی همین صفحه تغییر می‌کند.'):null],'card stack'),
+    accessPanel(false),
     framed([icon('shield'),'بررسی دستی فعال است'],'safe'),
     node('h2',null,'تنظیمات تطبیق'),forms.length?forms:framed('حساب قابل مشاهده‌ای تعریف نشده است.','card muted'),
+    !demo?button([icon('plus'),'افزودن پنل یا دستگاه دیگر'],addProject,'text-btn'):null,
     session.preview?button('بازنشانی پیش‌نمایش',()=>location.reload()):button(demo?'خروج از نمایش نمونه':'قطع اتصال این دستگاه',()=>{
       if(demo){demo=false;bankEnglish=false;current='today';render(true);}else disconnect();
     },'warn'),credit()],'stack settings')]);
@@ -810,8 +934,13 @@ async function render(focus){
       else await list(version);
     }
   }catch(e){
-    if(version===rendering)replace(content,[framed([failure(e),button(bt('تلاش دوباره','Retry'),()=>render()),
-      selected?button('بازگشت به فهرست',back):!demo?button(bt('قطع اتصال','Disconnect'),disconnect,'warn'):null],'stack')]);
+    if(version===rendering)replace(content,[framed([failure(e),
+      !demo&&session.connected?message(bt('اتصال ذخیره شده است. اینترنت، ساعت گوشی و وضعیت دسترسی را بررسی کنید.',
+        'Connection saved. Check network, time and access.')):null,
+      button(bt('تلاش دوباره','Retry'),()=>render()),
+      selected||bankProfile?button(bt('بازگشت','Back'),back):null,
+      !demo&&!bankProfile&&!selected&&e.status===401?button(bt('مدیریت اتصال منقضی','Manage expired connection'),toggleProjects):null,
+      !demo&&!bankProfile&&!selected&&e.status===401?button(bt('حذف اتصال از گوشی','Remove connection'),disconnect,'warn'):null],'stack')]);
   }finally{
     if(version===rendering){
       content.setAttribute('aria-busy','false');
@@ -820,18 +949,30 @@ async function render(focus){
   }
 }
 
-(async () => {
-  if (!window.ReceiptNative && new URLSearchParams(location.search).has('demo')) { demoStart(); return; }
-  if (window.ReceiptNative) {
-    try { session = await native('session'); if (session.preview) { demoStart(); return; } } catch (e) { announce.textContent = e.message; }
+async function restore(paired=false){
+  if(!window.ReceiptNative && new URLSearchParams(location.search).has('demo')){demoStart();return;}
+  if(window.ReceiptNative){
+    try{
+      session=await native('session');
+      if(session.preview){demoStart();return;}
+    }catch(e){
+      replace(content,[framed([failure(e),button('بازیابی اتصال ذخیره‌شده',()=>restore(paired),'primary')],'stack')]);
+      return;
+    }
   }
-  render();
-})();
-
+  adding=false;bankProfile='';sourceEditor=false;connection=paired?'online':'checking';
+  if(session.role!=='device')bankEnglish=false;
+  if(paired)navigate('today');else render();
+  if(session.connected&&session.project==='dbot'&&session.access){
+    native('heartbeat').catch(()=>{ /* The current view reports API failures. */ });
+    if(session.queued)native('retry').catch(()=>{});
+  }
+}
+void restore();
 
 let nextWatch = 0, watching = false, changeProfile = '', changeCursor = '';
 async function watchReceipts() {
-  if (Date.now()<nextWatch || watching || document.hidden || !session.connected || demo || adding ||
+  if (bankProfile || Date.now()<nextWatch || watching || document.hidden || !session.connected || demo || adding ||
       session.project !== 'dbot' || session.role !== 'review') return;
   watching = true;
   const profile = session.profile_id;
@@ -843,7 +984,7 @@ async function watchReceipts() {
     indicate('online');
     if (result.cursor !== changeCursor) {
       changeCursor = result.cursor;
-      if (!selected && current !== 'settings' && !document.hidden &&
+      if (!bankProfile && !selected && current !== 'settings' && !document.hidden &&
           !content.contains(document.activeElement) && content.getAttribute('aria-busy') !== 'true') {
         await list(rendering);
       } else announce.textContent = 'فهرست رسیدها تغییر کرد.';
@@ -855,8 +996,8 @@ async function watchReceipts() {
 }
 setInterval(watchReceipts,5000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){
-  changeCursor='';watchReceipts();
-  if(!demo && !adding && session.role==='device')render();
+  changeCursor='';watchReceipts();window.refreshPermissions();
+  if(!demo && !adding && bankScreen())render();
 }});
 setInterval(async ()=>{
   if (document.hidden || !session.connected || demo || session.project !== 'dbot') return;

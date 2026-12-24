@@ -165,7 +165,7 @@ details[open]>summary>.ico:last-child{transform:rotate(180deg)}
 .check{display:flex;align-items:center;justify-content:center;width:22px;height:22px;flex:none;background:var(--green);color:#002c35;border-radius:50%}
 .check .ico{width:17px;height:17px;stroke-width:3}
 .sub{padding:6px 0 14px}
-.tools{grid-template-columns:1fr 1fr}
+.tools{grid-template-columns:minmax(0,1fr)}
 .tools p,.tools .warn{grid-column:1/-1}
 .tools button{font-size:.84rem}
 .lang{color:#b5d6ff;font:700 .88rem Arial,Vazirmatn,sans-serif}
@@ -194,3 +194,9 @@ fieldset{border:0;padding:0;min-width:0}
   .rows:not(.compact) .row-status{max-width:40%}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+.access .permit{border-top:1px solid var(--edge);padding-top:4px}
+.access .wide,.feed>.wide{font-size:.92rem;text-align:start}
+.access .wide span:nth-child(2){font-size:.83rem}
+.access .wide .grow{justify-items:start}
+.feed>.wide{padding:10px 12px;border:1px solid var(--edge);border-radius:14px;background:#102441}
+.picker .form-row{margin:0}

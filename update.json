@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "version": "1.5.0",
-  "build": 24,
+  "build": 25,
   "channel": "main",
   "notes": {
-    "en": "DApp for D BOT: daily confirmed totals, receipt review and bank source management. Manual payment checks remain in force.",
-    "fa": "رابط تازهٔ DApp برای D BOT، نمودار تأییدهای امروز، بررسی تصویر رسید و مدیریت منابع بانکی. تأیید پرداخت همچنان دستی است."
+    "en": "DApp remembers the signed connection. Owners can configure bank sources on the same phone, enable receipt monitoring and opt into new SMS delivery. Payment confirmation remains manual.",
+    "fa": "اتصال ذخیره‌شدهٔ DApp، دریافت واریز روی همان گوشی مالک، پایش رسید در پس‌زمینه و دریافت اختیاری پیامک جدید. تأیید پرداخت همچنان دستی است."
   }
 }

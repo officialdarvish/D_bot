@@ -35,7 +35,7 @@ case "$mode" in
     sed -e 's/package="ir.dbot.receipts"/package="ir.dbot.receipts.preview"/' \
         -e 's/android:name=".MainActivity"/android:name="ir.dbot.receipts.MainActivity"/' \
         -e 's/android:label="DApp"/android:label="DApp (Preview)"/' \
-        -e '/<uses-permission/d' -e '/<service /,/<\/service>/d' "$manifest" >"$tmp/AndroidManifest.xml"
+        -e '/<uses-permission/d' -e '/<receiver /,/<\/receiver>/d' -e '/<service /,/<\/service>/d' "$manifest" >"$tmp/AndroidManifest.xml"
     manifest="$tmp/AndroidManifest.xml"
     export PREVIEW_PASS="$(openssl rand -hex 24)"
     keytool -genkeypair -keystore "$tmp/preview.p12" -storepass:env PREVIEW_PASS \

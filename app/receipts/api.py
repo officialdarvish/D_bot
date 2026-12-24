@@ -24,7 +24,7 @@ from app.database.session import SessionLocal
 from app.utils.jalali import fa_date
 from .imaging import get_receipt_image
 from .license_client import licensed_origin, require_active
-from .matching import FUTURE_GRACE, KEEP, direct_card, ingest_signal, lock_account, now_utc, reconcile, reused_receipt
+from .matching import FUTURE_GRACE, KEEP, conflict_safe_insert, direct_card, ingest_signal, lock_account, now_utc, reconcile, reused_receipt
 from .models import ReceiptAccount, ReceiptApproval, ReceiptAudit, ReceiptAutoPolicy, ReceiptCase, ReceiptCommand, ReceiptCredential, ReceiptEvent, ReceiptObservation, ReceiptPairing, ReceiptSignal, ReceiptVerifiedSignal
 from .device_proof import pairing_lock, verify, record_nonce
 from .automatic import source_matches
@@ -93,13 +93,58 @@ async def credential(request: Request, authorization: str = Header(default='')):
         if key.role == 'review' and key.actor not in settings.staff_ids:
             raise HTTPException(403, 'دسترسی مدیر لغو شده است.')
         if signed:
+            # One-time link, sliding inactivity window. The signed request, active scope,
+            # staff membership and unused nonce are required before committing a renewal.
+            instant = now_utc()
+            if key.expires_at <= instant + timedelta(days=15):
+                if key.expires_at <= instant:
+                    raise HTTPException(401)
+                expiry = instant + timedelta(days=30)
+                await session.execute(update(ReceiptCredential).where(
+                    ReceiptCredential.id == key.id, ReceiptCredential.revoked.is_(False),
+                    ReceiptCredential.expires_at > instant, ReceiptCredential.expires_at < expiry
+                ).values(expires_at=expiry))
+                if key.role == 'review' and admin_actor(key.actor):
+                    await session.execute(update(ReceiptCredential).where(
+                        ReceiptCredential.role == 'device', ReceiptCredential.actor == key.actor,
+                        ReceiptCredential.revoked.is_(False), ReceiptCredential.expires_at > instant,
+                        ReceiptCredential.expires_at < expiry).values(expires_at=expiry))
             session.expunge(key)
             await record_nonce(session, fingerprint, nonce)
+            request.state.signed_install = True
         return key
 
 
+def owner_phone(request, key):
+    return (settings.RECEIPTS_ENABLED and getattr(request.state, 'signed_install', False)
+            and key.role == 'review' and admin_actor(key.actor))
+
+
+def card_digits(card):
+    digits = re.sub(r'[ -]', '', normalize(card.card_number)) if card and card.is_active else ''
+    return digits if re.fullmatch('[0-9]{16}', digits) else ''
+
+
+async def prepare_cards(session):
+    # Register manual review for active payment cards without claiming notification
+    # access. Never replace existing bank, source, limit or pause settings.
+    cards = (await session.scalars(select(PaymentCard).outerjoin(
+        ReceiptAccount, ReceiptAccount.card_id == PaymentCard.id
+    ).where(PaymentCard.is_active.is_(True), ReceiptAccount.card_id.is_(None))
+        .order_by(PaymentCard.id))).all()
+    for card in cards:
+        digits = card_digits(card)
+        if digits:
+            await session.execute(conflict_safe_insert(session, ReceiptAccount).values(
+                card_id=card.id, suffix=digits[-4:], source_package='', source_title='',
+                mode='suggest', paused=True).on_conflict_do_nothing(index_elements=['card_id']))
+
+
 @api.get('/heartbeat')
-async def heartbeat(key=Depends(credential)):
+async def heartbeat(request: Request, key=Depends(credential)):
+    if owner_phone(request, key):
+        async with SessionLocal.begin() as session:
+            await prepare_cards(session)
     return {'connected': True}
 
 
@@ -146,15 +191,97 @@ async def source_state(session, key, change=None):
     return {**banks.profile(bank.bank_id),'sources':rows,'manual_only':True}
 
 
+def receiver_digest(parent, card_id):
+    # An internal row identifier only, never a second bearer credential.
+    return digest(f'dapp-receiver:{parent.id}:{parent.digest}:{card_id}')
+
+
+async def receiver_key(request: Request, receiver: int | None = None, key=Depends(credential)):
+    if receiver is None:
+        require_role(key, 'device')
+        return key
+    if not owner_phone(request, key):
+        raise HTTPException(403)
+    async with SessionLocal() as session:
+        child = await session.get(ReceiptCredential, receiver)
+        if (not child or child.role != 'device' or child.actor != key.actor
+                or child.revoked or child.expires_at <= now_utc()
+                or child.digest != receiver_digest(key, child.card_id)):
+            raise HTTPException(403)
+        return child
+
+
+class ReceiverChoice(StrictBody):
+    bank_id: str = Field(max_length=32)
+    suffix: str = Field(pattern=r'^[0-9]{4}$')
+
+
+@api.post('/accounts/{card_id}/receiver')
+async def receiver_on_owner_phone(card_id: int, body: ReceiverChoice, request: Request, key=Depends(credential)):
+    if not owner_phone(request, key):
+        raise HTTPException(403)
+    if body.bank_id not in banks.BANKS:
+        raise HTTPException(422)
+    async with SessionLocal.begin() as session:
+        await pairing_lock(session)
+        # Lock order matches the web flow. No taking over an existing phone,
+        # pending link or legacy source when adding an in-app receiver.
+        card = await session.get(PaymentCard, card_id, with_for_update=True)
+        digits = card_digits(card)
+        if not digits or digits[-4:] != body.suffix:
+            raise HTTPException(409)
+        account = await lock_account(session, card_id)
+        if not account or account.suffix != body.suffix:
+            raise HTTPException(409)
+        parent = await session.get(ReceiptCredential, key.id, with_for_update=True)
+        instant = now_utc()
+        if (not parent or parent.revoked or parent.expires_at <= instant or parent.digest != key.digest
+                or not owner_phone(request, parent)):
+            raise HTTPException(401)
+        if await session.scalar(select(ReceiptPairing.digest).where(
+                ReceiptPairing.role == 'device', ReceiptPairing.card_id == card_id,
+                ReceiptPairing.used_at.is_(None), ReceiptPairing.expires_at > instant)):
+            raise HTTPException(409)
+        binding = receiver_digest(parent, card_id)
+        child = await session.scalar(select(ReceiptCredential).where(
+            ReceiptCredential.digest == binding).with_for_update())
+        if child and (child.revoked or child.expires_at <= instant):
+            raise HTTPException(403)
+        if await session.scalar(select(ReceiptCredential.id).where(
+                ReceiptCredential.role == 'device', ReceiptCredential.card_id == card_id,
+                ReceiptCredential.digest != binding, ReceiptCredential.revoked.is_(False),
+                ReceiptCredential.expires_at > instant)):
+            raise HTTPException(409)
+        bank = await session.get(ReceiptBankProfile, card_id)
+        if bank:
+            if bank.bank_id != body.bank_id or bank.destination != digest(digits):
+                raise HTTPException(409)
+        else:
+            policy = await session.get(ReceiptAutoPolicy, card_id)
+            if account.source_package or account.source_title or (policy and policy.sms_package):
+                raise HTTPException(409)
+            session.add(ReceiptBankProfile(card_id=card_id, bank_id=body.bank_id, destination=digest(digits)))
+        if not child:
+            child = ReceiptCredential(role='device', actor=parent.actor, card_id=card_id,
+                                      digest=binding, expires_at=parent.expires_at)
+            session.add(child)
+            await session.flush()
+        record = await session.get(ReceiptDeviceSources, child.id)
+        return {'receiver': child.id, 'timezone': settings.TZ,
+                'account': {**banks.profile(body.bank_id), 'suffix': account.suffix,
+                            'card_id': card_id, 'manual_only': True,
+                            'sources': json.loads(record.data) if record else []}}
+
+
 @api.get('/bank-sources')
-async def device_sources(key=Depends(credential)):
+async def device_sources(key=Depends(receiver_key)):
     require_role(key,'device')
     async with SessionLocal.begin() as session:
         return await source_state(session,key)
 
 
 @api.post('/bank-sources')
-async def edit_sources(body:banks.Change,key=Depends(credential)):
+async def edit_sources(body:banks.Change,key=Depends(receiver_key)):
     require_role(key,'device')
     async with SessionLocal.begin() as session:
         return await source_state(session,key,body)
@@ -179,6 +306,8 @@ async def pair(body: Pair, request: Request):
         acct = await session.get(ReceiptAccount, pairing.card_id) if pairing.card_id else None
         if pairing.role == 'device' and not acct or pairing.role == 'review' and pairing.actor not in settings.staff_ids:
             raise HTTPException(403, 'نقش اتصال دیگر معتبر نیست.')
+        if settings.RECEIPTS_ENABLED and pairing.role == 'review' and admin_actor(pairing.actor):
+            await prepare_cards(session)
         token = secrets.token_urlsafe(32)
         session.add(ReceiptCredential(digest=access_digest(token + binding, request.state.receipt_scope), role=pairing.role, actor=pairing.actor,
                                       card_id=pairing.card_id, expires_at=instant + timedelta(days=30)))
@@ -208,7 +337,7 @@ class Signal(StrictBody):
 
 
 @api.post('/signals')
-async def signals(body: Signal, request: Request, key=Depends(credential)):
+async def signals(body: Signal, request: Request, key=Depends(receiver_key)):
     require_role(key, 'device')
     instant = now_utc()
     try:
@@ -509,7 +638,10 @@ class AccountSettings(StrictBody):
 @api.get('/accounts')
 async def accounts(request: Request, key=Depends(credential)):
     require_role(key, 'review')
-    async with SessionLocal() as session:
+    combined = owner_phone(request, key)
+    async with SessionLocal.begin() as session:
+        if combined:
+            await prepare_cards(session)
         query = select(ReceiptAccount)
         if not admin_actor(key.actor):
             query = query.join(PaymentCard, PaymentCard.id == ReceiptAccount.card_id).where(
@@ -517,8 +649,20 @@ async def accounts(request: Request, key=Depends(credential)):
         items = []
         for account in await session.scalars(query):
             policy = await session.get(ReceiptAutoPolicy, account.card_id)
-            items.append(account_view(account, policy, request.state.receipt_scope))
-        return {'items': items, 'editable': admin_actor(key.actor), 'live_approval': settings.RECEIPTS_ENABLED}
+            item = account_view(account, policy, request.state.receipt_scope)
+            if combined:
+                card = await session.get(PaymentCard, account.card_id)
+                digits = card_digits(card)
+                bank = await session.get(ReceiptBankProfile, account.card_id)
+                if (digits and digits[-4:] == account.suffix and
+                        ((bank and bank.destination == digest(digits) and bank.bank_id in banks.BANKS)
+                         or (not bank and not account.source_package and not account.source_title
+                             and not (policy and policy.sms_package)))):
+                    item['receiver_available'] = True
+                    item.update(bank_label(bank.bank_id if bank else None))
+            items.append(item)
+        return {'items': items, 'editable': admin_actor(key.actor), 'live_approval': settings.RECEIPTS_ENABLED,
+                **({'receiver_banks': banks.choices()} if combined else {})}
 
 
 @api.put('/accounts/{card_id}')

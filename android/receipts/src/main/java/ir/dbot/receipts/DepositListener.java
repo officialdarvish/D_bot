@@ -30,25 +30,36 @@ public final class DepositListener extends NotificationListenerService {
             CharSequence text = extras.getCharSequence(Notification.EXTRA_BIG_TEXT);
             if (text == null) text = extras.getCharSequence(Notification.EXTRA_TEXT);
             if (text == null) return;
+            String pkg=posted.getPackageName();
+            if (BankSetup.DIRECT.equals(pkg) || getPackageName().equals(pkg)) return;
+            route(this,store,pkg,title.toString(),text.toString(),posted.getPostTime());
+        } catch(Exception ignored) { /* No notification or credential logs. */ }
+    }
+
+    static void route(android.content.Context ctx, SecureStore store, String pkg, String title,
+                      String text, long postedAt) {
+        try {
+            if (text==null || text.length()>2000 || title==null || title.length()>100) return;
             JSONArray profiles = store.profiles();
             JSONObject selected = null, selectedEvent = null;
             for (int i = 0; i < profiles.length(); i++) {
                 JSONObject session = profiles.getJSONObject(i);
                 if (!"device".equals(session.optString("role"))) continue;
                 JSONObject account = session.getJSONObject("account");
-                String pkg = posted.getPackageName();
+
                 if (account.has("bank_id")) {
                     if (BankSetup.waiting(session.getString("_id"))) {
-                        BankSetup.observe(this,session,pkg,title,text.toString(),posted.getPostTime());
+                        BankSetup.observe(ctx,session,pkg,title,text,postedAt);
                         continue;
                     }
-                    JSONObject result=BankSetup.match(this,session,pkg,title,text.toString());
+                    JSONObject result=BankSetup.match(ctx,session,pkg,title,text);
                     if (result==null) continue;
                     if (selected!=null) return;
                     selected=session;
                     selectedEvent=result;
                     continue;
                 }
+                if (BankSetup.DIRECT.equals(pkg)) continue;
                 boolean primary = pkg.equals(account.optString("package")) && title.equals(account.optString("title"));
                 boolean sms = pkg.equals(account.optString("sms_package")) && title.equals(account.optString("sms_title"));
                 if (primary == sms) continue; // unmatched or ambiguous source
@@ -64,7 +75,7 @@ public final class DepositListener extends NotificationListenerService {
                 selectedEvent = session.has("project") ? event.put("source_kind", kind).put("source_title", title) : event;
             }
             if (selected != null && store.append(selectedEvent, selected.getString("_id"), selected.getString("token")))
-                UploadJob.schedule(this);
+                UploadJob.sendQueued(ctx,store,selected.getString("_id"));
         } catch (Exception ignored) {
             // Nothing from a notification or credential is written to logcat.
         }

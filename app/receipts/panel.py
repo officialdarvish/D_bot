@@ -133,7 +133,14 @@ async def licence_config(request: Request):
         except (LicenseFailure, ValueError):
             issue = 'domain'
     configured = activation_configured()
-    return no_store(default_reviewer=primary_reviewer(), reviewers=sorted(settings.staff_ids), license=await status(), live_enabled=settings.RECEIPTS_ENABLED,
+    license_info = await status()
+    paired = []
+    if settings.RECEIPTS_ENABLED and license_info.get('state') == 'active':
+        async with SessionLocal() as session:
+            paired = list(await session.scalars(select(ReceiptCredential.actor).where(
+                ReceiptCredential.role == 'review', ReceiptCredential.actor.in_(settings.staff_ids),
+                ReceiptCredential.revoked.is_(False), ReceiptCredential.expires_at > now_utc()).distinct()))
+    return no_store(paired_reviewers=paired, default_reviewer=primary_reviewer(), reviewers=sorted(settings.staff_ids), license=license_info, live_enabled=settings.RECEIPTS_ENABLED,
                     panel_ready=issue is None, panel_issue=issue, activation_configured=configured,
                     issuer_issue=None if configured else ('invalid' if settings.RECEIPTS_LICENSE_URL.strip() else 'missing'),
                     purchase_url='https://t.me/officialdarvish_bot')
@@ -156,6 +163,7 @@ async def issue_token(request: Request, role: Literal['review', 'device'] = Form
     scope = await require_active()
     instant = now_utc()
     async with SessionLocal.begin() as session:
+        await pairing_lock(session)
         actor = None
         if role == 'review':
             actor = reviewer_id
@@ -205,7 +213,6 @@ async def issue_token(request: Request, role: Literal['review', 'device'] = Form
                 ).values(used_at=instant))
             if bank_id and not profile:
                 session.add(ReceiptBankProfile(card_id=card_id,bank_id=bank_id,destination=digest(digits)))
-        await pairing_lock(session)
         if settings.RECEIPTS_ENABLED:
             owner = ReceiptCredential.actor == actor if actor else ReceiptCredential.card_id == card_id
             pending = ReceiptPairing.actor == actor if actor else ReceiptPairing.card_id == card_id
@@ -233,7 +240,7 @@ async def reset_device(request: Request, reviewer_id: int = Form()):
             ReceiptPairing.role == 'review', ReceiptPairing.actor == reviewer_id,
             ReceiptPairing.used_at.is_(None)).values(used_at=now_utc()))
         await session.execute(update(ReceiptCredential).where(
-            ReceiptCredential.role == 'review', ReceiptCredential.actor == reviewer_id
+            ReceiptCredential.actor == reviewer_id
         ).values(revoked=True))
     return no_store()
 
@@ -243,11 +250,15 @@ async def revoke_device(device_id: int):
     if not settings.receipts_enabled:
         raise HTTPException(404)
     async with SessionLocal.begin() as session:
-        result = await session.execute(update(ReceiptCredential).where(
-            ReceiptCredential.id == device_id
-        ).values(revoked=True))
-        if not result.rowcount:
+        await pairing_lock(session)
+        key = await session.get(ReceiptCredential, device_id, with_for_update=True)
+        if not key:
             raise HTTPException(404)
+        if key.role == 'review' and key.actor and not key.revoked and key.expires_at > now_utc():
+            await session.execute(update(ReceiptCredential).where(
+                ReceiptCredential.role == 'device', ReceiptCredential.actor == key.actor
+            ).values(revoked=True))
+        key.revoked = True
     return no_store()
 
 

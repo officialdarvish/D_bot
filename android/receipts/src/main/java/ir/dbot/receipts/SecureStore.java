@@ -107,7 +107,7 @@ final class SecureStore {
     void select(String id) throws Exception {
         synchronized (LOCK) {
             JSONObject state = state();
-            if (!find(state, id).has("token")) throw new IllegalArgumentException("Invalid profile");
+            if (!find(state, id).has("token") || find(state, id).has("_parent")) throw new IllegalArgumentException("Invalid profile");
             state.put("active", id);
             saveState(state);
         }
@@ -157,12 +157,83 @@ final class SecureStore {
         }
     }
 
+    // A linked receiver is local to the authenticated reviewer. It never becomes
+    // the startup profile or an independently selectable login.
+    void checkDestination(String parent, long card, String suffix) throws Exception {
+        synchronized (LOCK) {
+            if (card <= 0 || !suffix.matches("[0-9]{4}")) throw new IllegalArgumentException();
+            JSONArray rows=profiles();
+            for(int i=0;i<rows.length();i++){
+                JSONObject row=rows.getJSONObject(i), a=row.optJSONObject("account");
+                if(a==null || !suffix.equals(a.optString("suffix"))) continue;
+                if(parent.equals(row.optString("_parent")) && card==a.optLong("card_id")) return;
+                throw new IllegalStateException("Card already connected");
+            }
+            if(rows.length()>=20) throw new IllegalStateException("Profile limit");
+        }
+    }
+
+    String attach(JSONObject owner, long card, String suffix, String bank, JSONObject reply) throws Exception {
+        synchronized (LOCK) {
+            String id=owner.getString("_id");
+            JSONObject state=state(), parent=find(state,id), account=reply.getJSONObject("account");
+            long receiver=reply.getLong("receiver");
+            if (!id.equals(state.getString("active")) || !"review".equals(parent.optString("role"))
+                || !"dbot".equals(parent.optString("project")) || !owner.getString("token").equals(parent.optString("token"))
+                || receiver<=0 || card!=account.getLong("card_id") || !suffix.equals(account.optString("suffix"))
+                || !bank.equals(account.optString("bank_id")) || !BankParser.known(bank)
+                || !account.optBoolean("manual_only")) throw new Server.Error(409);
+            checkDestination(id,card,suffix);
+            JSONArray rows=state.getJSONArray("profiles");
+            for(int i=0;i<rows.length();i++){
+                JSONObject row=rows.getJSONObject(i);
+                if(!id.equals(row.optString("_parent")) || card!=row.getJSONObject("account").optLong("card_id")) continue;
+                if(receiver!=row.getLong("_receiver") || !bank.equals(row.getJSONObject("account").optString("bank_id")))
+                    throw new Server.Error(409);
+                row.put("account",account);
+                saveState(state);
+                return row.getString("_id");
+            }
+            String local=java.util.UUID.randomUUID().toString();
+            rows.put(new JSONObject().put("_id",local).put("_parent",id).put("_receiver",receiver)
+                .put("host",parent.getString("host")).put("token",parent.getString("token"))
+                .put("project","dbot").put("role","device").put("account",account)
+                .put("timezone",reply.getString("timezone")).put("_queue",new JSONArray()));
+            saveState(state);
+            return local;
+        }
+    }
+
+    static String receiverPath(JSONObject session,String path) throws Exception {
+        if (!session.has("_parent")) return path;
+        if (!path.equals("/signals") && !path.equals("/bank-sources")) throw new Server.Error(403);
+        return path+"?receiver="+session.getLong("_receiver");
+    }
+
     JSONArray queue() throws Exception { return queue(session().optString("_id")); }
     JSONArray queue(String profileId) throws Exception {
         synchronized (LOCK) {
             JSONArray queue = profile(profileId).optJSONArray("_queue");
             return queue == null ? new JSONArray() : queue;
         }
+    }
+
+    boolean acceptsSms(String sender,long time) throws Exception {
+        JSONArray rows=profiles();
+        for(int i=0;i<rows.length();i++){
+            JSONObject row=rows.getJSONObject(i);
+            if(!"device".equals(row.optString("role"))) continue;
+            if(BankSetup.waitingSms(row.getString("_id"))) return true;
+            JSONArray sources=row.getJSONObject("account").optJSONArray("sources");
+            if(sources==null) continue;
+            for(int n=0;n<sources.length();n++){
+                JSONObject src=sources.getJSONObject(n);
+                if(BankSetup.DIRECT.equals(src.optString("app_package")) && "bank_sms".equals(src.optString("source_kind"))
+                    && time/1000<src.optLong("valid_until") && (sender==null || sender.equals(src.optString("notification_title"))))
+                    return true;
+            }
+        }
+        return false;
     }
 
     boolean append(JSONObject item, String profileId, String expectedToken) throws Exception {
@@ -221,7 +292,9 @@ final class SecureStore {
             JSONArray next = new JSONArray();
             for (int i = 0; i < profiles.length(); i++) {
                 JSONObject profile = profiles.getJSONObject(i);
-                if (!profileId.equals(profile.optString("_id"))) next.put(profile);
+                if (profileId.equals(profile.optString("_id")) || profileId.equals(profile.optString("_parent"))) {
+                    if(profile.getJSONArray("_queue").length()>0) throw new IllegalStateException("Queue pending");
+                } else next.put(profile);
             }
             state.put("profiles", next);
             if (profileId.equals(state.optString("active")))

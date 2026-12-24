@@ -52,7 +52,21 @@ public final class UploadJob extends JobService {
         } catch (Exception ignored) { return true; }
     }
 
-    private boolean flushProfile(SecureStore store, JSONObject session) {
+    // Use the same serialized uploader as both jobs. Keep a persisted retry even
+    // if Android stops the process immediately after a bank broadcast.
+    static void sendQueued(Context context, final SecureStore store, final String id) {
+        try { schedule(context); } catch(RuntimeException ignored) { /* retry on next launch */ }
+        EXECUTOR.execute(new Runnable() {
+            @Override public void run() {
+                try {
+                    JSONObject current=store.profile(id);
+                    if ("device".equals(current.optString("role"))) flushProfile(store,current);
+                } catch(Exception ignored) { /* Encrypted queue remains intact. */ }
+            }
+        });
+    }
+
+    private static boolean flushProfile(SecureStore store, JSONObject session) {
         try {
             String token = session.getString("token"), profileId = session.getString("_id");
             JSONArray events = store.queue(profileId);
@@ -61,7 +75,7 @@ public final class UploadJob extends JobService {
                 JSONObject event = events.getJSONObject(i);
                 String id = event.getString("event_id");
                 try {
-                    Server.send(session.getString("host"), token, "POST", "/signals", event);
+                    Server.send(session.getString("host"), token, "POST", SecureStore.receiverPath(session,"/signals"), event);
                     store.acknowledge(profileId, token, id, "");
                     store.syncNotice(profileId, token, "");
                 } catch (Server.Error e) {

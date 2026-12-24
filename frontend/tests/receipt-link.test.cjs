@@ -263,3 +263,114 @@ test('DApp handles old servers and a failed profile change without displaying th
     assert.match(doc.querySelector('main').textContent,/offline/);
   }finally{w.close();}
 });
+
+test('Existing DApp owner adds a bank and returns to the inbox without any pairing or permission prompts',async()=>{
+  const access={listener:false,battery:false,sms:false,notifications:false,telephony:true};
+  const session={connected:true,role:'review',project:'dbot',host:'https://fixture.invalid',profile_id:'owner',access};
+  const account={card_id:7,suffix:'0139',receiver_available:true,mode:'suggest',wait_seconds:1800,match_seconds:60,ceiling:0};
+  const replies={
+    orders:{items:[],counts:{}},heartbeat:{connected:true},permissions:access,
+    accounts:{items:[account],editable:true,receiver_banks:[{bank_id:'saman',fa:'سامان'}]},
+    receiver:{local_id:'local'},receiverSession:{profile_id:'owner',account:{...account,bank_id:'saman',bank_fa:'سامان'},queued:0},
+    bankSources:{sources:[]},sample:{waiting:false},smsAccess:{},alerts:{},battery:{}
+  };
+  const {w,doc,click,calls}=await openDApp(session,m=>({value:replies[m]}));
+  const press=async text=>{
+    const button=[...doc.querySelectorAll('button')].find(el=>el.textContent.includes(text));
+    assert.ok(button,text);button.click();await tickDApp();
+  };
+  try{
+    await click('nav button:last-child');
+    assert.equal(doc.querySelector('#panel-token'),null);
+    assert.ok(doc.querySelector('.picker .primary').disabled);
+    const bank=doc.querySelectorAll('.picker select')[1];
+    bank.value='saman';bank.dispatchEvent(new w.Event('change'));
+    await press('منابع بانکی این گوشی');
+    assert.deepEqual(calls.find(c=>c[0]==='receiver')[1],{card_id:7,suffix:'0139',bank_id:'saman',profile_id:'owner'});
+    assert.deepEqual(calls.find(c=>c[0]==='bankSources')[1],{profile_id:'owner',bank_profile:'local'});
+    assert.equal(calls.filter(c=>['notificationAccess','smsAccess','alerts','battery'].includes(c[0])).length,0);
+    await press('دریافت پیامک جدید');
+    assert.deepEqual(calls.find(c=>c[0]==='smsAccess')[1],{profile_id:'owner',bank_profile:'local'});
+    w.backFromAndroid();await tickDApp();
+    assert.ok(doc.querySelector('.picker'));
+    await press('اعلان‌های DApp');await press('معافیت باتری');
+    assert.deepEqual(calls.find(c=>c[0]==='alerts')[1],{profile_id:'owner'});
+    await click('nav button:first-child');
+    assert.ok(doc.querySelector('.hero'));
+    assert.equal(calls.filter(c=>['pair','selectProfile','disconnect','approve'].includes(c[0])).length,0);
+  }finally{w.close();}
+});
+
+test('Temporary offline state keeps the stored login, recovers on retry and never prompts for another link',async()=>{
+  let failed=true;
+  const {w,doc,calls,click}=await openDApp({connected:true,profile_id:'stored',role:'review',project:'dbot'},
+    ()=>failed?{error:'offline',status:503}:{value:{items:[],counts:{}}});
+  try{
+    assert.equal(doc.querySelector('#panel-token'),null);
+    assert.match(doc.querySelector('main').textContent,/اتصال ذخیره شده/);
+    failed=false;await click('main button');
+    assert.ok(doc.querySelector('.hero'));
+    assert.deepEqual(calls.map(c=>c[0]),['session','orders','orders']);
+  }finally{w.close();}
+});
+
+for (const [file, name] of [['licence-section','LicenceSection'],['receipt-app-settings','ReceiptAppSettings']]) {
+  test(name+' skips link creation for an already paired reviewer',async()=>{
+    const sent=[];
+    const api={fetchJson:async()=>({ok:true,enabled:true,live_enabled:true,panel_ready:true,activation_configured:true,
+      reviewers:[99],default_reviewer:99,paired_reviewers:[99],license:{state:'active'},cards:[],
+      devices:[{role:'review',actor:99,id:3}]}),submitForm:async url=>sent.push(url)};
+    const View=component(file,api)[name], container=document.getElementById('root'),root=createRoot(container);
+    try{
+      await act(async()=>root.render(React.createElement(View,{reloadKey:1})));
+      const btn=container.querySelector(file==='licence-section'?'.licence-row button.primary':'button.primary[type=submit]');
+      assert.ok(btn.disabled);
+      assert.match(container.textContent,/ثبت شده/);
+      assert.equal(container.querySelector('input[readonly]'),null);
+      assert.deepEqual(sent,[]);
+    }finally{await act(async()=>root.unmount());}
+  });
+}
+
+test('DApp consumes one link and restores the native profile on a second launch',async()=>{
+  const stored={connected:false};
+  let pairs=0;
+  const bridge=(method)=>{
+    if(method==='pair'){
+      pairs++;
+      Object.assign(stored,{connected:true,profile_id:'owner',role:'review',project:'dbot'});
+      return {value:{role:'review'}};
+    }
+    return {value:{items:[],counts:{}}};
+  };
+  const initial=await openDApp(stored,bridge);
+  try{
+    initial.doc.querySelector('#panel-token').value=link;
+    await initial.click('.login button[type=submit]');
+    assert.equal(pairs,1);
+    assert.ok(initial.doc.querySelector('.hero'));
+    assert.equal(initial.doc.querySelector('#panel-token'),null);
+    assert.ok(!initial.doc.body.innerHTML.includes(link));
+  }finally{initial.w.close();}
+  const later=await openDApp(stored,bridge);
+  try{
+    assert.equal(pairs,1);
+    assert.ok(later.doc.querySelector('.hero'));
+    assert.equal(later.doc.querySelector('#panel-token'),null);
+    assert.deepEqual(later.calls.map(c=>c[0]),['session','orders']);
+  }finally{later.w.close();}
+});
+
+test('Restricted or older panels do not create an owner receiver or request a second link',async()=>{
+  for(const editable of [true,false]){
+    const session={connected:true,profile_id:'review',role:'review',project:'dbot'};
+    const app=await openDApp(session,()=>({value:{items:[],counts:{},editable}}));
+    try{
+      await app.click('nav button:last-child');
+      assert.equal(app.doc.querySelector('.picker .primary'),null);
+      assert.equal(app.doc.querySelector('#panel-token'),null);
+      assert.match(app.doc.querySelector('.picker').textContent,editable?/بیلد ۲۵/:/مختص مالک/);
+      assert.equal(app.calls.filter(c=>['pair','receiver','smsAccess'].includes(c[0])).length,0);
+    }finally{app.w.close();}
+  }
+});

@@ -11,7 +11,7 @@ import './licence-section.css';
 
 const path = '/admin/api/v2/licence';
 type Licence = {state:string; days_left?:number; id?:string; expires?:number};
-type Config = {reviewers:number[]; default_reviewer?:number|null;ok:boolean; license:Licence; live_enabled:boolean; panel_ready:boolean; panel_issue?:'host'|'domain'|'https'|null; issuer_issue?:'missing'|'invalid'|null; activation_configured:boolean; purchase_url:string};
+type Config = {reviewers:number[]; paired_reviewers?:number[]; default_reviewer?:number|null;ok:boolean; license:Licence; live_enabled:boolean; panel_ready:boolean; panel_issue?:'host'|'domain'|'https'|null; issuer_issue?:'missing'|'invalid'|null; activation_configured:boolean; purchase_url:string};
 const labels:Record<string,[string,string]> = {
   active:['فعال','Active'], unused:['فعال‌نشده','Not activated'], expired:['منقضی','Expired'],
   suspended:['معلق','Suspended'], revoked:['باطل‌شده','Revoked'],
@@ -42,12 +42,13 @@ export function LicenceSection({reloadKey,setAuthRequired}:{reloadKey:number;set
   },[issued]);
 
   async function device(reset:boolean) {
-    if(inFlight.current||!reviewer||!panelReady||(!reset&&!active))return;
-    if(reset&&!window.confirm(t('Revoke this reviewer’s device and unused links?', 'دسترسی گوشی و لینک‌های مصرف‌نشدهٔ این مدیر لغو شود؟')))return;
+    if(inFlight.current||!reviewer||!panelReady||(!reset&&(!active||paired)))return;
+    if(reset&&!window.confirm(t('Revoke this reviewer’s phone, linked bank sources and unused links?', 'دسترسی گوشی، منابع بانکی متصل به آن و لینک‌های مصرف‌نشدهٔ این مدیر لغو شود؟')))return;
     inFlight.current=true;setBusy(true);setError('');clearLink();setNotice('');
     try {
       if(reset){
         await submitForm(path+'/reset-device',{reviewer_id:reviewer});
+        await loadStatus();
         setNotice(t('Device reset. Generate a fresh link.','دسترسی قبلی لغو شد. لینک تازه بسازید.'));
       }else setIssued({actor:reviewer,link:await reviewerLink(reviewer,fa)});
     }catch(err){
@@ -100,6 +101,11 @@ export function LicenceSection({reloadKey,setAuthRequired}:{reloadKey:number;set
       if(result.license.state==='active'){
         setNotice(t('Licence verified.','لایسنس تأیید شد.'));
         if(reviewer){
+          if(config?.paired_reviewers!==undefined){
+            const latest=await fetchJson<Config>(path);
+            setConfig(latest);
+            if(latest.license.state!=='active'||latest.paired_reviewers?.includes(Number(reviewer)))return;
+          }
           try { setIssued({actor:reviewer,link:await reviewerLink(reviewer,fa)}); }
           catch(err){
             fail(err);
@@ -112,6 +118,20 @@ export function LicenceSection({reloadKey,setAuthRequired}:{reloadKey:number;set
       if((err as Error).message!=='AUTH_REQUIRED')await loadStatus();
     }finally{inFlight.current=false;setBusy(false);}
   }
+  useEffect(()=>{
+    if(!issued||!config?.paired_reviewers)return;
+    const controller=new AbortController();
+    const refreshPair=()=>{
+      if(document.hidden||inFlight.current)return;
+      void fetchJson<Config>(path,controller.signal).then(result=>{
+        if(controller.signal.aborted)return;
+        setConfig(result);
+        if(result.license.state!=='active'||result.paired_reviewers?.includes(Number(issued.actor)))setIssued(undefined);
+      }).catch(()=>{});
+    };
+    document.addEventListener('visibilitychange',refreshPair);
+    return ()=>{controller.abort();document.removeEventListener('visibilitychange',refreshPair);};
+  },[issued,config?.paired_reviewers]);
   async function copyLink() {
     try {
       await navigator.clipboard.writeText(link);
@@ -121,6 +141,7 @@ export function LicenceSection({reloadKey,setAuthRequired}:{reloadKey:number;set
   const state=config?.license.state;
   const status=state?(labels[state]||labels.unavailable)[fa?0:1]:busy?t('Checking…','در حال بررسی…'):t('Unavailable','در دسترس نیست');
   const active=state==='active'&&config?.live_enabled;
+  const paired=Boolean(reviewer&&config?.paired_reviewers?.includes(Number(reviewer)));
   const secure=Boolean(config&&window.location.protocol==='https:');
   const panelReady=secure&&config?.live_enabled&&config.panel_ready;
   const panelHint=!secure||config?.panel_issue==='host'
@@ -169,14 +190,14 @@ export function LicenceSection({reloadKey,setAuthRequired}:{reloadKey:number;set
       {config?.live_enabled&&<div className="licence-row">
         <ReviewerField ids={config.reviewers} value={reviewer} busy={busy||!panelReady||state==='unused'} fa={fa}
           onChange={id=>{setReviewer(id);clearLink();setNotice('');setError('');}}/>
-        <button type="button" className="btn primary" disabled={!active||!panelReady||busy||!reviewer} onClick={()=>void device(false)}>
-          <Link2 size={16}/> {t('Create APK link','ساخت لینک APK')}
+        <button type="button" className="btn primary" disabled={!active||!panelReady||busy||!reviewer||paired} onClick={()=>void device(false)}>
+          <Link2 size={16}/> {paired?t('Already paired','گوشی ثبت شده'):t('Create APK link','ساخت لینک APK')}
         </button>
         <button type="button" className="btn" disabled={busy||!panelReady||!reviewer||state==='unused'} onClick={()=>void device(true)}>
           <RotateCcw size={16}/> {t('Reset device','ریست دستگاه')}
         </button>
       </div>}
-      {active&&link&&<div className="licence-row licence-result">
+      {active&&!paired&&link&&<div className="licence-row licence-result">
         <label className="form-field">{t('Private APK link · single use · 10 minutes','لینک خصوصی اپ · یک‌بارمصرف · ۱۰ دقیقه')}
           <input dir="ltr" readOnly autoComplete="off" value={link} onFocus={e=>e.target.select()}/>
         </label>
@@ -184,9 +205,11 @@ export function LicenceSection({reloadKey,setAuthRequired}:{reloadKey:number;set
       </div>}
       <div className="licence-row licence-footer">
         <p className="muted">{active
-          ?t('Paste the private link in the app under Settings → Licence link.','لینک خصوصی را در «تنظیمات ← لینک لایسنس» اپ وارد کنید.')
+          ?paired?t('DApp remembers this phone. Reset only to replace it.','گوشی قبلاً ثبت شده و لینک دوباره لازم نیست. فقط برای تعویض گوشی یا از دست رفتن اتصال، ریست کنید.')
+            :t('Enter the link once. Owners can configure bank sources on the same phone in DApp settings.','لینک را یک بار وارد کنید. مالک می‌تواند منابع بانکی را در تنظیمات DApp روی همین گوشی فعال کند.')
           :t('Enter the purchase key. The panel verifies it and creates a private APK link.','کد خرید را وارد کنید. پنل پس از تأیید، لینک خصوصی اپ را می‌سازد.')}</p>
-        {active?<a className="btn" href={publicWebPath('/admin/payments')}><SlidersHorizontal size={16}/> {t('App settings','تنظیمات اپ')}</a>:check}
+        {active&&check}
+        {active&&<a className="btn" href={publicWebPath('/admin/payments')}><SlidersHorizontal size={16}/> {t('App settings','تنظیمات اپ')}</a>}
       </div>
     </section>
   </div>;
