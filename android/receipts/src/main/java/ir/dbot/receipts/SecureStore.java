@@ -140,7 +140,7 @@ final class SecureStore {
                 JSONObject existing = previous.optJSONObject("account");
                 if (!device || existing == null || !"device".equals(previous.optString("role"))) continue;
                 if (account.getString("suffix").equals(existing.optString("suffix"))) {
-                    if (BankParser.conflicts(host,details.optString("project","dbot"),account,
+                    if (BankAccess.conflicts(host,details.optString("project","dbot"),account,
                             previous.optString("host"),previous.optString("project","dbot"),existing))
                         throw new IllegalStateException("A destination suffix already belongs to another project or card");
                     if (account.has("bank_id") || existing.has("bank_id") || account.optString("source_kind", "bank_notification").equals(existing.optString("source_kind", "bank_notification"))
@@ -181,7 +181,7 @@ final class SecureStore {
             if (!id.equals(state.getString("active")) || !"review".equals(parent.optString("role"))
                 || !"dbot".equals(parent.optString("project")) || !owner.getString("token").equals(parent.optString("token"))
                 || receiver<=0 || card!=account.getLong("card_id") || !suffix.equals(account.optString("suffix"))
-                || !bank.equals(account.optString("bank_id")) || !BankParser.known(bank)
+                || !bank.equals(account.optString("bank_id")) || !BankAccess.known(bank)
                 || !account.optBoolean("manual_only")) throw new Server.Error(409);
             checkDestination(id,card,suffix);
             JSONArray rows=state.getJSONArray("profiles");
@@ -204,36 +204,12 @@ final class SecureStore {
         }
     }
 
-    static String receiverPath(JSONObject session,String path) throws Exception {
-        if (!session.has("_parent")) return path;
-        if (!path.equals("/signals") && !path.equals("/bank-sources")) throw new Server.Error(403);
-        return path+"?receiver="+session.getLong("_receiver");
-    }
-
     JSONArray queue() throws Exception { return queue(session().optString("_id")); }
     JSONArray queue(String profileId) throws Exception {
         synchronized (LOCK) {
             JSONArray queue = profile(profileId).optJSONArray("_queue");
             return queue == null ? new JSONArray() : queue;
         }
-    }
-
-    boolean acceptsSms(String sender,long time) throws Exception {
-        JSONArray rows=profiles();
-        for(int i=0;i<rows.length();i++){
-            JSONObject row=rows.getJSONObject(i);
-            if(!"device".equals(row.optString("role"))) continue;
-            if(BankSetup.waitingSms(row.getString("_id"))) return true;
-            JSONArray sources=row.getJSONObject("account").optJSONArray("sources");
-            if(sources==null) continue;
-            for(int n=0;n<sources.length();n++){
-                JSONObject src=sources.getJSONObject(n);
-                if(BankSetup.DIRECT.equals(src.optString("app_package")) && "bank_sms".equals(src.optString("source_kind"))
-                    && time/1000<src.optLong("valid_until") && (sender==null || sender.equals(src.optString("notification_title"))))
-                    return true;
-            }
-        }
-        return false;
     }
 
     boolean append(JSONObject item, String profileId, String expectedToken) throws Exception {

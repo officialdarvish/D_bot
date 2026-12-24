@@ -244,6 +244,8 @@ async def test_pair_single_use_and_default_off_no_bridge(lab, monkeypatch):
     async with sessions.begin() as session:
         session.add(ReceiptPairing(digest=routes.access_digest(code, 'test'), role='device', card_id=1, actor=None,
                                    expires_at=PAID+timedelta(days=1)))
+    # A mistaken review-only pairing must not burn, bind or elevate this link.
+    assert (await client.post('/pair?review_only=1', json={'code':code})).status_code == 409
     first, second = await asyncio.gather(client.post('/pair', json={'code':code}), client.post('/pair', json={'code':code}))
     assert {first.status_code, second.status_code} == {200,401}
     body = (first if first.status_code == 200 else second).json()
@@ -826,15 +828,15 @@ async def test_device_proof_replay_reset_and_repair(lab, monkeypatch):
         result = await panel.issue_token(request, 'review', 99, 0, '', '')
         return json.loads(result.body)['token'].split('#')[1]
 
-    async def pair(code):
-        req = client.build_request('POST', '/pair', json={'code': code}, headers=auth(code))
+    async def pair(code, path='/pair'):
+        req = client.build_request('POST', path, json={'code': code}, headers=auth(code))
         await sign_live_request(req)
         del req.headers['authorization']
         return await client.send(req)
 
     old, code = await issue(), await issue()
     assert (await pair(old)).status_code == 401
-    result = await pair(code)
+    result = await pair(code, '/pair?review_only=1')
     assert result.status_code == 200
     assert (await pair(code)).status_code == 401
     with pytest.raises(HTTPException) as conflict:

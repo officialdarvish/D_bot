@@ -264,6 +264,40 @@ test('DApp handles old servers and a failed profile change without displaying th
   }finally{w.close();}
 });
 
+test('Review-only edition restores a manager, offers inbox alerts and leaves the bank queue paused',async()=>{
+  const access={notifications:true,battery:false};
+  const session={connected:true,role:'review',project:'dbot',profile_id:'mgr',queued:2,review_only:true,access};
+  const replies={orders:{items:[],counts:{}},heartbeat:{connected:true},permissions:access,
+    accounts:{items:[],editable:true,receiver_banks:[{bank_id:'saman',fa:'سامان'}]}};
+  const app=await openDApp(session,m=>({value:replies[m]}));
+  try{
+    assert.ok(app.doc.querySelector('.hero'));
+    await app.click('nav button:last-child');
+    assert.match(app.doc.body.textContent,/پایش زندهٔ رسیدها/);
+    assert.match(app.doc.body.textContent,/صف محفوظ است/);
+    assert.doesNotMatch(app.doc.body.textContent,/منابع بانکی این گوشی|دسترسی به اعلان‌ها|دریافت پیامک جدید/);
+    assert.equal(app.doc.querySelector('#panel-token'),null);
+    assert.ok(!app.calls.some(([m])=>['pair','receiver','smsAccess','notificationAccess','retry','learn'].includes(m)));
+  }finally{app.w.close();}
+});
+
+test('Review-only edition preserves a previous receiver and can switch to a retained reviewer',async()=>{
+  const session={connected:true,role:'device',project:'dbot',profile_id:'old',review_only:true,access:{},queued:1,
+    account:{bank_id:'saman'},profiles:[{id:'mgr',role:'review',host:'panel.invalid',project:'dbot'}]};
+  const app=await openDApp(session,(m,arg)=>{
+    if(m==='selectProfile')Object.assign(session,{role:'review',profile_id:arg.id});
+    return {value:{items:[],counts:{}}};
+  });
+  try{
+    assert.match(app.doc.body.textContent,/اتصال و صف قبلی حذف نشده‌اند/);
+    assert.deepEqual(app.calls.map(c=>c[0]),['session']);
+    await app.click('main button.primary');
+    assert.equal(session.profile_id,'mgr');
+    assert.ok(app.doc.querySelector('.hero'));
+    assert.ok(!app.calls.some(([m])=>['pair','retry','disconnect','notificationAccess','smsAccess'].includes(m)));
+  }finally{app.w.close();}
+});
+
 test('Notifications edition keeps both notification sources without offering direct SMS or asking for a link',async()=>{
   const access={listener:true,telephony:false,sms:false};
   const session={connected:true,role:'device',project:'dbot',profile_id:'stored',queued:0,access,

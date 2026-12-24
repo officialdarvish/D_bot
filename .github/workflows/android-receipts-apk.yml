@@ -55,6 +55,7 @@ jobs:
           apk="$RUNNER_TEMP/receipt-apk/D-Bot-Receipts-0.3.2-universal-unsigned.apk"
           bash android/receipts/build-apk.sh unsigned "$apk"
           bash android/receipts/build-apk.sh unsigned-notifications "$RUNNER_TEMP/notifications-unsigned.apk"
+          bash android/receipts/build-apk.sh unsigned-review "$RUNNER_TEMP/review-unsigned.apk"
           "$ANDROID_BUILD_TOOLS/aapt" dump badging "$apk" > "$RUNNER_TEMP/receipt-apk/manifest.txt"
           "$ANDROID_BUILD_TOOLS/zipalign" -c -p 4 "$apk"
           # This workflow must never deliver a signed official release.

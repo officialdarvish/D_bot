@@ -104,7 +104,7 @@ final class BankSetup {
         if(method.equals("removeSource")) change=new JSONObject().put("action","remove").put("source_id",args.getString("source_id"));
         if(change!=null) change.put("bank_id",account.getString("bank_id")).put("registry_version",account.getInt("registry_version"));
         JSONObject reply=Server.send(session.getString("host"),session.getString("token"),
-            change==null?"GET":"POST",SecureStore.receiverPath(session,"/bank-sources"),change);
+            change==null?"GET":"POST",BankAccess.receiverPath(session,"/bank-sources"),change);
         if(!reply.getString("bank_id").equals(account.getString("bank_id")) || reply.getInt("registry_version")!=1)
             throw new Server.Error(409);
         store.updateSources(id,reply.getJSONArray("sources"));

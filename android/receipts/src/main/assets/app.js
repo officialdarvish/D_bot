@@ -256,7 +256,7 @@ async function selectProject(id){
 }
 async function addProject(){
   try{
-    if(bankProfile||(session.role==='device'&&session.account&&session.account.bank_id))await native('cancelLearn');
+    if(!session.review_only&&(bankProfile||(session.role==='device'&&session.account&&session.account.bank_id)))await native('cancelLearn');
     bankProfile='';
     sourceEditor=false;adding=true;selected=null;detailData=null;render(true);
   }catch(e){showError(e);}
@@ -307,7 +307,9 @@ function login(){
   const errors=node('p',{role:'alert'});
   const submit=node('button',{type:'submit',class:'primary'},icon('link'),bt('اتصال به پنل','Connect'));
   const form=node('form',{class:'card stack login'},node('h2',null,bt('اتصال به پنل','Connect to panel')),
-    node('p',{class:'muted'},bt('لینک خصوصی پنل را فقط یک بار وارد کنید. اتصال روی همین گوشی ذخیره می‌شود.',
+    node('p',{class:'muted'},session.review_only?bt('فقط لینک خصوصی مدیر را وارد کنید. اتصال ذخیره می‌شود. این نسخه پیامک و اعلان برنامه‌های دیگر را نمی‌خواند.',
+      'Use the private reviewer link only. Your connection is saved. This edition cannot read SMS or other apps’ notifications.'):
+      bt('لینک خصوصی پنل را فقط یک بار وارد کنید. اتصال روی همین گوشی ذخیره می‌شود.',
       'Enter the private panel link once. Your connection is saved on this phone.')),
     field(bt('لینک لایسنس','Licence link'),token),errors,submit);
   form.onsubmit=async e=>{
@@ -341,6 +343,18 @@ async function closeSource(){
 }
 
 async function device(version){
+  if(session.review_only){
+    const reviewers=(session.profiles||[]).filter(p=>p.role==='review');
+    replace(content,[framed([
+      node('h2',null,bt('بررسی رسید از پنل','Panel review')),
+      message(bt('این اتصال مخصوص گوشی اعلان است و در این نسخه غیرفعال می‌ماند. اتصال و صف قبلی حذف نشده‌اند.',
+        'This receiver profile is inactive in this edition. Its connection and queue are preserved.')),
+      node('p',null,bt('رویدادهای ذخیره‌شده در صف','Saved events in queue'),' · ',ltr(session.queued||0)),
+      ...reviewers.map(p=>button([bt('بررسی رسیدها','Review receipts'),' · ',ltr(p.host)],()=>selectProject(p.id),'primary')),
+      button(bt('افزودن اتصال مدیر','Add reviewer connection'),addProject)
+    ],'card stack')]);
+    return;
+  }
   const refreshed=demo?{account:demoAccount,queued:0}:await native(bankProfile?'receiverSession':'session');
   if(version!==rendering)return;
   if(!demo&&!bankProfile)session=refreshed;
@@ -494,6 +508,10 @@ async function device(version){
 
 async function disconnect() {
   if(session.queued){
+    if(session.review_only){
+      showError(new Error('صف بانکی ارسال‌نشده محفوظ است. در این نسخه نمی‌توان اتصال دارای صف را حذف کرد.'));
+      return;
+    }
     showError(new Error(bt('اعلان ارسال‌نشده دارید. ابتدا ارسال مجدد را انجام دهید.','Retry queued events before disconnecting.')));
     return;
   }
@@ -799,7 +817,7 @@ function accessPanel(receiving) {
   box.redraw=draw;draw();return box;
 }
 window.refreshPermissions=async()=>{
-  if(demo||!session.connected||!session.access)return;
+  if(demo||!session.connected||!session.access||(session.review_only&&session.role!=='review'))return;
   const id=session.profile_id;
   try{
     const access=await native('permissions');
@@ -811,6 +829,10 @@ window.refreshPermissions=async()=>{
 };
 
 function sourcePicker(result,version){
+  if(session.review_only)return node('section',{class:'stack picker'},
+    node('h2',null,'بررسی رسید از پنل'),
+    node('p',{class:'mini muted'},'پایش فقط تغییر فهرست رسیدهای پنل را اعلام می‌کند. این نسخه پیامک و اعلان برنامه‌های دیگر را نمی‌خواند.'),
+    session.queued?message('تعداد رویدادهای بانکی قبلی در صف '+faDigits(session.queued)+' است. صف محفوظ است و در این نسخه ارسال نمی‌شود.'):null);
   if(demo)return button([icon('bank'),'منابع بانکی',icon('left')],()=>{demoBank=true;render(true);},'wide');
   const box=node('section',{class:'stack picker'},node('h2',null,'منابع بانکی'));
   const phones=(session.profiles||[]).filter(p=>p.host===session.host && p.project===session.project && p.role==='device');
@@ -910,7 +932,7 @@ async function settings(version) {
     accessPanel(false),
     framed([icon('shield'),'بررسی دستی فعال است'],'safe'),
     node('h2',null,'تنظیمات تطبیق'),forms.length?forms:framed('حساب قابل مشاهده‌ای تعریف نشده است.','card muted'),
-    !demo?button([icon('plus'),'افزودن پنل یا دستگاه دیگر'],addProject,'text-btn'):null,
+    !demo?button([icon('plus'),session.review_only?'افزودن اتصال مدیر':'افزودن پنل یا دستگاه دیگر'],addProject,'text-btn'):null,
     session.preview?button('بازنشانی پیش‌نمایش',()=>location.reload()):button(demo?'خروج از نمایش نمونه':'قطع اتصال این دستگاه',()=>{
       if(demo){demo=false;bankEnglish=false;current='today';render(true);}else disconnect();
     },'warn'),credit()],'stack settings')]);
@@ -963,9 +985,9 @@ async function restore(paired=false){
   adding=false;bankProfile='';sourceEditor=false;connection=paired?'online':'checking';
   if(session.role!=='device')bankEnglish=false;
   if(paired)navigate('today');else render();
-  if(session.connected&&session.project==='dbot'&&session.access){
+  if(session.connected&&session.project==='dbot'&&session.access&&(!session.review_only||session.role==='review')){
     native('heartbeat').catch(()=>{ /* The current view reports API failures. */ });
-    if(session.queued)native('retry').catch(()=>{});
+    if(session.queued&&!session.review_only)native('retry').catch(()=>{});
   }
 }
 void restore();
@@ -1000,7 +1022,7 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden){
   if(!demo && !adding && bankScreen())render();
 }});
 setInterval(async ()=>{
-  if (document.hidden || !session.connected || demo || session.project !== 'dbot') return;
+  if (document.hidden || !session.connected || demo || session.project !== 'dbot' || (session.review_only&&session.role!=='review')) return;
   const profile=session.profile_id;
   try { await native('heartbeat'); if(profile===session.profile_id)indicate('online'); }
   catch(error) { if(profile===session.profile_id && !demo){indicate('offline');announce.textContent=error.message;} }

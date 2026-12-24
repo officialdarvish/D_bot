@@ -288,7 +288,7 @@ async def edit_sources(body:banks.Change,key=Depends(receiver_key)):
 
 
 @api.post('/pair')
-async def pair(body: Pair, request: Request):
+async def pair(body: Pair, request: Request, review_only: bool = False):
     binding = ''
     if settings.RECEIPTS_ENABLED or 'x-apk-key' in request.headers:
         fingerprint, _ = await verify(request, body.code)
@@ -303,6 +303,10 @@ async def pair(body: Pair, request: Request):
         pairing = result.scalar_one_or_none()
         if not pairing:
             raise HTTPException(401, 'کد اتصال نامعتبر یا مصرف شده است.')
+        # A reviewer can narrow the signed request, never change the link's role.
+        # Failing inside the transaction rolls back used_at for the correct device.
+        if review_only and pairing.role != 'review':
+            raise HTTPException(409, 'برای بررسی رسید، لینک مدیر را وارد کنید.')
         acct = await session.get(ReceiptAccount, pairing.card_id) if pairing.card_id else None
         if pairing.role == 'device' and not acct or pairing.role == 'review' and pairing.actor not in settings.staff_ids:
             raise HTTPException(403, 'نقش اتصال دیگر معتبر نیست.')

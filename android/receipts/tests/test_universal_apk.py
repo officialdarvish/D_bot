@@ -38,6 +38,16 @@ class UniversalAPKTests(unittest.TestCase):
         files["classes2.dex"] = b"dex\n038\x00fixture"
         MODULE.verify_apk(self.make_apk(files))
 
+    def test_panel_review_no_input_dependencies(self):
+        MODULE.verify_apk(self.make_apk(self.files()), review=True)
+        for marker in (b"NotificationListenerService", b"RECEIVE_SMS", b"BankSmsReceiver;",
+                       b"AccessibilityService", b"android/telephony/", b"UploadJob;", b"/signals"):
+            with self.subTest(marker=marker):
+                files = self.files()
+                files["classes2.dex"] = b"dex\n038\x00" + marker
+                with self.assertRaisesRegex(ValueError, "Reviewer DEX"):
+                    MODULE.verify_apk(self.make_apk(files), review=True)
+
     def test_abi_specific_lib_rejected(self):
         for abi in ("armeabi-v7a", "arm64-v8a", "x86", "x86_64"):
             with self.subTest(abi=abi):

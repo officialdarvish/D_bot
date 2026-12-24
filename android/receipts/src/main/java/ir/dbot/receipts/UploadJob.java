@@ -75,7 +75,7 @@ public final class UploadJob extends JobService {
                 JSONObject event = events.getJSONObject(i);
                 String id = event.getString("event_id");
                 try {
-                    Server.send(session.getString("host"), token, "POST", SecureStore.receiverPath(session,"/signals"), event);
+                    Server.send(session.getString("host"), token, "POST", BankAccess.receiverPath(session,"/signals"), event);
                     store.acknowledge(profileId, token, id, "");
                     store.syncNotice(profileId, token, "");
                 } catch (Server.Error e) {

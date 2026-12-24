@@ -28,6 +28,7 @@ public final class HeartbeatJob extends JobService {
                 for (int i = 0; i < profiles.length() && !stopped; i++) {
                     JSONObject profile = profiles.getJSONObject(i);
                     if (profile.has("_parent") || !"dbot".equals(profile.optString("project"))) continue;
+                    if (!BankAccess.ENABLED && !"review".equals(profile.optString("role"))) continue;
                     again = true;
                     try {
                         Server.send(profile.getString("host"), profile.getString("token"), "GET", "/heartbeat", null);

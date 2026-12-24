@@ -2,7 +2,6 @@ package ir.dbot.receipts;
 
 import android.app.Activity;
 import android.app.NotificationManager;
-import android.content.ComponentName;
 import android.os.Build;
 import android.os.PowerManager;
 import android.content.pm.PackageManager;
@@ -83,7 +82,7 @@ public final class MainActivity extends Activity {
         setContentView(view);
         view.loadUrl(PAGE);
         if (!isPreview()) {
-            try { UploadJob.schedule(this); HeartbeatJob.schedule(this); }
+            try { BankAccess.schedule(this); HeartbeatJob.schedule(this); }
             catch(RuntimeException ignored) { /* Job restrictions must not block opening the saved connection. */ }
         }
     }
@@ -94,10 +93,10 @@ public final class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
-        BankSetup.foreground(true);
+        BankAccess.foreground(true);
         view.evaluateJavascript("window.refreshPermissions && window.refreshPermissions()", null);
     }
-    @Override protected void onPause() { BankSetup.foreground(false); super.onPause(); }
+    @Override protected void onPause() { BankAccess.foreground(false); super.onPause(); }
 
     @Override protected void onDestroy() {
         updates.shutdownNow();
@@ -127,6 +126,8 @@ public final class MainActivity extends Activity {
             return new JSONObject().put("value", request(method, new JSONObject(serialized)));
         } catch (Server.Error e) {
             if (method.equals("pair") && e.status==401) return error(401,"لینک نامعتبر، مصرف‌شده یا منقضی است. ساعت گوشی را هم بررسی کنید.");
+            if (!BankAccess.ENABLED && method.equals("pair") && e.status==409)
+                return error(409,"لینک مدیر را بررسی کنید. این خروجی مخصوص بررسی رسید است.");
             if (method.equals("receiver") && e.status==409) return error(409,"بانک یا کارت تغییر کرده یا به گوشی دیگری متصل است. اتصال را در پنل بررسی کنید.");
             if (e.duplicate) return error(409, "این رسید در سفارش دیگری هم ثبت شده است. گردش حساب را بررسی کنید.");
             if (!e.licenseMessage.isEmpty()) return error(e.status, e.licenseMessage);
@@ -155,7 +156,7 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private void openFromUi(Intent intent) {
+    void openFromUi(Intent intent) {
         runOnUiThread(new Runnable() {
             @Override public void run() {
                 if (isDestroyed()) return;
@@ -172,36 +173,15 @@ public final class MainActivity extends Activity {
         return checkSelfPermission(permission)==PackageManager.PERMISSION_GRANTED;
     }
 
-    private boolean supportsDirectSms() {
-        PackageManager pm=getPackageManager();
-        if(!pm.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)) return false;
-        try {
-            String[] requested=pm.getPackageInfo(getPackageName(),PackageManager.GET_PERMISSIONS).requestedPermissions;
-            return requested!=null && java.util.Arrays.asList(requested).contains(android.Manifest.permission.RECEIVE_SMS);
-        } catch(PackageManager.NameNotFoundException | SecurityException unavailable) {
-            return false;
-        }
-    }
-
     private JSONObject permissions(JSONObject profile) throws Exception {
         NotificationManager notifications=getSystemService(NotificationManager.class);
-        ComponentName service=new ComponentName(this,DepositListener.class);
-        boolean listener=false;
-        try {
-            listener=Build.VERSION.SDK_INT>=27 ? notifications.isNotificationListenerAccessGranted(service)
-                : java.util.Arrays.asList(String.valueOf(Settings.Secure.getString(getContentResolver(),
-                    "enabled_notification_listeners")).split(":")).contains(service.flattenToString());
-        } catch(SecurityException ignored) { /* A restricted setting must not block session restoration. */ }
-        boolean direct=supportsDirectSms();
-        return new JSONObject().put("listener",listener)
-            .put("sms",direct && granted(android.Manifest.permission.RECEIVE_SMS))
-            .put("telephony",direct)
+        return BankAccess.permissions(this)
             .put("notifications",notifications.areNotificationsEnabled())
             .put("battery",getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName()))
             .put("monitor",ReceiptMonitor.active(profile.optString("_id")));
     }
 
-    private void ask(String permission) {
+    void ask(String permission) {
         runOnUiThread(new Runnable(){ @Override public void run() {
             if(!isFinishing() && !isDestroyed()) requestPermissions(new String[]{permission},125);
         }});
@@ -237,29 +217,31 @@ public final class MainActivity extends Activity {
                 }
                 return new JSONObject().put("connected", !token.isEmpty()).put("role", session.optString("role"))
                     .put("profile_id", session.optString("_id")).put("project", session.optString("project", "dbot"))
-                    .put("host", host).put("profiles", profiles)
+                    .put("host", host).put("profiles", profiles).put("review_only", !BankAccess.ENABLED)
                     .put("account", session.optJSONObject("account")).put("queued", queued)
                     .put("access",permissions(session))
                     .put("syncNotice", store.syncNotice()).put("warning", store.warning()).put("live_approval", session.optBoolean("live_approval"));
             case "pair":
                 Server.PanelToken panel = new Server.PanelToken(arg.getString("panel_token"));
-                JSONObject pair = Server.send(panel.origin, "", "POST", "/pair", new JSONObject().put("code", panel.secret));
+                String path=BankAccess.ENABLED ? "/pair" : "/pair?review_only=1";
+                JSONObject pair = Server.send(panel.origin, "", "POST", path, new JSONObject().put("code", panel.secret));
+                if (!BankAccess.ENABLED && !"review".equals(pair.optString("role"))) throw new Server.Error(409);
                 store.connect(pair, panel.origin);
                 try {
                     stopService(new Intent(this,ReceiptMonitor.class));
                     if ("dbot".equals(pair.optString("project"))) HeartbeatJob.schedule(this);
-                    if ("device".equals(pair.optString("role"))) UploadJob.schedule(this);
+                    if ("device".equals(pair.optString("role"))) BankAccess.schedule(this);
                 } catch(RuntimeException ignored) { /* The pairing is already committed. */ }
                 return new JSONObject().put("role", pair.getString("role"));
             case "selectProfile":
-                BankSetup.clear();
+                BankAccess.clear();
                 requireProfile(session,arg);
                 store.select(arg.getString("id"));
                 stopService(new Intent(this,ReceiptMonitor.class));
                 return new JSONObject();
             case "disconnect":
                 requireProfile(session, arg);
-                BankSetup.clear();
+                BankAccess.clear();
                 store.disconnect(session.optString("_id"));
                 stopService(new Intent(this,ReceiptMonitor.class));
                 return new JSONObject();
@@ -272,6 +254,8 @@ public final class MainActivity extends Activity {
         if (token.isEmpty()) throw new Server.Error(401);
         requireProfile(session, arg);
         String local=arg.optString("bank_profile","");
+        if (!BankAccess.ENABLED && (!local.isEmpty() || !"review".equals(session.optString("role"))))
+            throw new Server.Error(403);
         if (!local.isEmpty()) {
             if(!method.matches("receiverSession|learn|sample|cancelLearn|confirmSource|removeSource|bankSources|notificationAccess|retry|smsAccess"))
                 throw new Server.Error(403);
@@ -284,30 +268,8 @@ public final class MainActivity extends Activity {
         String orderId = arg.optString("id", "");
         String encodedId = orderId.isEmpty() ? "" : safeId(orderId);
         switch (method) {
-            case "receiver":
-                if (!"review".equals(session.optString("role")) || !"dbot".equals(session.optString("project")))
-                    throw new Server.Error(403);
-                long card=arg.getLong("card_id");
-                String suffix=arg.getString("suffix"), bank=arg.getString("bank_id");
-                if(!BankParser.known(bank)) throw new IllegalArgumentException();
-                store.checkDestination(session.getString("_id"),card,suffix);
-                JSONObject data=Server.send(host,token,"POST","/accounts/"+card+"/receiver",
-                    new JSONObject().put("bank_id",bank).put("suffix",suffix));
-                String profile=store.attach(session,card,suffix,bank,data);
-                try { UploadJob.schedule(this); } catch(RuntimeException ignored) { /* Retry at launch. */ }
-                return new JSONObject().put("local_id",profile);
-            case "receiverSession":
-                if(!session.has("_parent")) throw new Server.Error(403);
-                return new JSONObject().put("profile_id",session.getString("_parent"))
-                    .put("account",session.getJSONObject("account")).put("queued",session.getJSONArray("_queue").length())
-                    .put("syncNotice",session.optString("_sync")).put("warning",session.optString("_warning"));
             case "permissions":
                 return permissions(session);
-            case "smsAccess":
-                if(!supportsDirectSms() || !"device".equals(session.optString("role")) || !session.getJSONObject("account").has("bank_id"))
-                    throw new Server.Error(403);
-                ask(android.Manifest.permission.RECEIVE_SMS);
-                return new JSONObject();
             case "alerts":
                 if(Build.VERSION.SDK_INT>=33 && !granted(android.Manifest.permission.POST_NOTIFICATIONS))
                     ask(android.Manifest.permission.POST_NOTIFICATIONS);
@@ -329,20 +291,6 @@ public final class MainActivity extends Activity {
                     catch(RuntimeException unavailable) { throw new Server.Error(503); }
                 }
                 return new JSONObject();
-            case "learn":
-                if("direct_sms".equals(arg.optString("kind")) &&
-                    (!supportsDirectSms() || !granted(android.Manifest.permission.RECEIVE_SMS))) throw new Server.Error(403);
-                return BankSetup.sync(store, session, arg, method);
-            case "sample": case "cancelLearn": case "confirmSource": case "removeSource": case "bankSources":
-                return BankSetup.sync(store, session, arg, method);
-            case "notificationAccess":
-                if (!"device".equals(session.optString("role"))) throw new Server.Error(403);
-                openFromUi(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
-                return new JSONObject();
-            case "retry":
-                if ("device".equals(session.optString("role"))) UploadJob.sendQueued(this,store,session.getString("_id"));
-                else UploadJob.schedule(this);
-                return new JSONObject().put("queued", store.queue().length()).put("warning", store.warning());
             case "changes":
                 String cursor = arg.optString("cursor");
                 if (!cursor.matches("[a-f0-9]{64}")) cursor = "";
@@ -379,7 +327,7 @@ public final class MainActivity extends Activity {
                 openFromUi(new Intent(Intent.ACTION_VIEW, Uri.parse(link)));
                 return new JSONObject();
             default:
-                throw new IllegalArgumentException();
+                return BankAccess.request(this,store,session,arg,method);
         }
     }
 

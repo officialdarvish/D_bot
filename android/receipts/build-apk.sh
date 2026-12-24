@@ -6,7 +6,7 @@ src="$(cd "$(dirname "$0")" && pwd)"
 : "${ANDROID_PLATFORM_JAR:?Android 35 android.jar required}"
 : "${ANDROID_BUILD_TOOLS:?Build tools 35.0.0 required}"
 : "${ECJ_JAR:?ECJ 3.38.0 required}"
-mode="${1:?preview, unsigned[-notifications] or release[-notifications]}"
+mode="${1:?preview, unsigned or release, optionally suffixed with -review or -notifications}"
 dest="${2:?absolute APK path required}"
 [[ "$dest" == /*.apk ]] || exit 2
 tmp="$(mktemp -d)"
@@ -16,13 +16,15 @@ project="$src/src/main"
 mkdir -p "$tmp/res" "$tmp/classes" "$tmp/dex" "$(dirname "$dest")"
 manifest="$project/AndroidManifest.xml"
 direct_sms=true
+review_only=false
 case "$mode" in
   preview) direct_sms=false ;;
-  release-notifications|unsigned-notifications)
-    mode="${mode%-notifications}"
+  release-notifications|unsigned-notifications|release-review|unsigned-review)
+    if [[ "$mode" == *-review ]]; then review_only=true; fi
+    mode="${mode%%-*}"
     direct_sms=false
-    # Reserve two successive codes per build so the full APK can update this one.
-    python3 - "$manifest" "$tmp/AndroidManifest.xml" <<'PY_NOTIFICATIONS'
+    # Reserve three successive codes. All must exceed the preceding build.
+    python3 - "$manifest" "$tmp/AndroidManifest.xml" "$review_only" <<'PY_NOTIFICATIONS'
 import sys
 import xml.etree.ElementTree as ET
 uri = "http://schemas.android.com/apk/res/android"
@@ -30,7 +32,14 @@ ET.register_namespace("android", uri)
 tree = ET.parse(sys.argv[1])
 root = tree.getroot()
 code = f"{{{uri}}}versionCode"
-root.set(code, str(int(root.attrib[code]) - 1))
+review_only = sys.argv[3] == "true"
+root.set(code, str(int(root.attrib[code]) - (2 if review_only else 1)))
+if review_only:
+    root.remove(root.find("queries"))
+    app = root.find("application")
+    for service in (".DepositListener", ".UploadJob"):
+        child, = [e for e in app.findall("service") if e.get(f"{{{uri}}}name") == service]
+        app.remove(child)
 for parent, tag, name in (
     (root, "uses-permission", "android.permission.RECEIVE_SMS"),
     (root, "uses-feature", "android.hardware.telephony"),
@@ -97,7 +106,15 @@ esac
     -o "$tmp/raw.apk" "$tmp/res/source.zip"
 exclude=()
 if [[ "$direct_sms" == false ]]; then exclude=(! -name BankSmsReceiver.java); fi
+if [[ "$review_only" == true ]]; then
+  for file in BankAccess BankSetup DepositListener UploadJob BankParser NotificationParser; do
+    exclude+=(! -name "$file.java")
+  done
+fi
 mapfile -t sources < <(find "$project/java" -name '*.java' "${exclude[@]}" -print | sort)
+if [[ "$review_only" == true ]]; then
+  sources+=("$src/src/review/java/ir/dbot/receipts/BankAccess.java")
+fi
 java -jar "$ECJ_JAR" -1.8 -proc:none -bootclasspath "$ANDROID_PLATFORM_JAR" -d "$tmp/classes" "${sources[@]}"
 (cd "$tmp/classes" && zip -rq "$tmp/classes.jar" .)
 "$tools/d8" --min-api "$min_api" --lib "$ANDROID_PLATFORM_JAR" --output "$tmp/dex" "$tmp/classes.jar"
@@ -131,6 +148,13 @@ for marker in android.permission.RECEIVE_SMS .BankSmsReceiver android.provider.T
     exit 4
   fi
 done
+if [[ "$review_only" == true ]]; then
+  if grep -Eq 'E: (queries|receiver)|NOTIFICATION_LISTENER|NotificationListenerService|ACCESSIBILITY_SERVICE|READ_SMS|SEND_SMS|DepositListener|UploadJob' <<<"$compiled_manifest"; then
+    echo "Unexpected bank input capability in reviewer manifest" >&2
+    exit 4
+  fi
+  python3 "$src/verify-universal-apk.py" --review "$tmp/result.apk"
+fi
 if grep -q '^native-code:' <<<"$badging"; then
   echo 'ABI-specific native code is not permitted.' >&2
   exit 4

@@ -10,7 +10,7 @@ import sys
 from zipfile import ZipFile
 
 
-def verify_apk(path):
+def verify_apk(path, *, review=False):
     with ZipFile(path) as apk:
         names = apk.namelist()
         if len(set(names)) != len(names):
@@ -33,13 +33,25 @@ def verify_apk(path):
             if re.fullmatch(r"classes(?:[2-9]|[1-9][0-9]+)?\.dex", name):
                 if not re.fullmatch(rb"dex\n[0-9]{3}\x00", header):
                     raise ValueError(f"Invalid DEX header: {name}")
+                if review:
+                    dex = apk.read(name)
+                    for marker in (
+                        b"NotificationListenerService", b"notification_listener_settings",
+                        b"NOTIFICATION_LISTENER_SETTINGS", b"android/telephony/", b"android/provider/Telephony",
+                        b"AccessibilityService", b"RECEIVE_SMS", b"READ_SMS", b"SEND_SMS",
+                        b"BankSmsReceiver;", b"DepositListener;", b"UploadJob;", b"BankSetup;",
+                        b"BankParser;", b"NotificationParser;", b"/signals", b"/bank-sources",
+                    ):
+                        if marker in dex:
+                            raise ValueError(f"Reviewer DEX includes a bank input or upload dependency: {marker!r}")
         bad = apk.testzip()
         if bad:
             raise ValueError(f"Corrupt APK entry: {bad}")
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        raise SystemExit("usage: verify-universal-apk.py APK")
-    verify_apk(Path(sys.argv[1]))
+    review = len(sys.argv) == 3 and sys.argv[1] == "--review"
+    if not review and len(sys.argv) != 2:
+        raise SystemExit("usage: verify-universal-apk.py [--review] APK")
+    verify_apk(Path(sys.argv[-1]), review=review)
     print("PASS: universal Java/DEX APK; no native ABI libraries")
