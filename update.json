@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "version": "1.5.0",
-  "build": 27,
+  "build": 28,
   "channel": "main",
   "notes": {
-    "en": "DApp Review monitors the panel inbox without SMS or notification access to other apps. Bank queues on the phone are paused. D BOT protects receiver links from accidental reviewer pairing.",
-    "fa": "بررسی و پایش رسیدهای پنل در DApp Review بدون دسترسی به پیامک و اعلان سایر برنامه‌ها. صف بانکی گوشی در این خروجی متوقف است. پنل هنگام اتصال مدیر از مصرف اشتباه لینک گوشی اعلان جلوگیری می‌کند."
+    "en": "DApp updates registered Telegram receipt buttons after review. Improved Persian OCR and automatic matching for authorized bank sources. Matching alone does not confirm payment. Review uses panel data and keeps the bank queue paused.",
+    "fa": "وضعیت بررسی رسید در پیام‌های ثبت‌شدهٔ تلگرام همگام می‌شود. اسکن فارسی و تطبیق خودکار با منبع مجاز بهبود یافت. تطبیق به‌تنهایی پرداخت را تأیید نمی‌کند. DApp Review اطلاعات را از پنل می‌گیرد و صف بانکی گوشی غیرفعال می‌ماند."
   }
 }

@@ -17,7 +17,7 @@ final class NotificationParser {
     private static final Pattern DEST = Pattern.compile("(?:کارت مقصد|حساب مقصد|مقصد|destination)[ \\t:：-]*(?:[0-9]{6}[*•●×xX]{6}|[*•●×xX]*)([0-9][0-9 \\t-]{2,25})(?![0-9*•])", Pattern.CASE_INSENSITIVE);
     private static final Pattern DATE = Pattern.compile("\\b(\\d{4})[./-](\\d{1,2})[./-](\\d{1,2})\\b");
     private static final Pattern CLOCK = Pattern.compile("\\b([01]\\d|2[0-3]):([0-5]\\d)(?::([0-5]\\d))?\\b");
-    private static final Pattern REF = Pattern.compile("(?:شماره پیگیری|کد پیگیری|reference|tracking)[ \\t:：]*([0-9]{6,24})(?!\\w)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern REF = Pattern.compile("(?:(?:شماره|کد|شناسه)[ \\t]*(?:پیگیری|رهگیری)|reference|tracking)[ \\t:：]*([0-9]{6,24})(?!\\w)", Pattern.CASE_INSENSITIVE);
 
     private static final Pattern COMPACT = Pattern.compile("(?<![0-9])((?:13|14|19|20)[0-9]{2})([01][0-9])([0-3][0-9])(?=[ T-][0-2][0-9]:)");
     private static final Pattern NEGATIVE = Pattern.compile("(?:^|[\\s:：])[-−–] *[0-9]|[0-9] *[-−–] *(?:$|ریال|تومان|irr|irt|rial|toman)|(?:ریال|تومان|irt|irr|rial|toman) *[-−–]",Pattern.MULTILINE|Pattern.CASE_INSENSITIVE);
@@ -82,7 +82,7 @@ final class NotificationParser {
         Matcher ref = REF.matcher(text);
         if (ref.find()) {
             String digitsOnly = ref.group(1);
-            if (ref.find() || digitsOnly.matches("0+") || Pattern.compile("شماره پیگیری|کد پیگیری|reference|tracking",Pattern.CASE_INSENSITIVE).split(text,-1).length!=2) return null;
+            if (ref.find() || digitsOnly.matches("0+") || Pattern.compile("(?:شماره|کد|شناسه)[ \\t]*(?:پیگیری|رهگیری)|reference|tracking",Pattern.CASE_INSENSITIVE).split(text,-1).length!=2) return null;
             {
                 byte[] bytes = MessageDigest.getInstance("SHA-256").digest(digitsOnly.getBytes(StandardCharsets.UTF_8));
                 StringBuilder hex = new StringBuilder();

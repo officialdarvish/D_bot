@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="ir.dbot.receipts" android:versionCode="10" android:versionName="0.3.2">
+    package="ir.dbot.receipts" android:versionCode="13" android:versionName="0.3.2">
   <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34"/>
   <uses-permission android:name="android.permission.INTERNET"/>
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
@@ -14,7 +14,7 @@
     <intent><action android:name="android.intent.action.SENDTO"/><data android:scheme="smsto"/></intent>
     <package android:name="com.samanpr.blu"/>
   </queries>
-  <application android:label="DApp" android:icon="@drawable/dbot_mark"
+  <application android:label="DApp" android:icon="@mipmap/dapp_icon" android:roundIcon="@mipmap/dapp_icon"
       android:allowBackup="false" android:usesCleartextTraffic="false" android:supportsRtl="true"
       android:theme="@android:style/Theme.Material.NoActionBar">
     <activity android:name=".MainActivity" android:exported="true">

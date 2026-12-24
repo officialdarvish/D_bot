@@ -180,3 +180,19 @@ class ReceiptDeviceSources(Base):
     __tablename__ = 'receipt_device_sources'
     credential_id: Mapped[int] = mapped_column(ForeignKey('receipt_lab_credentials.id', ondelete='CASCADE'), primary_key=True)
     data: Mapped[str] = mapped_column(Text, default='[]')
+
+
+class ReceiptReviewMessage(Base):
+    """Private, dedicated Telegram receipt messages, never shared menu pages."""
+    __tablename__ = 'receipt_review_messages'
+    __table_args__ = (UniqueConstraint('bot_id', 'chat_id', 'message_id'),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    order_id: Mapped[int] = mapped_column(ForeignKey('orders.id', ondelete='CASCADE'), index=True)
+    bot_id: Mapped[int] = mapped_column(BigInteger)
+    chat_id: Mapped[int] = mapped_column(BigInteger)
+    message_id: Mapped[int] = mapped_column(BigInteger)
+    file_digest: Mapped[str] = mapped_column(String(64))
+    is_detail: Mapped[bool] = mapped_column(Boolean, default=False)
+    shown: Mapped[str] = mapped_column(String(32))
+    due: Mapped[datetime] = mapped_column(DateTime, index=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)

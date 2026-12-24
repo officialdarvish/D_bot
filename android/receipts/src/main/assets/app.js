@@ -164,7 +164,7 @@ const samples=[
   {id:1046,amount:10000000,status:'confirmed',bank_id:'melli',bank_fa:'ملی',suffix:'6725',submitted:'1405/09/23 09:47',transaction:'1405/09/23 09:45',confirmed_at:'1405/09/23 09:49'},
   {id:1045,amount:475000,status:'review',bank_id:'tejarat',bank_fa:'تجارت',suffix:'6298',submitted:'1405/09/23 09:10',reason:'unreadable_or_conflict'},
   {id:1044,amount:350000,status:'confirmed',bank_id:'mellat',bank_fa:'ملت',suffix:'4821',submitted:'1405/09/23 08:42',confirmed_at:'1405/09/23 08:45'},
-  {id:1043,amount:600000,status:'suggested',bank_id:'pasargad',bank_fa:'پاسارگاد',suffix:'2045',submitted:'1405/09/23 07:25',transaction:'1405/09/23 07:24',reason:'match'},
+  {id:1043,amount:600000,status:'suggested',bank_id:'pasargad',bank_fa:'پاسارگاد',suffix:'2045',submitted:'1405/09/23 07:25',transaction:'1405/09/23 07:24',reason:'exact_match'},
   {id:1042,amount:320000,status:'confirmed',bank_id:'sepah',bank_fa:'سپه',suffix:'4766',submitted:'1405/09/23 06:12',confirmed_at:'1405/09/23 06:15'},
   {id:1041,amount:180000,status:'confirmed',bank_id:'saman',bank_fa:'سامان',suffix:'0139',submitted:'1405/09/23 01:10',confirmed_at:'1405/09/23 01:11'}
 ];
@@ -268,7 +268,7 @@ function toggleProjects(){
 }
 function brand(){
   return node('div',{class:'wordmark',dir:'ltr'},node('span',{class:'brand-type'},'DApp',node('small',null,'D BOT')),
-    node('span',{class:'mark','aria-hidden':'true'}));
+    node('img',{class:'mark',src:'dapp-emblem.webp',alt:''}));
 }
 function projectBar(){
   projects.hidden=true;
@@ -321,7 +321,7 @@ function login(){
       error.status===422?'Enter a valid pairing link.':sourceError(error)):error.message;}
     finally{submit.disabled=false;}
   };
-  replace(content,[node('div',{class:'stack entry'},node('img',{src:'card.svg',class:'art',alt:''}),form,
+  replace(content,[node('div',{class:'stack entry'},node('img',{src:'dapp-emblem.webp',class:'entry-badge',alt:''}),form,
     adding?button(bt('بازگشت','Back'),back):button(bt('نمایش اطلاعات نمونه','View demo'),demoStart,'subtle'),credit())]);
 }
 function credit(){
@@ -533,7 +533,7 @@ function tone(status){
   return 'waiting';
 }
 function row(item){
-  const state=tone(item.status), status=labels[item.status]||'وضعیت نامشخص';
+  const state=tone(item.status), status=item.status==='suggested'&&item.reason==='exact_match'?'تطبیق خودکار':labels[item.status]||'وضعیت نامشخص';
   const time=(item.submitted||'').slice(-5);
   const detail=current!=='today';
   const b=button([emblem(item.bank_id),node('div',{class:'grow'},
@@ -541,7 +541,7 @@ function row(item){
     node('span',{class:'order-money'},money(item.amount)),
     detail&&item.bank_id?node('small',{class:'muted'},ref(item.id)):null),
     node('div',{class:'row-status '+state},icon(({confirmed:'ok',rejected:'close',review:'alert',suggested:'shield'})[state]||'clock'),
-      detail?node('small',null,status):null,stamp(detail?item.submitted:time))],()=>{
+      detail||item.status==='suggested'?node('small',null,status):null,stamp(detail?item.submitted:time))],()=>{
         previousScroll=window.scrollY;selected=item.id;render(true);
       },'order card');
   b.setAttribute('aria-label',[bankName(item),'سفارش',item.id,item.amount,'تومان',status,item.submitted].join('، '));
@@ -719,13 +719,17 @@ async function showDetails(version){
     ['زمان ثبت رسید',stamp(item.submitted)],['شماره سفارش',ref(item.id)]];
   if(item.license_name)info.push(['نام لایسنس',item.license_name]);
   if(item.confirmed_at)info.push(['زمان تأیید',stamp(item.confirmed_at)]);
-  const match=node('details',{class:'card evidence'},node('summary',null,icon('bank'),'مقایسهٔ رسید و اعلان',icon('down')),
+  const exact=item.status==='suggested'&&item.reason==='exact_match'&&!!signal;
+  const match=node('details',{class:'card evidence'+(exact?' matched':'')},
+    node('summary',null,icon(exact?'shield':'bank'),exact?'تطبیق خودکار رسید و اعلان':'مقایسهٔ رسید و اعلان',icon('down')),
+    exact?node('p',{class:'mini'},'مبلغ و چهار رقم آخر مقصد یکسان است. زمان در بازهٔ مجاز است و شناسهٔ پیگیری یکسان است. واریز هنوز از بانک استعلام نشده است.'):null,
     facts([['مبلغ سفارش',money(item.amount)],['مبلغ روی رسید',money((item.receipt||{}).amount)],
       ['مقصد روی رسید',item.receipt&&item.receipt.suffix?ltr('•••• '+faDigits(item.receipt.suffix)):null],
       ['زمان روی رسید',stamp(item.transaction)]]),
     signal?facts([['مبلغ اعلان',money(signal.amount)],['مقصد اعلان',signal.suffix?ltr('•••• '+faDigits(signal.suffix)):null],
       ['زمان واریز',stamp(signal.transaction)],['زمان دریافت اعلان',stamp(signal.received)]]):
     node('p',{class:'muted mini'},'اعلان بانکی منطبق موجود نیست.'));
+  if(exact)match.open=true;
   const extra=[];
   if(session.project!=='dlicence'){
     if(item.case_status!=='open')extra.push(button([icon('alert'),'گزارش مشکل'],()=>{
@@ -737,21 +741,50 @@ async function showDetails(version){
     },'text-btn'));
   }
   replace(content,[framed([
-    framed([node('span',{class:'badge '+tone(item.status)},item.status==='waiting'?'در انتظار بررسی':labels[item.status]||'نامشخص'),
+    framed([node('span',{class:'badge '+tone(item.status)},exact?'تطبیق خودکار • منتظر تأیید':item.status==='waiting'?'در انتظار بررسی':labels[item.status]||'نامشخص'),
       node('strong',null,money(item.amount))],'focus-amount'),
     frame,framed([node('h2',null,'اطلاعات واریز'),facts(info)],'card deposit'),
+    exact?match:null,
     statusNote?message(statusNote):null,
     canDecide?framed([icon('alert'),demo?'نسخهٔ نمایشی • بدون پرداخت واقعی':
       (item.reason==='no_signal'?reasons.no_signal+' ':'')+'پیش از تأیید، گردش حساب را بررسی کنید.'],'caution'):null,
     item.reason!=='no_signal'&&reasons[item.reason]?node('p',{class:'mini muted'},reasons[item.reason]):null,
-    match,
+    exact?null:match,
     item.status==='delivering'?button('به‌روزرسانی وضعیت',()=>render()):null,
     extra.length?framed(extra,'options'):null,
     canDecide?decisions(item,version):null],'stack detail')]);
   void receiptImage(item,version,frame);
-  if(['queued','running'].includes(item.approval_state)){
-    window.setTimeout(()=>{if(rendering===version&&selected===item.id&&!photo.open&&!dialog.open)void render();},5000);
+  if(!demo&&(pending||item.status==='delivering'||['queued','running'].includes(item.approval_state))){
+    watchDetail(item,version);
   }
+}
+
+// Re-read only the visible order. Never replay a decision, interrupt a
+// confirmation or carry data over to a different project.
+function watchDetail(item,version){
+  const currentOrder=()=>version===rendering&&selected===item.id&&!demo&&!adding;
+  const busy=()=>document.hidden||photo.open||dialog.open||decisionPending;
+  const delay=['queued','running'].includes(item.approval_state)?5000:15000;
+  window.setTimeout(async()=>{
+    if(!currentOrder())return;
+    if(!busy()){
+      try{
+        const next=await api('detail',{id:item.id});
+        if(!currentOrder())return;
+        if(!busy()&&next.id===item.id&&['status','reason','approval_state','case_status','approval_snapshot','amount']
+          .some(k=>next[k]!==item[k])){
+          announce.textContent='وضعیت رسید به‌روز شد.';
+          await render();
+          return;
+        }
+      }catch(error){
+        if(!currentOrder())return;
+        announce.textContent=error.message;
+        if([401,403,404].includes(error.status)&&!busy()){await render();return;}
+      }
+    }
+    if(currentOrder())watchDetail(item,version);
+  },delay);
 }
 
 document.getElementById('cancel-issue').addEventListener('click', () => dialog.close());

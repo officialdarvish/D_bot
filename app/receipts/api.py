@@ -188,6 +188,9 @@ async def source_state(session, key, change=None):
             record = ReceiptDeviceSources(credential_id=key.id)
             session.add(record)
         record.data = json.dumps(rows)
+        if change.action == 'remove':
+            await session.flush()
+            await reconcile(session, account, now_utc())
     return {**banks.profile(bank.bank_id),'sources':rows,'manual_only':True}
 
 
@@ -505,8 +508,13 @@ async def detail(oid: int, key=Depends(credential)):
             window = timedelta(seconds=acct.match_seconds)
             candidates = list(await session.scalars(select(ReceiptSignal).where(
                 ReceiptSignal.card_id == acct.card_id, ReceiptSignal.amount == order.amount_irt,
+                ReceiptSignal.suffix == item.suffix, ReceiptSignal.received_at >= now_utc() - KEEP,
                 ReceiptSignal.transaction_at.between(item.transaction_at - window, item.transaction_at + window))))
-            signal = candidates[0] if len(candidates) == 1 else None
+            if len(candidates) == 1 and not candidates[0].conflicting and candidates[0].received_at <= item.deadline:
+                candidate = candidates[0]
+                if (item.reference == candidate.reference and item.reference) or (
+                        item.reason != 'exact_match' and not (item.reference and candidate.reference)):
+                    signal = candidate
         bot = settings.RECEIPTS_BOT_USERNAME if settings.RECEIPTS_ENABLED else settings.RECEIPTS_TEST_BOT_USERNAME
         link = f'https://t.me/{bot}?start=rc_{case.key}' if case and re.fullmatch(r'[A-Za-z0-9_]{5,32}', bot) else None
         approval = await session.get(ReceiptApproval, oid)
@@ -735,7 +743,7 @@ async def watch_orders(request: Request, cursor: str = '', key=Depends(credentia
             if not live or live.revoked or live.expires_at <= now_utc():
                 raise HTTPException(401)
             rows = (await session.execute(select(Order.id, Order.status, ReceiptObservation.file_digest,
-                ReceiptObservation.state).join(ReceiptObservation, ReceiptObservation.order_id == Order.id)
+                ReceiptObservation.state, ReceiptObservation.reason).join(ReceiptObservation, ReceiptObservation.order_id == Order.id)
                 .where(scoped(key.actor), ReceiptObservation.submitted_at >= now_utc() - KEEP)
                 .order_by(ReceiptObservation.submitted_at.desc(), Order.id.desc()).limit(50))).all()
             marker = digest(repr([tuple(row) for row in rows]))

@@ -11,7 +11,7 @@ from app.core.config import settings
 from app.database.session import SessionLocal
 from app.database.models import Order, PaymentCard, ResellerTopupRequest, PasarGuardPanelOrder, User, Plan, Server, ResellerPackage, ClientService
 from app.bot.utils import edit_or_answer
-from app.bot.ui_navigation import navigation_page
+from app.bot.ui_navigation import navigation_page, receipt_message
 from app.services.receipt_inbox import visible_receipt, is_archived, archive_receipt
 from app.bot.keyboards.common import back_button
 from app.bot.payment_audit import order_summary, date_label, _text
@@ -128,8 +128,8 @@ async def pending_receipts_detail(callback: CallbackQuery):
             server_id = (service.server_id if service else plan.server_id if plan else None)
             server = await session.get(Server, server_id) if server_id else None
             file_id = order.receipt_file_id
-            desc = order_summary(order, user, plan, server, service, event='🧾 رسید تأییدنشده')
-            desc += '\n\nوضعیت: ' + receipt_status_label(order.status)
+            desc = order_summary(order, user, plan, server, service, event='🧾 رسید سفارش')
+            desc += '\n\nوضعیت هنگام نمایش: ' + receipt_status_label(order.status)
             if (order.pricing_meta or {}).get('sanaei_node_review'):
                 desc += '\n⚠️ نتیجه اعمال تغییر در نودهای سنایی نامشخص است؛ قبل از تکرار، بررسی دستی لازم است.'
                 actions = [('⚠️ بررسی دستی سنایی', f'order:node_review:{oid}')]
@@ -196,23 +196,38 @@ async def pending_receipts_detail(callback: CallbackQuery):
         rows.append([InlineKeyboardButton(text='🗑 حذف رسید از فهرست',callback_data=f'pending_receipts:delete:{kind}:{oid}')])
     rows.append([back_button('pending_receipts:list')])
     keyboard=InlineKeyboardMarkup(inline_keyboard=rows)
+    # A reusable navigation page may show a different order by the time
+    # a worker finishes. Only register a dedicated, immutable receipt message.
+    dedicated = False
+    if settings.RECEIPTS_ENABLED and kind == 'order':
+        from app.receipts.matching import direct_card
+        dedicated = direct_card(order)
+    sender = receipt_message(_send_detail) if dedicated else _send_detail
+    posted = await sender(callback, uid, file_id, desc, keyboard, oid)
+    if dedicated:
+        from app.receipts.telegram_sync import remember
+        await remember(SessionLocal, callback.message.bot, order, uid, posted, detail=True)
+    await callback.answer()
+
+
+async def _send_detail(callback, uid, file_id, desc, keyboard, oid):
     if file_id:
         short_caption = desc if len(desc) <= 1000 else f'🧾 رسید سفارش #{oid}؛ جزئیات کامل در پیام بعدی.'
         delivered = False
         for send in (callback.message.bot.send_photo, callback.message.bot.send_document):
             try:
-                await send(uid, file_id, caption=short_caption, parse_mode='HTML', reply_markup=keyboard if len(desc) <= 1000 else None)
+                posted = await send(uid, file_id, caption=short_caption, parse_mode='HTML', reply_markup=keyboard if len(desc) <= 1000 else None)
                 delivered = True
                 break
             except Exception:
                 pass
         if not delivered:
-            await callback.message.bot.send_message(uid, desc + '\n⚠️ فایل رسید در دسترس نیست.', parse_mode='HTML', reply_markup=keyboard)
+            posted = await callback.message.bot.send_message(uid, desc + '\n⚠️ فایل رسید در دسترس نیست.', parse_mode='HTML', reply_markup=keyboard)
         elif len(desc) > 1000:
-            await callback.message.bot.send_message(uid, desc, parse_mode='HTML', reply_markup=keyboard)
+            posted = await callback.message.bot.send_message(uid, desc, parse_mode='HTML', reply_markup=keyboard)
     else:
-        await callback.message.bot.send_message(uid, desc, parse_mode='HTML', reply_markup=keyboard)
-    await callback.answer()
+        posted = await callback.message.bot.send_message(uid, desc, parse_mode='HTML', reply_markup=keyboard)
+    return posted
 
 
 @router.callback_query(F.data.startswith('pending_receipts:delete:'))

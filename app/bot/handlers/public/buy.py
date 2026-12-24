@@ -1374,14 +1374,17 @@ async def buy_receipt(message: Message, state: FSMContext):
         f'{discount_info}'
         f'🖥 سرور: {server.name}\n'
         f'━━━━━━━━━━━━━━\n'
-        f'لطفاً رسید را بررسی کنید.'
+        f'وضعیت رسید را زیر این پیام ببینید.'
     )
     targets = order_receipt_targets(order)
     delivered = False
     for aid in targets:
         try:
-            await message.bot.send_photo(aid, file_id, caption=caption, reply_markup=kb)
+            posted = await message.bot.send_photo(aid, file_id, caption=caption, reply_markup=kb)
             delivered = True
+            if settings.RECEIPTS_ENABLED:
+                from app.receipts.telegram_sync import remember
+                await remember(SessionLocal, message.bot, order, int(aid), posted)
         except Exception:
             pass
     # If the selected seller cannot receive bot messages, keep the order
@@ -1389,8 +1392,11 @@ async def buy_receipt(message: Message, state: FSMContext):
     if not delivered and order_receipt_reviewer_id(order):
         for aid in [int(x) for x in (settings.admin_ids or []) if _positive_telegram_id(x)]:
             try:
-                await message.bot.send_photo(aid, file_id, caption='⚠️ ارسال رسید به مسئول فروش ناموفق بود.\n\n' + caption, reply_markup=kb)
+                posted = await message.bot.send_photo(aid, file_id, caption='⚠️ ارسال رسید به مسئول فروش ناموفق بود.\n\n' + caption, reply_markup=kb)
                 delivered = True
+                if settings.RECEIPTS_ENABLED:
+                    from app.receipts.telegram_sync import remember
+                    await remember(SessionLocal, message.bot, order, int(aid), posted)
             except Exception:
                 pass
     await state.clear(); await ui_message(message, RECEIPT_RECEIVED_TEXT, reply_markup=receipt_received_keyboard())

@@ -1,6 +1,7 @@
 """Match to authoritative D BOT orders, with a durable dry-run command per order."""
 
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 import hashlib
 import json
 
@@ -10,7 +11,8 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from app.core.config import settings
 from app.database.models import Order
-from .models import ReceiptBankProfile, ReceiptAccount, ReceiptCase, ReceiptCommand, ReceiptEvent, ReceiptEventProof, ReceiptObservation, ReceiptSignal, ReceiptVerifiedSignal
+from . import bank_sources as banks
+from .models import ReceiptCredential, ReceiptDeviceSources, ReceiptAutoClaim, ReceiptBankProfile, ReceiptAccount, ReceiptCase, ReceiptCommand, ReceiptEvent, ReceiptEventProof, ReceiptObservation, ReceiptSignal, ReceiptVerifiedSignal
 from .parse import Extracted
 
 KEEP = timedelta(days=7)
@@ -93,6 +95,43 @@ def has_details(item, order, account):
             and item.extracted_amount == order.amount_irt and item.suffix == account.suffix)
 
 
+def event_digest(amount, suffix, at, reference, source, scope, reviewed):
+    # Keep the original, versioned event representation for replay checks.
+    return hashlib.sha256(json.dumps([
+        amount, suffix, at.isoformat(), reference, source.source_kind,
+        source.source_package, source.source_title, scope,
+        *([source.signing_cert] if reviewed else []),
+    ], ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
+
+
+async def current_sources(session, profile, signals, instant):
+    """Require a still-authorized source on the same phone for a registry suggestion."""
+    by_id = {s.id: s for s in signals if s.reference}
+    valid = set()
+    if not by_id:
+        return valid
+    proofs = await session.execute(select(ReceiptEventProof.signal_id, ReceiptEventProof.payload_digest,
+                                          ReceiptDeviceSources.data)
+        .join(ReceiptCredential, ReceiptCredential.id == ReceiptEventProof.credential_id)
+        .join(ReceiptDeviceSources, ReceiptDeviceSources.credential_id == ReceiptCredential.id)
+        .where(ReceiptEventProof.signal_id.in_(by_id), ReceiptCredential.card_id == profile.card_id,
+               ReceiptCredential.role == 'device', ReceiptCredential.revoked.is_(False),
+               ReceiptCredential.expires_at > instant))
+    for sid, proof, data in proofs:
+        event = by_id[sid]
+        timestamp = int(event.transaction_at.replace(tzinfo=timezone.utc).timestamp())
+        for row in json.loads(data):
+            src = SimpleNamespace(source_kind=row['source_kind'], source_package=row['app_package'],
+                                  source_title=row['notification_title'], signing_cert=row['signing_cert'],
+                                  reference=event.reference)
+            if (banks.matches([row], profile.bank_id, src, timestamp) and
+                    event_digest(event.amount, event.suffix, event.transaction_at,
+                                 event.reference, src, None, True) == proof):
+                valid.add(sid)
+                break
+    return valid
+
+
 async def reconcile(session, account: ReceiptAccount, instant: datetime):
     pairs = (await session.execute(select(ReceiptObservation, Order)
              .join(Order, Order.id == ReceiptObservation.order_id)
@@ -116,6 +155,23 @@ async def reconcile(session, account: ReceiptAccount, instant: datetime):
                 and item.analyzed and not item.replaced and direct_card(order) and has_details(item, order, account)]
     pending_orders = list(await session.scalars(select(Order).where(Order.id.in_(open_orders))))
     bank_profile = await session.get(ReceiptBankProfile, account.card_id)
+    # A matched reference is evidence for review only. Never present it as
+    # unique if another active receipt, a consumed claim or another card uses it.
+    references = {i.reference for i, _ in eligible if i.reference} if bank_profile else set()
+    current = await current_sources(session, bank_profile, signals, instant) if references else set()
+    taken = {}
+    if references:
+        for ref, oid in await session.execute(select(ReceiptObservation.reference, Order.id)
+                .join(Order, Order.id == ReceiptObservation.order_id)
+                .where(ReceiptObservation.reference.in_(references),
+                       Order.status.in_(('waiting_receipt', 'processing', 'paid')))):
+            taken.setdefault(ref, set()).add(oid)
+        for ref in await session.scalars(select(ReceiptAutoClaim.reference).where(
+                ReceiptAutoClaim.reference.in_(references))):
+            taken.setdefault(ref, set()).add(None)
+        for ref in await session.scalars(select(ReceiptSignal.reference).where(
+                ReceiptSignal.reference.in_(references), ReceiptSignal.card_id != account.card_id)):
+            taken.setdefault(ref, set()).add(None)
     by_order = {}
     owners = {}
     for item, order in eligible:
@@ -166,6 +222,13 @@ async def reconcile(session, account: ReceiptAccount, instant: datetime):
             if (len(candidates) != 1 or len(owners[signal.id]) != 1 or signal.conflicting
                     or somebody_else or claimed.get(signal.id, order.id) != order.id):
                 set_state(item, 'review', 'ambiguous')
+            elif bank_profile and (taken.get(item.reference) != {order.id} or any(
+                    other.id != signal.id and other.amount == signal.amount and other.suffix == item.suffix
+                    and abs((other.transaction_at - item.transaction_at).total_seconds()) <= account.match_seconds
+                    for other in signals)):
+                set_state(item, 'review', 'ambiguous')
+            elif bank_profile and signal.id not in current:
+                set_state(item, 'review', 'unreadable_or_conflict')
             elif signal.received_at > item.deadline:
                 set_state(item, 'review', 'late')
             elif cmd and cmd.signal_id != signal.id:
@@ -177,7 +240,7 @@ async def reconcile(session, account: ReceiptAccount, instant: datetime):
             elif bank_profile and account.ceiling and order.amount_irt > account.ceiling:
                 set_state(item, 'review', 'ceiling')
             elif bank_profile or account.mode != 'auto' or account.paused:
-                set_state(item, 'suggested', 'match')
+                set_state(item, 'suggested', 'exact_match' if bank_profile else 'match')
             elif order.amount_irt > account.ceiling:
                 set_state(item, 'review', 'ceiling')
             else:
@@ -206,11 +269,8 @@ async def ingest_signal(session, credential, account, body, transaction_at, inst
     event_key = str(body.event_id)
     proof_hash = None
     if trusted_scope or reviewed:
-        proof_hash = hashlib.sha256(json.dumps([
-            body.amount_irt, body.suffix, transaction_at.isoformat(), body.reference,
-            body.source_kind, body.source_package, body.source_title, trusted_scope,
-            *([body.signing_cert] if reviewed else []),
-        ], ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
+        proof_hash = event_digest(body.amount_irt, body.suffix, transaction_at, body.reference,
+                                  body, trusted_scope, reviewed)
     old = await session.get(ReceiptEvent, (credential.id, event_key))
     if old:
         signal = await session.get(ReceiptSignal, old.signal_id)

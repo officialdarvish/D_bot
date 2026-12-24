@@ -308,10 +308,16 @@ async def receipt(oid:int,file:UploadFile=File(...),user=Depends(customer)):
             kb=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='✅ تایید رسید',callback_data=f'order:approve:{order.id}'),InlineKeyboardButton(text='❌ رد رسید',callback_data=f'order:reject:{order.id}')]])
             try:await bot.edit_message_reply_markup(chat_id=primary,message_id=message.message_id,reply_markup=kb)
             except Exception:log.warning('Receipt keyboard pending; inbox remains available order=%s',order.id)
+            if settings.RECEIPTS_ENABLED:
+                from app.receipts.telegram_sync import remember
+                await remember(SessionLocal, bot, order, int(primary), message)
             # Selected sellers are the primary reviewers; owners retain fallback access.
             for tid in targets:
                 if tid==primary:continue
-                try:await bot.send_photo(tid,order.receipt_file_id,caption=caption,reply_markup=kb,parse_mode=None)
+                try:
+                    posted=await bot.send_photo(tid,order.receipt_file_id,caption=caption,reply_markup=kb,parse_mode=None)
+                    if settings.RECEIPTS_ENABLED:
+                        await remember(SessionLocal, bot, order, int(tid), posted)
                 except Exception:pass
         return await order_view(s,order)
 

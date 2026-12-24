@@ -493,6 +493,8 @@ async def startup():
         from app.receipts.worker import run as run_receipts
         app.state.receipts_worker = asyncio.create_task(run_receipts())
     if settings.RECEIPTS_ENABLED:
+        from app.receipts.telegram_sync import run as run_receipt_messages
+        app.state.receipt_message_worker = asyncio.create_task(run_receipt_messages())
         from app.receipts.approval import run as run_receipt_approvals
         app.state.receipts_approval_worker = asyncio.create_task(run_receipt_approvals())
 
@@ -501,7 +503,7 @@ async def startup():
 async def shutdown():
     import asyncio
     from contextlib import suppress
-    for worker in ('checkout_worker', 'receipts_worker', 'receipts_approval_worker'):
+    for worker in ('checkout_worker', 'receipts_worker', 'receipts_approval_worker', 'receipt_message_worker'):
         task = getattr(app.state, worker, None)
         if task:
             task.cancel()

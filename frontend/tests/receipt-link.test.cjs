@@ -424,3 +424,31 @@ test('Restricted or older panels do not create an owner receiver or request a se
     }finally{app.w.close();}
   }
 });
+
+test('DApp separates automatic matching from payment and follows a later Telegram decision',async()=>{
+  const session={connected:true,role:'review',project:'dlicence',profile_id:'reviewer'};
+  const item={id:'ab123',amount:900,status:'suggested',reason:'exact_match',signal:{amount:900,suffix:'1234'},
+    receipt:{amount:900,suffix:'1234'},approval_snapshot:'fixture',submitted:'1405/09/21 01:10'};
+  const {w,doc,calls,click}=await openDApp(session,method=>{
+    if(method==='orders')return {value:{items:[item],counts:{suggested:1}}};
+    if(method==='detail')return {value:item};
+    return {error:'قطع ارتباط',status:503};
+  });
+  try{
+    assert.equal(doc.querySelector('img.mark').getAttribute('src'),'dapp-emblem.webp');
+    Object.defineProperty(doc,'hidden',{value:false});
+    let refresh;
+    const schedule=w.setTimeout.bind(w);
+    w.setTimeout=(fn,ms,...a)=>ms===15000?(refresh=fn):schedule(fn,ms,...a);
+    await click('.order');
+    assert.equal(doc.querySelector('.evidence.matched').open,true);
+    assert.match(doc.querySelector('.evidence').textContent,/هنوز از بانک استعلام نشده/);
+    assert.ok(doc.querySelector('.decision .primary'));
+    Object.assign(item,{status:'rejected',reason:'rejected',approval_snapshot:null});
+    await refresh();
+    assert.equal(doc.querySelector('.decision'),null);
+    assert.equal(doc.querySelector('.matched'),null);
+    assert.match(doc.querySelector('.badge').textContent,/رد شد/);
+    assert.ok(!calls.some(([m])=>['approve','reject'].includes(m)));
+  }finally{w.close();}
+});

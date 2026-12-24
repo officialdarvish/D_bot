@@ -63,13 +63,14 @@ public final class MainActivity extends Activity {
                         case "app.js": mime = "application/javascript"; break;
                         case "banks.css": mime = "text/css"; break;
                         case "card.svg": mime = "image/svg+xml"; break;
+                        case "dapp-emblem.webp": mime = "image/webp"; break;
                         case "islands.css": mime = "text/css"; break;
                         case "Vazirmatn-Regular.woff2":
                         case "Vazirmatn-Bold.woff2": mime = "font/woff2"; break;
                         default: return new WebResourceResponse("text/plain", "UTF-8", null);
                     }
                     try {
-                        return new WebResourceResponse(mime, name.endsWith(".woff2") ? null : "UTF-8",
+                        return new WebResourceResponse(mime, (name.endsWith(".woff2") || name.endsWith(".webp")) ? null : "UTF-8",
                             getAssets().open(name));
                     } catch (IOException ignored) {
                         return new WebResourceResponse("text/plain", "UTF-8", null);

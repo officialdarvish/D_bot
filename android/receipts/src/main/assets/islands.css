@@ -57,9 +57,11 @@ input[type=radio],input[type=checkbox]{min-height:0;width:22px;height:22px;accen
 .wordmark{gap:9px}
 .brand-type{font:800 21px/1.1 Arial,sans-serif;letter-spacing:-.7px;text-align:right}
 .brand-type small{display:block;font:700 9px/1 Arial,sans-serif;letter-spacing:1.6px;color:#94c1ff;margin-top:4px}
-.mark{width:36px;height:38px;display:block;position:relative;background:linear-gradient(140deg,#1dd6ff,#076dff 55%,#0052f4);border-radius:4px 15px 15px 4px;box-shadow:inset 0 1px 1px #fff6,0 4px 24px #005fff33}
-.mark:before,.mark:after{content:'';position:absolute;inset:0;clip-path:polygon(0 0,68% 50%,0 100%);background:linear-gradient(110deg,#001941,#0034be)}
-.mark:after{clip-path:polygon(0 100%,68% 50%,92% 78%,74% 100%);background:linear-gradient(130deg,#0033ae,#004cff 72%,#293cff)}
+.mark{display:block;width:44px;height:44px;object-fit:contain;filter:drop-shadow(0 3px 8px #007bff44)}
+.entry-badge{display:block;width:clamp(112px,21vh,186px);margin:0 auto;pointer-events:none;filter:drop-shadow(0 8px 26px #006aff45)}
+.evidence.matched{background:linear-gradient(125deg,#0d3741,#0a1e35);border-color:#277e83}
+.evidence.matched summary{color:#74f1df;font-weight:700}
+.evidence.matched p{color:#c6e8ed;line-height:1.9}
 .controls{gap:10px}
 .connection{font-size:.83rem;color:#b1ccf6;gap:7px;line-height:1.5}
 .connection i{height:8px;width:8px;background:currentColor;border-radius:50%;box-shadow:0 0 11px currentColor;flex:none}

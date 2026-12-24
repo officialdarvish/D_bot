@@ -16,7 +16,7 @@ MONEY_BEFORE = re.compile(r'\b' + UNITS + r'[ \t]*[:：]?[ \t]*' + INTEGER + r'(
 DATE = re.compile(r'\b(\d{4})[/-](\d{1,2})[/-](\d{1,2})\b')
 CLOCK = re.compile(r'\b([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?\b')
 CARD = re.compile(r'(?:کارت[ \t]*مقصد|حساب[ \t]*مقصد|مقصد|destination)[ \t]*[:：]?[ \t]*[*•●×xX \t-]*([0-9][0-9 \t-]{2,25})(?!\d)', re.I)
-REFERENCE = re.compile(r'(?:شماره[ \t]*پیگیری|کد[ \t]*پیگیری|reference|tracking)[ \t]*[:：]?[ \t]*([0-9]{6,24})(?!\w)', re.I)
+REFERENCE = re.compile(r'(?:(?:شماره|کد|شناسه)[ \t]*(?:پیگیری|رهگیری)|reference|tracking)[ \t]*[:：]?[ \t]*([0-9]{6,24})(?!\w)', re.I)
 
 
 @dataclass(frozen=True)
@@ -94,7 +94,7 @@ def extract_receipt(text: str, zone: str) -> Extracted:
         if len(number) in (4, 16):
             suffixes.append(number[-4:])
     references = set(REFERENCE.findall(text))
-    if len(references) > 1:
+    if len(references) > 1 or any(not ref.strip('0') for ref in references):
         return Extracted(None, None, None, None)
     reference = _unique(references)
     return Extracted(_unique(amounts), _unique(suffixes), transaction_time(text, zone),

@@ -14,6 +14,7 @@ public final class ParserTest {
         assert data != null && data.getLong("amount_irt") == 385000;
         assert data.getString("transaction_at").equals("2026-12-14T06:32:00Z");
         assert data.getString("suffix").equals("4821") && data.getString("reference").length() == 64;
+        assert parse(body.replace("کد پیگیری", "شناسه رهگیری")).getString("reference").equals(data.getString("reference"));
         assert !data.toString().contains("9999-9999") && !data.toString().contains("۱۲۳۴۵۶");
         for (String bad : new String[]{"برداشت","آزمایشی","رمز","OTP","کد ورود","ناموفق","لغو","debit","test","کد پیگیری: ۹۹۹۹۹۹"}) {
             assert parse(body + "\n" + bad) == null : bad;

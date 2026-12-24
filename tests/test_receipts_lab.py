@@ -1051,3 +1051,148 @@ async def test_signed_renewal_never_extends_replay_outage_or_expired_session(lab
     monkeypatch.setattr(routes,'now_utc',lambda:renewed)
     await sign_live_request(request)
     assert (await client.send(request)).status_code==401 and await expiry()==renewed
+
+
+@pytest.mark.parametrize('decision', ['approve','reject'])
+async def test_app_decision_updates_each_private_telegram_message(lab,monkeypatch,decision):
+    from app.receipts import license_client, telegram_sync as sync
+    from app.receipts.models import ReceiptReviewMessage, ReceiptApproval
+    from contextlib import asynccontextmanager
+    from app.api import miniapp
+    client,sessions=lab
+    await seed(sessions)
+    await enable_live_access(sessions,monkeypatch)
+    monkeypatch.setattr(license_client,'status',AsyncMock(return_value=LIVE))
+    monkeypatch.setattr(sync,'SessionLocal',sessions)
+    monkeypatch.setattr(settings,'BOT_TOKEN','123:fixture')
+    bot=SimpleNamespace(id=123,edit_message_reply_markup=AsyncMock())
+    @asynccontextmanager
+    async def connected():
+        yield bot
+    monkeypatch.setattr(miniapp,'telegram_bot',connected)
+    async with sessions() as s:
+        order=await s.get(Order,1042)
+    for chat,mid in ((99,14),(99,14),(88,14),(99,27)):
+        await sync.remember(sessions,bot,order,chat,SimpleNamespace(message_id=mid,chat=SimpleNamespace(id=chat)))
+    await sync.remember(sessions,bot,order,99,SimpleNamespace(message_id=19,chat=SimpleNamespace(id=88)))
+    await sync.dispatch()
+    bot.edit_message_reply_markup.assert_not_awaited()
+    data={'amount':385000,'snapshot':routes.digest('test-file')}
+    path='/orders/1042/'
+    assert (await client.post(path+decision,headers=auth(OWNER),json=data)).status_code==200
+    assert (await client.post(path+('reject' if decision=='approve' else 'approve'),headers=auth(OWNER),json=data)).status_code==409
+    await sync.dispatch()
+    if decision=='approve':
+        assert all('پردازش' in c.kwargs['reply_markup'].inline_keyboard[0][0].text
+                   for c in bot.edit_message_reply_markup.await_args_list)
+        assert bot.edit_message_reply_markup.await_count==3
+        bot.edit_message_reply_markup.reset_mock()
+        async with sessions.begin() as s:
+            (await s.get(Order,1042)).status='paid'
+            (await s.get(ReceiptApproval,1042)).state='done'
+    # A slow sendPhoto may finish after the decision.
+    await sync.remember(sessions,bot,order,99,SimpleNamespace(message_id=71))
+    await sync.dispatch()
+    await sync.dispatch()
+    calls=bot.edit_message_reply_markup.await_args_list
+    assert len(calls)==4
+    assert {(c.kwargs['chat_id'],c.kwargs['message_id']) for c in calls}=={(99,14),(88,14),(99,27),(99,71)}
+    for c in calls:
+        row,=c.kwargs['reply_markup'].inline_keyboard
+        label,=row
+        assert label.callback_data=='noop'
+        assert ('تأیید شد' if decision=='approve' else 'رد شد') in label.text
+    async with sessions() as s:
+        assert not await s.scalar(select(ReceiptReviewMessage.id))
+
+
+async def test_telegram_failure_retries_only_the_edit_and_restores_cancelled_approval(lab,monkeypatch):
+    from app.receipts import telegram_sync as sync
+    from app.receipts.models import ReceiptReviewMessage
+    _,sessions=lab
+    await seed(sessions)
+    await enable_live_access(sessions,monkeypatch)
+    bot=SimpleNamespace(id=123,edit_message_reply_markup=AsyncMock(side_effect=[TimeoutError(),True]))
+    async with sessions() as s:
+        order=await s.get(Order,1042)
+    await sync.remember(sessions,bot,order,99,SimpleNamespace(message_id=200))
+    async with sessions.begin() as s:
+        (await s.get(Order,1042)).status='processing'
+        ident=await s.scalar(select(ReceiptReviewMessage.id))
+    await sync.sync_one(sessions,bot,ident)
+    async with sessions.begin() as s:
+        msg=await s.get(ReceiptReviewMessage,ident)
+        assert msg.attempts==1 and msg.due>sync.now_utc()
+        msg.due=sync.now_utc()
+        (await s.get(Order,1042)).status='waiting_receipt'
+    await sync.sync_one(sessions,bot,ident)
+    rows=bot.edit_message_reply_markup.await_args.kwargs['reply_markup'].inline_keyboard
+    assert rows[-1][0].callback_data=='pending_receipts:order:1042'
+    async with sessions() as s:
+        assert (await s.get(Order,1042)).status=='waiting_receipt'
+        assert not await s.scalar(select(routes.ReceiptApproval.order_id))
+
+
+@pytest.mark.parametrize('signal_first',[False,True])
+async def test_ocr_and_device_source_exact_match_no_delivery_or_reuse(lab,monkeypatch,signal_first):
+    from app.receipts import license_client,worker
+    client,sessions=lab
+    await enable_live_access(sessions,monkeypatch)
+    monkeypatch.setattr(license_client,'status',AsyncMock(return_value=LIVE))
+    monkeypatch.setattr(worker,'license_status',AsyncMock(return_value=LIVE))
+    monkeypatch.setattr(worker,'now_utc',routes.now_utc)
+    monkeypatch.setattr(worker,'SessionLocal',sessions)
+    epoch=int(PAID.replace(tzinfo=timezone.utc).timestamp())
+    monkeypatch.setattr(routes.banks,'time',SimpleNamespace(time=lambda:epoch-1))
+    async with sessions.begin() as s:
+        s.add(routes.ReceiptBankProfile(card_id=1,bank_id='saman',destination=routes.digest('9999999999994821')))
+        (await s.get(ReceiptAccount,1)).mode='suggest'
+    new=dict(action='add',bank_id='saman',source_kind='bank_sms',app_package='sms.example',
+             notification_title='0999920000',signing_cert='b'*64,confirmed=True,registry_version=1)
+    assert (await client.post('/bank-sources',headers=auth(DEVICE),json=new)).status_code==200
+    text='۳٬۸۵۰٬۰۰۰ ریال\nکارت مقصد: ۴۸۲۱\n۱۴۰۵/۰۹/۲۳ ۱۰:۰۲\nشناسه رهگیری: ۰۰۱۲۳۴۵۶'
+    fields=extract_receipt(text,'Asia/Tehran')
+    assert fields==Extracted(385000,'4821',PAID,routes.digest('00123456'))
+    assert extract_receipt(text+'\nکد پیگیری: ۲۳۴۵۶۷','Asia/Tehran').reference is None
+    monkeypatch.setattr(worker,'get_receipt_image',AsyncMock(return_value=b'synthetic'))
+    monkeypatch.setattr(worker,'recognize',AsyncMock(return_value=fields))
+    data=notice(source_package='sms.example',source_kind='bank_sms',source_title='0999920000',
+                signing_cert='b'*64,reference=fields.reference)
+    async def submit():
+        assert (await client.post('/signals',headers=auth(DEVICE),json=data)).status_code==200
+    if signal_first: await submit()
+    await seed(sessions,extracted=None)
+    await worker.tick()
+    if not signal_first: await submit()
+    await worker.tick()
+    item=(await client.get('/orders/1042',headers=auth(OWNER))).json()
+    assert item['status']=='suggested' and item['reason']=='exact_match' and item['signal']['amount']==385000
+    worker.recognize.assert_awaited_once()
+    async with sessions() as s:
+        assert (await s.get(Order,1042)).status=='waiting_receipt'
+        assert not await s.scalar(select(routes.ReceiptApproval.order_id))
+    from app.receipts import telegram_sync as sync
+    bot=SimpleNamespace(id=123,edit_message_reply_markup=AsyncMock())
+    async with sessions() as s:
+        order=await s.get(Order,1042)
+    for mid in (17,18):
+        await sync.remember(sessions,bot,order,99,SimpleNamespace(message_id=mid),detail=mid==18)
+    async with sessions() as s:
+        ids=list(await s.scalars(sync.changes(bot.id)))
+    assert len(ids)==1
+    await sync.sync_one(sessions,bot,ids[0])
+    edited=bot.edit_message_reply_markup.await_args.kwargs
+    assert edited['message_id']==17 and 'تطبیق' in edited['reply_markup'].inline_keyboard[0][0].text
+    async with sessions() as s:
+        assert not list(await s.scalars(sync.changes(bot.id)))
+    if signal_first:
+        removed=(await client.get('/bank-sources',headers=auth(DEVICE))).json()['sources'][0]
+        assert (await client.post('/bank-sources',headers=auth(DEVICE),
+                json=new|dict(action='remove',source_id=removed['source_id']))).status_code==200
+        item=(await client.get('/orders/1042',headers=auth(OWNER))).json()
+        assert item['signal'] is None and item['status']=='review'
+        return
+    # A second receipt cannot use the same event.
+    await seed(sessions,ident=1043,extracted=fields)
+    async with sessions() as s:
+        assert (await s.get(ReceiptObservation,1042)).reason=='ambiguous'
