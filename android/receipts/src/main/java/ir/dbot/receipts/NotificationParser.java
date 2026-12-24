@@ -10,7 +10,7 @@ import org.json.JSONObject;
 final class NotificationParser {
     private static final Pattern CREDIT = Pattern.compile("واریز(?:[ \\t]+موفق)?|بستانکار|\\bcredit(?:ed)?\\b", Pattern.CASE_INSENSITIVE);
     private static final Pattern REJECT = Pattern.compile(
-        "برداشت|خرید|ناموفق|لغو|رمز|آزمایشی|تستی|تایید|تأیید|کد ورود|یکبار|یک بار مصرف|برگشت|برگشتی|عودت|استرداد|بازپرداخت|غیرموفق|انتقال *داخلی|انتقال *بین|انتقال *به *خود|جابجایی *داخلی|واریز *معکوس|عودتی|ابطال|کارمزد|در حال بررسی|در انتظار|واریز نشده|حواله خروجی|کد *امنیتی|یکبارمصرف|بین *حساب|تسویه|جایزه|تبلیغ|تخفیف|سود|وام|باشگاه|لینک|پرداخت قبض|بدهکار|عدم واریز|واریز نشد|واریز نشده|برداشـت"
+        "واریز انجام نشد|موفق نبود|رد شد|تایید نشد|نامعتبر|برداشت|خرید|ناموفق|لغو|رمز|آزمایشی|تستی|تایید|تأیید|کد ورود|یکبار|یک بار مصرف|برگشت|برگشتی|عودت|استرداد|بازپرداخت|غیرموفق|انتقال *داخلی|انتقال *بین|انتقال *به *خود|جابجایی *داخلی|واریز *معکوس|عودتی|ابطال|کارمزد|در حال بررسی|در انتظار|واریز نشده|حواله خروجی|کد *امنیتی|یکبارمصرف|بین *حساب|تسویه|جایزه|تبلیغ|تخفیف|سود|وام|باشگاه|لینک|پرداخت قبض|بدهکار|عدم واریز|واریز نشد|واریز نشده|برداشـت"
         + "|(?:https?[:/]|www[.]|[a-z0-9-]+[.][a-z]{2,}|@)|(?:[-−–] *[0-9][0-9,٬]* *[ریالتومن]|(?:مبلغ|واریز) *[:：]? *[-−–]|[0-9] *[−–-] *(?:ریال|تومان|irt|irr|rial|toman))"
         + "|otp|password|verification|passcode|one.time|debit|failed|withdraw|revers|refund|purchase|internal|transfer between|balance only|settlement|pending|chargeback|cashback|promo|bonus|cancel|not credited|\\b(?:pin|test)\\b", Pattern.CASE_INSENSITIVE);
     private static final Pattern AMOUNT = Pattern.compile("(?<![\\d.٫,٬−–-])([0-9][0-9,٬]{0,20})[+ ]?[ \\t]*(تومان|ریال|toman|irt|rial|irr)\\b", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CHARACTER_CLASS);
@@ -79,6 +79,14 @@ final class NotificationParser {
         JSONObject data = new JSONObject().put("event_id", UUID.randomUUID().toString()).put("kind", "credit")
             .put("source_package", source).put("amount_irt", amount).put("suffix", suffix)
             .put("transaction_at", transaction.atZone(zone).toInstant().toString());
+        // The panel checks a full visible destination without receiving the PAN.
+        if (digits.length() == 16) {
+            String input = data.getString("event_id") + ":" + digits;
+            byte[] sum = MessageDigest.getInstance("SHA-256").digest(input.getBytes(StandardCharsets.UTF_8));
+            StringBuilder proof = new StringBuilder();
+            for (byte b : sum) proof.append(String.format(java.util.Locale.ROOT, "%02x", b & 255));
+            data.put("destination_proof", proof.toString());
+        }
         Matcher ref = REF.matcher(text);
         if (ref.find()) {
             String digitsOnly = ref.group(1);

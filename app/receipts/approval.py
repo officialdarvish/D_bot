@@ -63,9 +63,18 @@ async def claim(oid: int, scope: str):
                 order.status = 'waiting_receipt'
                 order.pricing_meta = {k: v for k, v in (order.pricing_meta or {}).items() if k not in {
                     'receipt_processing_started_at', 'receipt_approved_from', 'receipt_approved_by',
-                    'receipt_approval_scope',
+                    'receipt_approval_scope', 'receipt_match_reason',
                 }}
             return None
+        if order.payment_method == 'wallet_topup:all':
+            from app.bot.handlers.public.account import credit_wallet
+            try:
+                async with session.begin_nested():
+                    await credit_wallet(session,order)
+            except ValueError:
+                job.state='attention'
+                return None
+            job.state='done'
         return job.actor
 
 
@@ -109,6 +118,15 @@ async def dispatch():
             # A crash during provider mutation is ambiguous. Only queued jobs
             # are claimed, so recovery cannot provision again automatically.
             try:
+                async with SessionLocal() as session:
+                    order = await session.get(Order, oid)
+                    if order and order.payment_method == 'wallet_topup:all':
+                        from app.database.models import User
+                        from app.bot.handlers.public.account import notify_wallet_credit
+                        user = await session.get(User,order.user_id)
+                        if order.status=='paid' and user:
+                            await notify_wallet_credit(bot,order,user)
+                        continue
                 await process_approved_order_background(oid, bot, admin_chat_id=actor)
             except Exception:
                 await finish(oid)

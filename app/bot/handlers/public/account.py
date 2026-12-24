@@ -141,7 +141,9 @@ async def wallet_amount(message: Message, state: FSMContext):
             card=(await session.execute(select(PaymentCard).where(PaymentCard.is_active == True).order_by(PaymentCard.server_id.is_(None).desc(), PaymentCard.id.desc()))).scalars().first()
     if not card:
         await state.clear(); await ui_message(message, 'برای شارژ کیف پول هنوز شماره کارت ثبت نشده است.', reply_markup=InlineKeyboardMarkup(inline_keyboard=[[back_button('menu:account')]])); return
-    await state.update_data(amount=amount, wallet_card_id=card.id, wallet_reviewer_id=int(card.reviewer_telegram_id or 0)); await state.set_state(WalletTopupFlow.receipt)
+    if not 0 < amount <= 10**10:
+        await message.answer('مبلغ شارژ معتبر نیست.'); return
+    await state.update_data(wallet_started=datetime.utcnow().isoformat(),amount=amount, wallet_card_id=card.id, wallet_reviewer_id=int(card.reviewer_telegram_id or 0)); await state.set_state(WalletTopupFlow.receipt)
     await ui_message(message, f'💳 لطفاً مبلغ {amount:,} تومان را به کارت زیر واریز کنید و عکس رسید را ارسال کنید:\n\nشماره کارت: {card.card_number}\nنام صاحب حساب: {card.owner_name}', reply_markup=InlineKeyboardMarkup(inline_keyboard=[[back_button('wallet:back_amount')]]))
 
 @router.message(WalletTopupFlow.receipt, F.photo)
@@ -150,7 +152,13 @@ async def wallet_receipt(message: Message, state: FSMContext):
     async with SessionLocal() as session:
         user=(await session.execute(select(User).where(User.telegram_id == message.from_user.id))).scalar_one()
         order=Order(user_id=user.id, amount_irt=int(data['amount']), pricing_meta={'panel_order_id':data['panel_wallet_order_id']} if data.get('panel_wallet_order_id') else {}, payment_method=f'wallet_topup:{data["wallet_type"]}', status='waiting_receipt', receipt_file_id=file_id, payment_card_id=int(data.get('wallet_card_id') or 0) or None, receipt_reviewer_telegram_id=int(data.get('wallet_reviewer_id') or 0) or None)
-        session.add(order); await session.commit(); oid=order.id
+        if data.get('wallet_started'):
+            order.created_at=datetime.fromisoformat(data['wallet_started'])
+        session.add(order); await session.flush()
+        if settings.receipts_enabled:
+            from app.receipts.matching import observe
+            await observe(session,order)
+        await session.commit(); oid=order.id
     kb=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='✅ تایید شارژ کیف پول', callback_data=f'wallet_topup:approve:{oid}')],[InlineKeyboardButton(text='❌ رد شارژ کیف پول', callback_data=f'wallet_topup:reject:{oid}')]])
     caption = (
         f'💳 رسید شارژ کیف پول #{oid}\n'
@@ -165,18 +173,65 @@ async def wallet_receipt(message: Message, state: FSMContext):
         f'لطفاً رسید را بررسی کنید و نتیجه را انتخاب کنید.'
     )
     targets = [int(data['wallet_reviewer_id'])] if int(data.get('wallet_reviewer_id') or 0) > 0 else list(settings.admin_ids)
+    async def deliver(aid):
+        sent=await message.bot.send_photo(aid, file_id, caption=caption, reply_markup=kb)
+        if settings.RECEIPTS_ENABLED:
+            from app.receipts.telegram_sync import remember
+            await remember(SessionLocal,message.bot,order,int(aid),sent)
     notified = False
     for aid in targets:
         try:
-            await message.bot.send_photo(aid, file_id, caption=caption, reply_markup=kb)
+            await deliver(aid)
             notified = True
         except Exception:
             pass
     if not notified and data.get('wallet_reviewer_id'):
         for aid in settings.admin_ids:
-            try: await message.bot.send_photo(aid, file_id, caption=caption, reply_markup=kb)
+            try: await deliver(aid)
             except Exception: pass
     await state.clear(); await ui_message(message, RECEIPT_RECEIVED_TEXT, reply_markup=receipt_received_keyboard())
+
+async def credit_wallet(session,order):
+    """Caller owns the order lock. Never credit a service purchase or a closed order."""
+    if (order.status not in ('waiting_receipt','processing') or not order.receipt_file_id
+            or not order.payment_method.startswith('wallet_topup:') or order.amount_irt<=0):
+        raise ValueError('Unexpected wallet payment')
+    user=await session.get(User, order.user_id,with_for_update=True)
+    t=order.payment_method.split(':')[-1]; field=wallet_field(t)
+    setattr(user, field, (getattr(user, field, 0) or 0) + order.amount_irt)
+    from app.services.reseller_management import profile,save_profile,GB
+    panel_id=(order.pricing_meta or {}).get('panel_order_id')
+    if panel_id:
+        from app.database.models import PasarGuardPanelOrder
+        panel=await session.get(PasarGuardPanelOrder,int(panel_id),with_for_update=True)
+        if not panel or panel.user_id!=order.user_id or panel.status not in ('approved','delivery_pending'):
+            raise ValueError('Wallet owner changed')
+        finance=await profile(session,f'panels:{user.id}',True)
+        if finance.get('billing_mode')=='volume':
+            rate=int(finance.get('volume_rate',0))
+            if rate<=0:raise ValueError('نرخ حجمی نماینده تنظیم نشده است.')
+            finance['available_bytes']=int(finance.get('available_bytes',0))+order.amount_irt*GB//rate
+            setattr(user,field,int(getattr(user,field,0))-order.amount_irt)
+            await save_profile(session,f'panels:{user.id}',finance)
+    from app.services.panel_wallet_alerts import rearm_wallet_alerts
+    await rearm_wallet_alerts(session,user)
+    from app.services.panel_wallet_recharge import enqueue_panel_recharge
+    await enqueue_panel_recharge(session,order)
+    order.status='paid'
+    if settings.RECEIPTS_ENABLED:
+        from app.receipts.matching import mark_confirmed
+        await mark_confirmed(session,order)
+    return user,panel_id
+
+
+async def notify_wallet_credit(bot,order,user):
+    from app.services.panel_wallet_recharge import process_panel_recharges
+    await process_panel_recharges(bot,order_id=order.id)
+    await notify_paid_order(bot,order.id,event='✅ رسید شارژ کیف پول تأیید شد')
+    meta=order.pricing_meta or {}
+    if not meta.get('panel_order_id') and not meta.get('miniapp_source'):
+        await bot.send_message(user.telegram_id,f'✅ شارژ کیف پول اصلی به مبلغ {order.amount_irt:,} تومان تایید شد.')
+
 
 @router.callback_query(F.data.startswith('wallet_topup:approve:'))
 async def wallet_topup_approve(callback: CallbackQuery):
@@ -186,27 +241,16 @@ async def wallet_topup_approve(callback: CallbackQuery):
         if not can_review_wallet_order(callback.from_user.id, order):
             await callback.answer('اجازه بررسی این رسید را ندارید.', show_alert=True); return
         if not order or order.status != 'waiting_receipt':
-            await mark_message_status(callback, '✅ رسید تایید شد.')
-            await callback.answer('قبلاً تایید شده است.', show_alert=False)
+            status={'paid':'✅ رسید تایید شد.','rejected':'❌ رسید رد شد.'}.get(order.status,'⏳ رسید در دست بررسی است.')
+            await mark_message_status(callback,status)
+            await callback.answer(status, show_alert=False)
             return
-        user=await session.get(User, order.user_id,with_for_update=True)
-        t=order.payment_method.split(':')[-1]; field=wallet_field(t)
-        setattr(user, field, (getattr(user, field, 0) or 0) + order.amount_irt)
-        from app.services.reseller_management import profile,save_profile,GB
-        panel_id=(order.pricing_meta or {}).get('panel_order_id')
-        if panel_id:
-            finance=await profile(session,f'panels:{user.id}',True)
-            if finance.get('billing_mode')=='volume':
-                rate=int(finance.get('volume_rate',0))
-                if rate<=0:raise ValueError('نرخ حجمی نماینده تنظیم نشده است.')
-                finance['available_bytes']=int(finance.get('available_bytes',0))+order.amount_irt*GB//rate
-                setattr(user,field,int(getattr(user,field,0))-order.amount_irt)
-                await save_profile(session,f'panels:{user.id}',finance)
-        from app.services.panel_wallet_alerts import rearm_wallet_alerts
-        await rearm_wallet_alerts(session,user)
-        from app.services.panel_wallet_recharge import enqueue_panel_recharge
-        await enqueue_panel_recharge(session,order)
-        order.status='paid'; await session.commit()
+        from app.receipts.matching import reserve_manual_reference
+        if not await reserve_manual_reference(session,order):
+            await callback.answer('شناسهٔ پیگیری قبلاً مصرف شده است.',show_alert=True)
+            return
+        user,panel_id=await credit_wallet(session,order)
+        await session.commit()
     from app.services.panel_wallet_recharge import process_panel_recharges
     await process_panel_recharges(callback.message.bot,order_id=oid)
     await notify_paid_order(callback.message.bot, oid, event='✅ رسید شارژ کیف پول تأیید شد')
@@ -270,7 +314,9 @@ async def wallet_topup_reject_reason(message: Message, state: FSMContext):
     chat_id = data.get('wallet_receipt_chat_id')
     message_id = data.get('wallet_receipt_message_id')
     async with SessionLocal() as session:
-        order = await session.get(Order, oid)
+        order = await session.get(Order, oid, with_for_update=True)
+        if not can_review_wallet_order(message.from_user.id,order):
+            await state.clear();return
         if not order:
             await state.clear(); await message.answer('❌ سفارش پیدا نشد.'); return
         user = await session.get(User, order.user_id)
@@ -286,6 +332,8 @@ async def wallet_topup_reject_reason(message: Message, state: FSMContext):
             except Exception: pass
             await message.answer('این رسید قبلاً رد شده است.')
             return
+        if order.status != 'waiting_receipt':
+            await state.clear();await message.answer('این سفارش دیگر قابل رد نیست.');return
         order.status = 'rejected'
         order.rejection_reason = reason
         order.rejected_by = message.from_user.id

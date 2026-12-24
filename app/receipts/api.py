@@ -25,7 +25,7 @@ from app.utils.jalali import fa_date
 from .imaging import get_receipt_image
 from .license_client import licensed_origin, require_active
 from .matching import FUTURE_GRACE, KEEP, conflict_safe_insert, direct_card, ingest_signal, lock_account, now_utc, reconcile, reused_receipt
-from .models import ReceiptAccount, ReceiptApproval, ReceiptAudit, ReceiptAutoPolicy, ReceiptCase, ReceiptCommand, ReceiptCredential, ReceiptEvent, ReceiptObservation, ReceiptPairing, ReceiptSignal, ReceiptVerifiedSignal
+from .models import LocalReceiptPolicy, ReceiptAccount, ReceiptApproval, ReceiptAudit, ReceiptAutoPolicy, ReceiptCase, ReceiptCommand, ReceiptCredential, ReceiptEvent, ReceiptObservation, ReceiptPairing, ReceiptSignal, ReceiptVerifiedSignal
 from .device_proof import pairing_lock, verify, record_nonce
 from .automatic import source_matches
 from .parse import normalize, utc_naive
@@ -165,9 +165,9 @@ def account_view(account, policy=None, scope=None):
     return {'card_id': account.card_id, 'suffix': account.suffix, 'package': account.source_package,
             'title': account.source_title, 'source_kind': policy.primary_kind if policy else 'bank_notification',
             'sms_package': policy.sms_package if policy else '', 'sms_title': policy.sms_title if policy else '',
-            'mode': 'manual' if settings.RECEIPTS_ENABLED and account.mode=='auto' else account.mode, 'paused': account.paused,
+            'mode': account.mode, 'paused': account.paused,
             'wait_seconds': account.wait_seconds, 'match_seconds': account.match_seconds, 'ceiling': account.ceiling,
-            'live_auto': False}
+            'live_auto': bool(policy and policy.enabled and policy.scope == scope and account.mode == 'auto' and not account.paused)}
 
 
 async def source_state(session, key, change=None):
@@ -191,7 +191,14 @@ async def source_state(session, key, change=None):
         if change.action == 'remove':
             await session.flush()
             await reconcile(session, account, now_utc())
-    return {**banks.profile(bank.bank_id),'sources':rows,'manual_only':True}
+    rule = await session.get(LocalReceiptPolicy,account.card_id)
+    policy = await session.get(ReceiptAutoPolicy,account.card_id)
+    live = bool(rule and policy and rule.credential_id == key.id and policy.enabled and
+                account.mode=='auto' and not account.paused and policy.configured_at == rule.configured_at)
+    return {**banks.profile(bank.bank_id),'sources':rows,'manual_only':not live,
+            'mode':account.mode if live or account.mode!='auto' else 'suggest',
+            'channel':rule.channel if rule else 'either','approved_sources':list(json.loads(rule.sources)) if live else [],
+            'match_seconds':account.match_seconds,'ceiling':account.ceiling}
 
 
 def receiver_digest(parent, card_id):
@@ -331,6 +338,7 @@ async def pair(body: Pair, request: Request, review_only: bool = False):
 
 
 class Signal(StrictBody):
+    destination_proof: str | None = Field(default=None,pattern=r'^[a-f0-9]{64}$')
     signing_cert: str = Field(default='',pattern=r'^(?:[a-f0-9]{64})?$')
     event_id: UUID
     kind: Literal['credit']
@@ -361,6 +369,9 @@ async def signals(body: Signal, request: Request, key=Depends(receiver_key)):
             raise HTTPException(401, 'اعتبارنامه لغو شده است.')
         card = await session.get(PaymentCard, key.card_id)
         policy = await session.get(ReceiptAutoPolicy, key.card_id)
+        if body.destination_proof and (not card or body.destination_proof != digest(
+                str(body.event_id) + ':' + re.sub(r'[ -]','',normalize(card.card_number)))):
+            raise HTTPException(422,'Destination mismatch')
         modern = body.source_kind is not None or body.source_title is not None
         trusted = bool(account and source_matches(account, policy, body.source_kind,
                                                   body.source_package, body.source_title))
@@ -384,6 +395,14 @@ async def signals(body: Signal, request: Request, key=Depends(receiver_key)):
             raise HTTPException(409, 'شناسه رویداد قبلاً با داده دیگری ثبت شده است.')
         # Legacy events remain usable for suggestions, never for live automatic
         # delivery. A replay cannot retroactively make an old event trusted.
+        if bank and policy and policy.enabled and policy.scope == request.state.receipt_scope:
+            rule = await session.get(LocalReceiptPolicy, account.card_id)
+            sid = banks.source_id(bank.bank_id, body.source_kind, body.source_package, body.source_title, body.signing_cert)
+            if (rule and rule.credential_id == current.id and rule.configured_at == policy.configured_at
+                    and sid in json.loads(rule.sources) and transaction_at >= policy.configured_at):
+                allowed = banks.eligible_sources(json.loads(record.data), bank.bank_id, rule.channel,
+                    int(instant.replace(tzinfo=timezone.utc).timestamp()))
+                trusted = allowed.get(sid) == json.loads(rule.sources)[sid]
         if trusted and fresh and body.reference:
             event = await session.get(ReceiptEvent, (key.id, str(body.event_id)))
             signal = await session.get(ReceiptSignal, event.signal_id)
@@ -427,6 +446,8 @@ def summary(order, item, case, command, approval_state=None, bank_id=None):
     else:
         status = item.state
     reason = 'case' if case and case.status == 'open' else item.reason
+    if order.status == 'paid' and (order.pricing_meta or {}).get('receipt_match_reason') == 'local_exact':
+        reason = 'local_exact'
     if approval_state == 'attention' and order.status != 'paid':
         reason = 'delivery_unknown'
     return {**bank_label(bank_id), 'id': order.id, 'amount': order.amount_irt, 'status': status, 'reason': reason,
@@ -571,6 +592,9 @@ async def approve(oid: int, body: ApprovalDecision, request: Request, key=Depend
         if await reused_receipt(session, order):
             raise HTTPException(409, 'همین رسید در سفارش دیگری ثبت شده است. بررسی دستی لازم است.',
                                 headers={'X-Receipt-Conflict': 'duplicate'})
+        from .matching import reserve_manual_reference
+        if not await reserve_manual_reference(session,order):
+            raise HTTPException(409,'Bank reference already consumed')
         changed = await session.execute(update(Order).where(
             Order.id == oid, Order.status == 'waiting_receipt', Order.amount_irt == body.amount,
             Order.receipt_file_id == order.receipt_file_id
@@ -687,7 +711,11 @@ async def update_account(card_id: int, body: AccountSettings, request: Request, 
         if not account:
             raise HTTPException(404)
         if settings.RECEIPTS_ENABLED and body.mode=='auto':
-            raise HTTPException(422,'Independent bank confirmation unavailable')
+            raise HTTPException(422,'Enable per-card automation only in the authenticated web panel')
+        if settings.RECEIPTS_ENABLED:
+            policy = await session.get(ReceiptAutoPolicy, card_id)
+            if policy:
+                policy.enabled = False
         for name, value in body.model_dump().items():
             setattr(account, name, value)
         await reconcile(session, account, now_utc())

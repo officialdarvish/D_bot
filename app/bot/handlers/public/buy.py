@@ -1729,6 +1729,10 @@ async def approve_order_cb(callback: CallbackQuery):
             await safe_callback_answer(callback, f'وضعیت سفارش: {order.status}', show_alert=True)
             return
 
+        from app.receipts.matching import reserve_manual_reference
+        if order.receipt_file_id and not await reserve_manual_reference(session,order):
+            await safe_callback_answer(callback,'شناسهٔ پیگیری قبلاً مصرف شده است.',show_alert=True)
+            return
         order.status = 'processing'
         meta = dict(order.pricing_meta or {})
         meta['receipt_processing_started_at'] = datetime.utcnow().isoformat()

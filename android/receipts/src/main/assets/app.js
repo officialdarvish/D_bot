@@ -26,6 +26,8 @@ const labels = {
   review: 'نیازمند بررسی', queued: 'در صف بررسی', processing: 'در حال خواندن رسید', delivering: 'در حال تحویل', rejected:'رد شد',
 };
 const reasons = {
+  local_exact: 'تحویل خودکار با تطبیق مبلغ، مقصد، زمان و شناسهٔ پیگیری در منبع انتخابی انجام شد.',
+  settling: 'در انتظار بررسی رویداد یا رسید تکراری.',
   live_evidence_required: 'منبع معتبر، شناسهٔ دقیق تراکنش یا شرایط تأیید خودکار کامل نیست؛ بررسی دستی لازم است.',
   reference_conflict: 'شناسه‌های پیگیری رسید و اعلان یکسان نیستند.',
   delivery_unknown: 'نتیجهٔ تحویل نامشخص است. پیش از هر اقدام، وضعیت سرویس را در پنل بررسی کنید.',
@@ -379,7 +381,7 @@ async function device(version){
     node('h2',null,identity),ltr('••••  '+(bankEnglish?account.suffix:faDigits(account.suffix)))),notice);
   if(!demo && (refreshed.warning||refreshed.syncNotice))box.append(message(bt('اعلان‌های ارسال‌نشده را بررسی کنید.','Check unsent notifications.')));
   if(!sourceEditor)box.append(list);
-  const safety=framed([icon('shield'),bt('بررسی دستی فعال است','Manual review is active')],'safe');
+  let policy=null;
   const more=node('div',{class:'stack tools'},node('p',{class:'muted mini'},bt('صف رمزگذاری‌شده: ','Encrypted queue: '),ltr(refreshed.queued)),
     accessPanel(true),permission,
     button(bt('ارسال مجدد و تازه‌سازی','Retry and refresh'),()=>action('retry')),
@@ -400,7 +402,7 @@ async function device(version){
     try{
       const data=await api('bankSources');
       if(!current())return;
-      rows=data.sources;online=true;notice.textContent=bt('اتصال پنل برقرار است','Panel connected');notice.className='sr';
+      rows=data.sources;policy=data;online=true;notice.textContent=bt('اتصال پنل برقرار است','Panel connected');notice.className='sr';
     }catch(e){if(!current())return;notice.textContent=sourceError(e);}
   }else notice.textContent='';
   const kindLabel=k=>k==='direct_sms'?bt('پیامک مستقیم','Direct SMS'):k==='bank_sms'?bt('اعلان برنامهٔ پیامک','SMS notification'):bt('اعلان موبایل‌بانک','Bank app');
@@ -425,7 +427,8 @@ async function device(version){
       if(window.confirm(bt('این منبع حذف شود؟','Remove this source?')))action('removeSource',{source_id:s.source_id});
     },'warn');
     remove.disabled=!online;
-    const label=sourceLabel(s);
+    const pinned=!expired&&policy?.mode==='auto'&&policy.approved_sources?.includes(s.source_id);
+    const label=sourceLabel(s)+(pinned?bt(' · خودکار',' · Auto'):'');
     const head=node('summary',{class:'source-row'},framed(icon(sms?'sms':'bank'),'glyph'),
       node('span',{class:'grow'},node('strong',null,label),node('bdi',{class:'muted mini',dir:'ltr'},sms?s.notification_title:s.app_package)),
       expired?node('strong',{class:'waiting'},bt('منقضی','Expired')):framed(icon('tick'),'check'),icon('down'));
@@ -437,6 +440,12 @@ async function device(version){
   }
   const add=button([icon('plus'),bt('افزودن منبع','Add source')],()=>{sourceEditor=true;render(true);},'primary');
   add.disabled=!online&&!demo;
+  const eligible=policy?.mode==='auto'&&rows.some(s=>s.valid_until*1000>Date.now()&&policy.approved_sources?.includes(s.source_id));
+  const summary=eligible ? bt('خودکار تا '+format(policy.ceiling)+' تومان · '+faDigits(policy.match_seconds)+' ثانیه',
+      'Auto up to '+policy.ceiling+' toman · '+policy.match_seconds+' s') :
+    policy?.mode==='manual'?bt('بررسی دستی','Manual review'):policy?bt('بدون تحویل خودکار','No automatic delivery'):
+    bt('وضعیت تأیید بررسی نشده','Approval status unavailable');
+  const safety=framed([icon('shield'),summary],'safe');
   if(!sourceEditor)box.insertBefore(safety,more.parentNode?more:null);
   if(!sourceEditor&&rows.length)box.insertBefore(add,more.parentNode?more:null);
   else box.insertBefore(panel,more.parentNode?more:null);
@@ -473,7 +482,7 @@ async function device(version){
       replace(panel,[node('h2',null,bt('نمونهٔ محلی','Local sample')),sourceInfo(s),
         node('p',null,s.reported?bt('گزارش‌شده • تأییدنشده','Reported • unverified'):bt('منبع جدید • تأییدنشده','New source • unverified')),
         node('p',null,s.amount_irt?format(s.amount_irt)+bt(' تومان · ',' toman · ')+s.time:bt('مبلغ یا مقصد قابل تطبیق نیست.','Amount or destination not matched.')),
-        node('p',null,s.complete?bt('اطلاعات برای بررسی دستی موجود است.','Details available for manual review.'):bt('نمونه ناقص است و تراکنش ارسال نمی‌شود.','Incomplete sample. No transaction will be sent.')),
+        node('p',null,s.complete?bt('نمونه کامل است. برای تأیید خودکار منبع را در وب انتخاب کنید.','Complete sample. Select this source in the web panel to enable automatic approval.'):bt('نمونه ناقص است و تراکنش ارسال نمی‌شود.','Incomplete sample. No transaction will be sent.')),
         node('label',null,verified,' ',bt('منبع و واریز واقعی را با گردش حساب تطبیق دادم.','I checked this source and deposit against the bank statement.')),save,cancel]);
     }catch(e){showSourceError(e);}
   }
@@ -926,12 +935,12 @@ async function settings(version) {
   const forms = result.items.map(account => {
     if (!demo && session.project === 'dlicence') {
       return node('section',{class:'card stack'},node('h2',null,'حساب ',ltr('••'+account.suffix)),
-        message('بانک را در پنل انتخاب و منبع را روی گوشی اعلان ثبت کنید. تأیید پرداخت دستی است.'));
+        message(account.mode==='auto'?'حالت خودکار در پنل انتخاب شده است. سقف '+format(account.ceiling)+' تومان، بازه '+faDigits(account.match_seconds)+' ثانیه.':'برای مدیریت منبع و روش تأیید، تنظیمات رسید در پنل D Licence را باز کنید.'));
     }
     const definitions = [
       ['manual','دستی','بررسی همه رسیدها به‌صورت دستی'],
       ['suggest','پیشنهاد تطبیق','نتیجه برای بررسی نمایش داده می‌شود.'],
-      ['auto','خودکار (غیرفعال)','منبع مستقل تأیید بانکی متصل نیست.']
+      ['auto','تأیید و تحویل خودکار','فعال‌سازی فقط در وب‌پنل با تأیید ریسک و کارت اختصاصی.']
     ];
     const modes = node('fieldset',null,node('legend',{class:'sr'},'روش تطبیق حساب'),
       definitions.map(([mode,label,help]) => {
@@ -949,7 +958,10 @@ async function settings(version) {
     const pause = node('input',{type:'checkbox'}); pause.checked = account.paused;
     [wait,range,ceiling,pause].forEach(input => {input.disabled = !result.editable;});
     const save = node('button',{type:'submit',class:'primary'},'ذخیره تنظیمات حساب');
-    save.disabled = !result.editable;
+    const canSave=()=>{save.disabled=!result.editable||(modes.querySelector('input:checked')?.value==='auto'&&!pause.checked);};
+    modes.addEventListener('change',canSave);
+    pause.addEventListener('change',canSave);
+    canSave();
     const note = node('p',{role:'status',class:'muted mini'});
     const form = node('form',{class:'stack'},modes,
       node('div',{class:'card stack'},field('مهلت انتظار اعلان (دقیقه)',wait),field('بازهٔ تطبیق زمان (ثانیه)',range),
@@ -957,10 +969,12 @@ async function settings(version) {
       save,note);
     form.addEventListener('submit', async e => {
       e.preventDefault(); save.disabled = true;
-      const mode = modes.querySelector('input:checked').value;
+      const chosen=modes.querySelector('input:checked').value;
+      const mode=chosen==='auto'&&pause.checked?'suggest':chosen;
       try {
         await api('settings',{id:account.card_id,settings:{mode, paused:pause.checked, wait_seconds:Math.round(Number(wait.value)*60),
           match_seconds:Number(range.value),ceiling:Number(ceiling.value)}});
+        if(chosen==='auto') {await render(true);return;}
         note.textContent = 'تنظیمات ثبت شد.';
       } catch (error) { note.textContent = error.message; }
       finally { save.disabled = false; }
@@ -971,7 +985,7 @@ async function settings(version) {
     framed([sourcePicker(result,version),
       demo?node('p',{class:'mini muted'},'در پیش‌نمایش، اطلاعات فقط روی همین صفحه تغییر می‌کند.'):null],'card stack'),
     accessPanel(false),
-    framed([icon('shield'),'بررسی دستی فعال است'],'safe'),
+    framed([icon('shield'),result.items.some(a=>a.mode==='auto'&&!a.paused)?'حالت خودکار برای بعضی کارت‌ها انتخاب شده است.':'تحویل خودکار غیرفعال است.'],'safe'),
     node('h2',null,'تنظیمات تطبیق'),forms.length?forms:framed('حساب قابل مشاهده‌ای تعریف نشده است.','card muted'),
     !demo?button([icon('plus'),session.review_only?'افزودن اتصال مدیر':'افزودن پنل یا دستگاه دیگر'],addProject,'text-btn'):null,
     session.preview?button('بازنشانی پیش‌نمایش',()=>location.reload()):button(demo?'خروج از نمایش نمونه':'قطع اتصال این دستگاه',()=>{

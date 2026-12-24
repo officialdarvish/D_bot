@@ -28,9 +28,10 @@ async def sync_pending_orders(instant):
         ).where(
             ReceiptObservation.order_id.is_(None), Order.status == 'waiting_receipt',
             Order.receipt_file_id.is_not(None), Order.receipt_file_id != '', Order.created_at >= instant - KEEP,
-            Order.plan_id.is_not(None), Order.amount_irt > 0, PaymentCard.is_active.is_(True),
-            or_(mode == 'card', and_(or_(mode.is_(None), mode == ''),
-                or_(Order.payment_method.like('card:%'), Order.payment_method.like('renew:%')))),
+            Order.amount_irt > 0, PaymentCard.is_active.is_(True),
+            or_(and_(Order.payment_method == 'wallet_topup:all', Order.plan_id.is_(None)),
+                and_(Order.plan_id.is_not(None), or_(mode == 'card', and_(or_(mode.is_(None), mode == ''),
+                    or_(Order.payment_method.like('card:%'), Order.payment_method.like('renew:%')))))),
         ).order_by(Order.id).limit(100))
         for order in pending:
             # There is no upload timestamp for older Telegram-origin receipts.
@@ -83,7 +84,9 @@ async def tick():
                 item = await session.get(ReceiptObservation, order_id)
                 order = await session.get(Order, order_id)
                 if item and order and not item.analyzed and order.receipt_file_id == file_id:
-                    record_extraction(item, extracted)
+                    target = await session.get(PaymentCard, card_id)
+                    if target:
+                        record_extraction(item, extracted.for_card(target.card_number))
 
     for card_id in accounts:
         scope = scope_for(await license_status()) if settings.RECEIPTS_ENABLED else None

@@ -1196,3 +1196,133 @@ async def test_ocr_and_device_source_exact_match_no_delivery_or_reuse(lab,monkey
     await seed(sessions,ident=1043,extracted=fields)
     async with sessions() as s:
         assert (await s.get(ReceiptObservation,1042)).reason=='ambiguous'
+
+
+@pytest.mark.parametrize('flow', ['sms','renew','wallet','pause','wrong','dupe','revoke','late','channel','pause_all','conflict','ceiling','unlicensed','dispatch'])
+async def test_local_owner_policy(lab,monkeypatch,flow):
+    from app.receipts import panel, approval, automatic, license_client
+    from fastapi import FastAPI
+    client,sessions=lab
+    await enable_live_access(sessions,monkeypatch)
+    clock=[PAID-timedelta(minutes=4)]
+    for module in (routes,panel,automatic,approval):
+        monkeypatch.setattr(module,'now_utc',lambda:clock[0])
+    monkeypatch.setattr(routes.banks,'time',SimpleNamespace(
+        time=lambda:int(clock[0].replace(tzinfo=timezone.utc).timestamp())))
+    monkeypatch.setattr(license_client,'status',AsyncMock(return_value=LIVE))
+    for module in (panel,approval):
+        monkeypatch.setattr(module,'SessionLocal',sessions)
+    app=FastAPI()
+    app.include_router(panel.router)
+    app.dependency_overrides[panel._auth_user]=lambda:'owner'
+    async with sessions.begin() as s:
+        s.add(routes.ReceiptBankProfile(card_id=1,bank_id='saman',destination=routes.digest('9999999999994821')))
+    sources=[('bank_sms','android.telephony.sms','09999987641',''),
+             ('bank_notification','com.samanpr.blu','بلو','b'*64)]
+    for kind,pkg,title,cert in sources:
+        change=dict(action='add',bank_id='saman',source_kind=kind,app_package=pkg,
+                    notification_title=title,signing_cert=cert,confirmed=True,registry_version=1,sample_complete=True)
+        result=await client.post('/bank-sources',headers=auth(DEVICE),json=change)
+        assert result.status_code==200
+    ids=[row['source_id'] for row in result.json()['sources']]
+    base='/admin/api/v2/receipt-app/'
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url='https://receipts.test') as web:
+        form=dict(card_id=1,channel='either',selected=','.join(ids),exclusive_card=True,enabled=True,
+                  mode='auto',paused=False,ceiling=500000,match_seconds=60,wait_seconds=1800)
+        if flow=='ceiling':
+            form.update(ceiling=384999)
+        if flow=='channel':
+            form.update(channel='bank_notification',selected=ids[1])
+        assert (await web.post(base+'policy',data=form)).status_code==422
+        assert (await web.post(base+'policy',data=form|dict(risk=True,exclusive_card=False))).status_code==422
+        saved=await web.post(base+'policy',data=form|dict(risk=True))
+        assert saved.status_code==200,saved.text
+        clock[0]=PAID+timedelta(seconds=10)
+        fields=Extracted(385000,'4821',PAID,'a'*64)
+        method='renew:1' if flow=='renew' else 'card:fixture'
+        if flow!='sms':
+            await seed(sessions,extracted=fields,method=method)
+        if flow=='dupe':
+            await seed(sessions,ident=1043,extracted=fields)
+        if flow=='wallet':
+            async with sessions.begin() as s:
+                order=await s.get(Order,1042)
+                order.plan_id=None
+                order.payment_method='wallet_topup:all'
+        if flow=='late':
+            clock[0]+=timedelta(minutes=17)
+        for idx in ([0,1] if flow in ('wallet','conflict') else [int(flow=='renew')]):
+            kind,pkg,title,cert=sources[idx]
+            event=notice(source_package=pkg,source_kind=kind,source_title=title,
+                         signing_cert=cert,reference=fields.reference,amount_irt=385001 if flow=='wrong' or (flow=='conflict' and idx) else 385000)
+            assert (await client.post('/signals',headers=auth(DEVICE),
+                json=event|dict(destination_proof='0'*64))).status_code==422
+            event['destination_proof']=routes.digest(event['event_id']+':9999999999994821')
+            for _ in range(2):
+                response=await client.post('/signals',headers=auth(DEVICE),json=event)
+                assert response.status_code==200
+        if flow=='sms':
+            await seed(sessions,extracted=fields)
+        for delay in [1,40]:
+            clock[0]+=timedelta(seconds=delay)
+            async with sessions.begin() as s:
+                account=await lock_account(s,1)
+                await reconcile(s,account,clock[0])
+                await automatic.enqueue_live(s,account,scope_for(LIVE))
+                await s.flush()
+                if delay==1:
+                    assert not await s.get(routes.ReceiptApproval,1042)
+        if flow=='pause_all':
+            assert (await web.post(base+'pause-all')).status_code==200
+        if flow=='pause':
+            assert (await web.post(base+'pause',data={'card_id':1})).status_code==200
+        if flow=='revoke':
+            assert (await client.post('/bank-sources',headers=auth(DEVICE),
+                json=dict(action='remove',source_id=ids[0],bank_id='saman'))).status_code==200
+    if flow=='dispatch':
+        from contextlib import asynccontextmanager
+        from app.api import miniapp
+        from app.bot.handlers.public import buy
+        bot=object()
+        @asynccontextmanager
+        async def connected():
+            yield bot
+        async def complete(oid,calling_bot,*,admin_chat_id):
+            async with sessions.begin() as s:
+                order=await s.get(Order,oid)
+                assert order.pricing_meta['receipt_match_reason']=='local_exact'
+                order.status='paid'
+        deliver=AsyncMock(side_effect=complete)
+        monkeypatch.setattr(approval,'license_status',AsyncMock(return_value=LIVE))
+        monkeypatch.setattr(miniapp,'telegram_bot',connected)
+        monkeypatch.setattr(buy,'process_approved_order_background',deliver)
+        await asyncio.gather(approval.dispatch(),approval.dispatch())
+        await approval.dispatch()
+        deliver.assert_awaited_once_with(1042,bot,admin_chat_id=99)
+        result=await client.get('/orders/1042',headers=auth(OWNER))
+        assert result.json()['reason']=='local_exact'
+        return
+    accepted=flow in ('sms','renew','wallet')
+    async with sessions() as s:
+        obs=await s.get(ReceiptObservation,1042)
+        if accepted or flow in ('pause','revoke','pause_all','unlicensed'):
+            assert await s.get(routes.ReceiptApproval,1042),(obs.state,obs.reason)
+    scope='other' if flow=='unlicensed' else scope_for(LIVE)
+    assert await approval.claim(1042,scope)==(99 if accepted else None)
+    assert await approval.claim(1042,scope_for(LIVE)) is None
+    async with sessions() as s:
+        if flow=='wallet':
+            assert (await s.get(User,1)).wallet_balance==385000
+            assert (await s.get(Order,1042)).status=='paid'
+            assert await s.scalar(select(func.count()).select_from(ReceiptSignal))==1
+        if not accepted:
+            assert (await s.get(Order,1042)).status=='waiting_receipt'
+
+
+def test_receipt_destination_and_negative_status():
+    text='385000 toman\ndestination: 9999999999994821\n2026-12-14 10:02\ntracking: 00123456'
+    item=extract_receipt(text,'Asia/Tehran')
+    assert item.for_card('9999-9999-9999-4821').reference
+    assert not item.for_card('1111111111114821').reference
+    for extra in ['OTP','pending','rejected','برداشت','رمز پویا','برگشت خورد','ناموفق']:
+        assert not extract_receipt(text+'\n'+extra,'Asia/Tehran').reference

@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "version": "1.5.0",
-  "build": 29,
+  "build": 30,
   "channel": "main",
   "notes": {
-    "fa": "نمایش نام بلو بانک برای فرستندهٔ دقیق 09999987641 در منابع پیامکی سامان. تأیید منبع همچنان لازم است.",
-    "en": "Label exact Saman SMS sender 09999987641 as Blu Bank. Source confirmation is still required."
+    "fa": "تأیید اختیاری هر کارت با پیامک یا اعلان، کنترل سقف و توقف فوری، تطبیق شارژ کیف پول و رسیدها.",
+    "en": "Opt-in per-card SMS or notification matching, limits, emergency pause and wallet receipt support."
   }
 }

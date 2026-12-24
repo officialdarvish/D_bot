@@ -1,4 +1,4 @@
-"""Receipts observe existing orders. Commands in this build are simulations."""
+"""Receipts observe existing orders. Live approval and simulation use separate controls."""
 
 from datetime import datetime
 from sqlalchemy import BigInteger, Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
@@ -196,3 +196,15 @@ class ReceiptReviewMessage(Base):
     shown: Mapped[str] = mapped_column(String(32))
     due: Mapped[datetime] = mapped_column(DateTime, index=True)
     attempts: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class LocalReceiptPolicy(Base):
+    """Explicit, versioned web consent. Legacy auto flags cannot create it."""
+    __tablename__ = 'receipt_local_opt_in_v1'
+    card_id: Mapped[int] = mapped_column(ForeignKey('receipt_lab_accounts.card_id', ondelete='CASCADE'), primary_key=True)
+    actor: Mapped[int] = mapped_column(BigInteger)
+    credential_id: Mapped[int] = mapped_column(Integer)
+    channel: Mapped[str] = mapped_column(String(24))
+    sources: Mapped[str] = mapped_column(Text)
+    destination: Mapped[str] = mapped_column(String(64))
+    configured_at: Mapped[datetime] = mapped_column(DateTime)

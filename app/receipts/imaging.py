@@ -66,7 +66,7 @@ async def recognize(payload, zone):
             if conflict:
                 checked = await asyncio.to_thread(standalone_fields, payload, text, zone, verify_layout=True)
                 if checked and checked.amount and checked.suffix and checked == fallback:
-                    return replace(checked, reference=fields.reference)
+                    return replace(checked, reference=fields.reference, destination_digest=fields.destination_digest or checked.destination_digest)
 
             def consensus(first, second):
                 if first is None:

@@ -86,3 +86,25 @@ def bank_confirms_transaction(*args):
     # No independent settlement adapter is provisioned. Neither SMS nor an APK
     # attestation is an independent transaction, even for an exclusive card.
     return False
+
+
+def eligible_sources(rows, bank_id, channel, instant):
+    """Eligible for owner selection, never an assertion of settlement."""
+    eligible = {}
+    for row in rows:
+        kind, package = row['source_kind'], row['app_package']
+        if (row['bank_id'] != bank_id or row['registry_version'] != VERSION
+                or row['approval_status'] != 'manual_only' or not row.get('sample_complete')
+                or not row['reviewed_at'] <= instant < row['valid_until']
+                or channel not in ('either', kind)):
+            continue
+        direct = package == 'android.telephony.sms'
+        if direct:
+            if kind != 'bank_sms' or row['signing_cert']:
+                continue
+        elif not re.fullmatch('[a-f0-9]{64}', row['signing_cert']):
+            continue
+        sid = source_id(bank_id, kind, package, row['notification_title'], row['signing_cert'])
+        if sid == row['source_id']:
+            eligible[sid] = row['reviewed_at']
+    return eligible

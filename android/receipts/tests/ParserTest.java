@@ -12,6 +12,14 @@ public final class ParserTest {
         String body = "واریز موفق\n۳٬۸۵۰٬۰۰۰ ریال\nکارت مقصد: ۹۹۹۹-۹۹۹۹-۹۹۹۹-۴۸۲۱\n۱۴۰۵/۰۹/۲۳ ۱۰:۰۲\nکد پیگیری: ۱۲۳۴۵۶";
         JSONObject data = parse(body);
         assert data != null && data.getLong("amount_irt") == 385000;
+        assert data.getString("destination_proof").matches("[a-f0-9]{64}");
+        assert !data.toString().contains("9999999999994821");
+        assert !parse(body.replace("۹۹۹۹-۹۹۹۹-۹۹۹۹-","")).has("destination_proof");
+        JSONObject sms = BankParser.event("saman","android.telephony.sms",body,"4821",ZoneId.of("Asia/Tehran"));
+        JSONObject app = BankParser.event("saman","com.samanpr.blu",body,"4821",ZoneId.of("Asia/Tehran"));
+        assert sms.getString("reference").equals(app.getString("reference"));
+        assert !sms.getString("event_id").equals(app.getString("event_id"));
+        assert parse(body.replace("واریز موفق","واریز انجام نشد"))==null;
         assert data.getString("transaction_at").equals("2026-12-14T06:32:00Z");
         assert data.getString("suffix").equals("4821") && data.getString("reference").length() == 64;
         assert parse(body.replace("کد پیگیری", "شناسه رهگیری")).getString("reference").equals(data.getString("reference"));

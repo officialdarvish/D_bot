@@ -2,7 +2,7 @@
 
 import hashlib
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -25,6 +25,13 @@ class Extracted:
     suffix: str | None
     transaction_at: datetime | None
     reference: str | None
+    destination_digest: str | None = field(default=None, compare=False, repr=False)
+
+    def for_card(self, card: str):
+        digits = re.sub(r'[ -]', '', normalize(card))
+        if self.destination_digest and self.destination_digest != hashlib.sha256(digits.encode()).hexdigest():
+            return Extracted(None, None, None, None)
+        return self
 
 
 def normalize(text: str) -> str:
@@ -75,6 +82,9 @@ def _unique(values):
 
 def extract_receipt(text: str, zone: str) -> Extracted:
     text = normalize(text)
+    if re.search(r'ناموفق|لغو|برگشت|عودت|رمز|در انتظار|در حال بررسی|انجام نشد|برداشت|رد شد|تراکنش آزمایشی|'
+                 r'failed|rejected|cancelled|reversed|refund|pending|otp|passcode|(?:^|\s)[−–-]\s*[0-9]', text, re.I):
+        return Extracted(None, None, None, None)
     amounts = set()
     candidates = MONEY_AFTER.findall(text) + [(number, unit) for unit, number in MONEY_BEFORE.findall(text)]
     for number, unit in candidates:
@@ -89,13 +99,18 @@ def extract_receipt(text: str, zone: str) -> Extracted:
         if 0 < value <= 10**13:
             amounts.add(value)
     suffixes = []
+    destinations = set()
     for match in CARD.findall(text):
         number = re.sub(r'[^0-9]', '', match)
         if len(number) in (4, 16):
             suffixes.append(number[-4:])
+            if len(number) == 16:
+                destinations.add(hashlib.sha256(number.encode()).hexdigest())
+    if len(destinations) > 1 or len(re.findall(r'مقصد|destination', text, re.I)) > 1:
+        return Extracted(_unique(amounts), None, transaction_time(text, zone), None)
     references = set(REFERENCE.findall(text))
     if len(references) > 1 or any(not ref.strip('0') for ref in references):
         return Extracted(None, None, None, None)
     reference = _unique(references)
     return Extracted(_unique(amounts), _unique(suffixes), transaction_time(text, zone),
-                     hashlib.sha256(reference.encode()).hexdigest() if reference else None)
+                     hashlib.sha256(reference.encode()).hexdigest() if reference else None, _unique(destinations))

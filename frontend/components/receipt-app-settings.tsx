@@ -8,11 +8,25 @@ import {fetchJson, submitForm} from '@/lib/api';
 import {useUiLanguage} from '@/lib/ui-language';
 
 const apiPath = '/admin/api/v2/receipt-app';
+const paymentLabels:Record<string,[string,string]> = {
+  local_exact:['تطبیق دقیق منبع انتخابی','Exact match from selected source'],settling:['کنترل تکرار','Checking duplicates'],
+  ceiling:['بالاتر از سقف','Over limit'],deadline:['پایان مهلت','Timed out'],late:['اعلان دیرهنگام','Late event'],
+  unreadable_or_conflict:['رسید ناقص یا نامنطبق','Incomplete or conflicting receipt'],reference_conflict:['مغایرت شناسه','Reference mismatch'],
+  no_signal:['در انتظار واریز منطبق','Awaiting matching credit'],ambiguous:['تطبیق غیریکتا','Ambiguous match'],
+  exact_match:['پیشنهاد تطبیق','Suggested match'],replaced:['تصویر تغییر کرده','Receipt replaced'],
+  live_evidence_required:['شرایط تحویل خودکار کامل نیست','Insufficient evidence for auto approval'],
+  waiting_receipt:['در انتظار رسید یا بررسی','Waiting for receipt or review'],paid:['پرداخت شده','Paid'],
+  processing:['در حال پردازش','Processing'],rejected:['رد شده','Rejected'],failed:['ناموفق','Failed'],
+  manual:['بررسی دستی','Manual review'],ocr:['خواندن رسید','Reading receipt'],match:['تطبیق','Match'],
+  existing_order:['وضعیت ثبت‌شدهٔ سفارش','Existing decision'],case:['پروندهٔ باز','Open case'],
+  ocr_timeout:['پایان مهلت خواندن رسید','OCR timed out'],cancelled:['لغو شده','Cancelled']
+};
 type Role = 'review' | 'device';
 type BankSource={reviewed_at:number;sample_complete:boolean;device:number;source_id:string;source_kind:string;app_package:string;notification_title:string;valid_until:number;signing_cert:string};
 type BankCard = {id:number;bank_id?:string;sources?:BankSource[]; name:string; suffix:string; package:string; title:string; configured:boolean;
   primary_kind:'bank_notification'|'bank_sms'; sms_package:string; sms_title:string;
   mode:'manual'|'suggest'|'auto'; paused:boolean; match_seconds:number; wait_seconds:number;
+  recent?:{id:number;status:string;reason:string}[];channel?:string;approved_sources?:string[];
   ceiling:number; auto_enabled:boolean; exclusive_card:boolean};
 type License = {state:string; days_left?:number | null; id?:string};
 type Config = {
@@ -33,7 +47,10 @@ export function ReceiptAppSettings({onClose, onAuthRequired}: {onClose:() => voi
   const [smsPackage,setSmsPackage] = useState('');
   const [smsTitle,setSmsTitle] = useState('');
   const [mode,setMode] = useState<'manual'|'suggest'|'auto'>('suggest');
-  const [paused,setPaused] = useState(true);
+  const [channel,setChannel]=useState('either');
+  const [selected,setSelected]=useState<string[]>([]);
+  const [risk,setRisk]=useState(false);
+  const [exclusive,setExclusive]=useState(false);
   const [matchSeconds,setMatchSeconds] = useState(60);
   const [waitSeconds,setWaitSeconds] = useState(1800);
   const [ceiling,setCeiling] = useState(0);
@@ -78,10 +95,22 @@ export function ReceiptAppSettings({onClose, onAuthRequired}: {onClose:() => voi
     setPrimaryKind(card?.primary_kind || 'bank_notification');
     setSmsPackage(card?.sms_package || '');
     setSmsTitle(card?.sms_title || '');
-    setMode(card?.mode==='auto' ? 'manual' : card?.mode || 'suggest'); setPaused(card?.paused ?? true);
+    setMode(card?.auto_enabled?'auto':card?.mode==='manual'?'manual':'suggest');
+    setChannel(card?.channel||'either');setSelected(card?.approved_sources||[]);setRisk(false);setExclusive(false);
 
     setMatchSeconds(card?.match_seconds ?? 60); setWaitSeconds(card?.wait_seconds ?? 1800);
     setCeiling(card?.ceiling ?? 0);
+  }
+
+  async function stopAuto(all=false) {
+    setBusy(true);setError('');setNotice('');
+    try {
+      if(all) await submitForm(apiPath+'/pause-all',{});
+      else await submitForm(apiPath+'/pause',{card_id:Number(cardId)});
+      setMode('suggest');setRisk(false);setExclusive(false);
+      setNotice(fa?'تأیید خودکار متوقف شد.':'Automatic approval paused.');
+      setConfig(await fetchJson<Config>(apiPath));
+    }catch(error){fail(error);}finally{setBusy(false);}
   }
 
   async function savePolicy(event:FormEvent<HTMLFormElement>) {
@@ -92,7 +121,8 @@ export function ReceiptAppSettings({onClose, onAuthRequired}: {onClose:() => voi
         card_id:Number(cardId), primary_kind:primaryKind,
         sms_package:primaryKind === 'bank_sms' ? '' : smsPackage,
         sms_title:primaryKind === 'bank_sms' ? '' : smsTitle,
-        enabled:false, exclusive_card:false, mode, paused,
+        enabled:mode==='auto', exclusive_card:mode==='auto'&&exclusive, mode, paused:mode!=='auto',
+        risk,channel,selected:selected.join(','),
         match_seconds:matchSeconds, wait_seconds:waitSeconds, ceiling,
       });
       const updated = await fetchJson<Config>(apiPath);
@@ -236,6 +266,8 @@ export function ReceiptAppSettings({onClose, onAuthRequired}: {onClose:() => voi
           </button>
         </form>}
       </div>}
+      {config?.enabled && !licensed && <button className="btn danger" type="button" disabled={busy} onClick={()=>void stopAuto(true)}>
+        {fa?'توقف فوری تأیید خودکار همهٔ کارت‌ها':'Pause automatic approval on all cards'}</button>}
       {config?.enabled && licensed && <>
         <form className="form-grid" onSubmit={generate}>
           <label className="form-field">{fa ? 'نقش گوشی' : 'Device role'}
@@ -267,9 +299,15 @@ export function ReceiptAppSettings({onClose, onAuthRequired}: {onClose:() => voi
           <p>{config.devices.some(d=>d.role==='device' && String(d.card_id)===cardId)
             ?(fa?'دسترسی دستگاه ثبت شده است. وضعیت آنلاین را در گوشی بررسی کنید.':'Device paired. Check online status on the phone.')
             :(fa?'گوشی اعلان متصل نیست.':'No notification phone paired.')}</p>
-          <p>{fa?'فقط بررسی دستی. هر عنوان جدید باید روی گوشی تأیید شود.':'Manual review only. Confirm each new title on the phone.'}</p>
+          <button type="button" className="btn danger" disabled={busy} onClick={()=>void stopAuto()}>{fa?'توقف فوری تأیید خودکار':'Stop automatic approvals'}</button>
+          <p>{fa?'هر منبع را با یک واریز واقعی روی دستگاه ثبت کنید. برای حالت خودکار، منابع مجاز را جداگانه انتخاب کنید.':'Enroll each source with a real deposit and explicitly select sources for automatic approval.'}</p>
           {(config.cards.find(c=>String(c.id)===cardId)?.sources||[]).map(row=>
             <div className="kv" key={row.device+row.source_id}>
+              {mode==='auto'&&<input type="checkbox" aria-label={row.notification_title}
+                disabled={!row.sample_complete || row.valid_until*1000<=Date.now() || (channel!=='either'&&row.source_kind!==channel) ||
+                  (!row.signing_cert && row.app_package!=='android.telephony.sms')}
+                checked={selected.includes(row.source_id)}
+                onChange={e=>setSelected(e.target.checked?[...selected,row.source_id]:selected.filter(id=>id!==row.source_id))}/>}
               <span><strong>{row.source_kind==='bank_sms' && row.notification_title==='09999987641' &&
                 config.cards.find(c=>String(c.id)===cardId)?.bank_id==='saman' && (fa?'بلو بانک · ':'Blu Bank · ')}<bdi>{row.notification_title}</bdi></strong> · {row.source_kind==='bank_sms'?(fa?'پیامک':'SMS'):(fa?'اعلان بانک':'Bank app')}
                 <br/><bdi dir="ltr">{row.app_package}</bdi> · {row.valid_until*1000>Date.now()?(fa?'معتبر تا':'Until'):(fa?'منقضی':'Expired')} {new Date(row.valid_until*1000).toLocaleDateString(fa?'fa-IR':'en-GB')}
@@ -281,19 +319,30 @@ export function ReceiptAppSettings({onClose, onAuthRequired}: {onClose:() => voi
           <label className="form-field">{fa ? 'حالت تطبیق' : 'Matching mode'}
             <select value={mode} onChange={event=>setMode(event.target.value as typeof mode)}>
               <option value="manual">{fa ? 'دستی' : 'Manual'}</option><option value="suggest">{fa ? 'پیشنهاد' : 'Suggest'}</option>
+              <option value="auto">{fa?'تأیید و تحویل خودکار':'Automatic approval and delivery'}</option>
             </select>
           </label>
+          {mode==='auto'&&<>
+            <label>{fa?'منبع مجاز':'Allowed channel'}<select value={channel} onChange={e=>{setChannel(e.target.value);setSelected([]);setRisk(false);}}>
+              <option value="either">{fa?'هر یک به‌تنهایی':'Either one'}</option><option value="bank_sms">SMS</option>
+              <option value="bank_notification">{fa?'اعلان بانک':'Bank app'}</option></select></label>
+            <label><input type="checkbox" required checked={exclusive} onChange={e=>setExclusive(e.target.checked)}/>{fa?'این کارت فقط برای همین نصب استفاده می‌شود.':'This card is exclusive to this installation.'}</label>
+            <label><input type="checkbox" required checked={risk} onChange={e=>setRisk(e.target.checked)}/>{fa?'پیامک، اعلان و عکس قابل جعل‌اند. خطر تحویل بدون استعلام بانک را می‌پذیرم.':'SMS, notifications and photos can be forged. I accept delivery without bank verification.'}</label>
+          </>}
           <label className="form-field">{fa ? 'سقف مبلغ (تومان)' : 'Approval ceiling (toman)'}
-            <input type="number" min={0} max={10000000000000} value={ceiling} onChange={e=>setCeiling(Number(e.target.value))} required/>
+            <input type="number" min={mode==='auto'?1:0} max={10000000000000} value={ceiling} onChange={e=>setCeiling(Number(e.target.value))} required/>
           </label>
           <label className="form-field">{fa ? 'بازه تطبیق (ثانیه)' : 'Match window (seconds)'}
-            <input type="number" min={0} max={600} value={matchSeconds} onChange={e=>setMatchSeconds(Number(e.target.value))} required/>
+            <input type="number" min={mode==='auto'?1:0} max={mode==='auto'?300:600} value={matchSeconds} onChange={e=>setMatchSeconds(Number(e.target.value))} required/>
           </label>
           <label className="form-field">{fa ? 'مهلت انتظار (ثانیه)' : 'Wait window (seconds)'}
             <input type="number" min={60} max={86400} value={waitSeconds} onChange={e=>setWaitSeconds(Number(e.target.value))} required/>
           </label>
-          <label><input type="checkbox" checked={paused} onChange={e=>setPaused(e.target.checked)}/> {fa ? 'توقف فوری تطبیق خودکار' : 'Pause automatic matching'}</label>
-          <button type="submit" className="btn primary" disabled={busy}>{fa ? 'ذخیره تنظیمات تطبیق' : 'Save matching policy'}</button>
+          {mode==='auto'&&!selected.length&&<p>{fa?'حداقل یک منبع کامل را در بالا انتخاب کنید.':'Select at least one complete source above.'}</p>}
+          <details><summary>{fa?'علت و وضعیت رسیدهای اخیر':'Recent receipt outcomes'}</summary>
+            {config.cards.find(c=>String(c.id)===cardId)?.recent?.map(x=><p key={x.id}>#{x.id} · {paymentLabels[x.status]?.[fa?0:1]||x.status} · {paymentLabels[x.reason]?.[fa?0:1]||x.reason}</p>)}
+          </details>
+          <button type="submit" className="btn primary" disabled={busy||(mode==='auto'&&!selected.length)}>{fa ? 'ذخیره تنظیمات تطبیق' : 'Save matching policy'}</button>
         </form>}
         {token && <div className="form-grid">
           <label className="form-field">{fa ? 'لینک خصوصی یک‌بارمصرف را تا ۱۰ دقیقه در «تنظیمات ← لینک لایسنس» اپ وارد کنید.' : 'Paste this link in the app within 10 minutes.'}

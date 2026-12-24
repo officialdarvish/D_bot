@@ -128,6 +128,10 @@ final class BankSetup {
             found=row;
         }
         if(found==null) return null;
+        if(!DIRECT.equals(pkg)) {
+            String sms=Telephony.Sms.getDefaultSmsPackage(ctx);
+            if ("bank_sms".equals(found.getString("source_kind")) != pkg.equals(sms)) return null;
+        }
         JSONObject event=BankParser.event(account.getString("bank_id"),pkg,body,account.getString("suffix"),
                 ZoneId.of(session.getString("timezone")));
         return event==null ? null : event.put("source_kind",found.getString("source_kind")).put("source_title",title)

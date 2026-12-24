@@ -165,14 +165,17 @@ async def notify_receipt(bot,typ,target,user,title,amount,file_id,reviewer=None,
     for tid in targets:
         try:
             if tid==uploaded_to and uploaded_message_id:
-                try:await bot.edit_message_caption(chat_id=tid,message_id=uploaded_message_id,caption=text,reply_markup=kb,parse_mode=None)
+                try:posted=await bot.edit_message_caption(chat_id=tid,message_id=uploaded_message_id,caption=text,reply_markup=kb,parse_mode=None)
                 except Exception:
                     # Keep the already-delivered image; never resend that photo.
-                    await bot.send_message(tid,text,reply_markup=kb,parse_mode=None)
+                    posted=await bot.send_message(tid,text,reply_markup=kb,parse_mode=None)
             else:
-                try:await bot.send_photo(tid,file_id,caption=text,reply_markup=kb,parse_mode=None)
-                except Exception:await bot.send_document(tid,file_id,caption=text,reply_markup=kb,parse_mode=None)
+                try:posted=await bot.send_photo(tid,file_id,caption=text,reply_markup=kb,parse_mode=None)
+                except Exception:posted=await bot.send_document(tid,file_id,caption=text,reply_markup=kb,parse_mode=None)
             delivered=True
+            if typ=='order' and settings.RECEIPTS_ENABLED:
+                from app.receipts.telegram_sync import remember
+                await remember(SessionLocal,bot,target,tid,posted)
         except Exception:log.warning('Mini App receipt delivery failed target=%s kind=%s id=%s',tid,typ,rid)
     return delivered
 
@@ -219,8 +222,12 @@ async def upload(oid:int,file:UploadFile=File(...),user=Depends(customer)):
             elif op.kind=='reseller_wallet':
                 account=await reseller_context(s,user);target=ResellerWalletReceipt(reseller_id=account.id,amount_irt=amount,file_id=fid,is_photo=True);typ='payg'
             else:
-                target=Order(user_id=user.id,amount_irt=amount,payment_method='wallet_topup:all',status='waiting_receipt',receipt_file_id=fid,payment_card_id=card.get('id'),receipt_reviewer_telegram_id=card.get('reviewer'),pricing_meta={'miniapp_source':True,'panel_order_id':(data.get('request') or {}).get('panel_id')});typ='order'
-            s.add(target);await s.flush();op.result={'target_type':typ,'target_id':target.id};op.status='waiting_approval';await s.commit()
+                target=Order(created_at=op.created_at,user_id=user.id,amount_irt=amount,payment_method='wallet_topup:all',status='waiting_receipt',receipt_file_id=fid,payment_card_id=card.get('id'),receipt_reviewer_telegram_id=card.get('reviewer'),pricing_meta={'miniapp_source':True,'panel_order_id':(data.get('request') or {}).get('panel_id')});typ='order'
+            s.add(target);await s.flush()
+            if typ=='order' and settings.receipts_enabled:
+                from app.receipts.matching import observe
+                await observe(s,target)
+            op.result={'target_type':typ,'target_id':target.id};op.status='waiting_approval';await s.commit()
             await notify_receipt(bot,typ,target,user,data['title'],amount,fid,card.get('reviewer'),uploaded_to=uploaded_to,uploaded_message_id=message.message_id,resend=False)
         return await funding_view(s,op)
 

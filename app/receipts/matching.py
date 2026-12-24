@@ -37,6 +37,8 @@ async def lock_account(session, card_id: int) -> ReceiptAccount | None:
 def direct_card(order: Order) -> bool:
     method = order.payment_method or ''
     mode = (order.pricing_meta or {}).get('miniapp_method')
+    if method == 'wallet_topup:all':
+        return bool(order.payment_card_id and not order.plan_id and order.amount_irt > 0)
     return bool(order.payment_card_id and order.plan_id and order.amount_irt > 0
                 and (mode == 'card' or (not mode and method.startswith(('card:', 'renew:')))))
 
@@ -147,7 +149,7 @@ async def reconcile(session, account: ReceiptAccount, instant: datetime):
     ).where(ReceiptObservation.card_id == account.card_id, ReceiptCase.status == 'open')))
     open_orders = set(await session.scalars(select(Order.id).where(
         Order.payment_card_id == account.card_id, Order.status == 'waiting_receipt',
-        Order.plan_id.is_not(None), Order.created_at >= instant - KEEP,
+        Order.created_at >= instant - KEEP,
         Order.amount_irt.in_({signal.amount for signal in signals}))))
 
     # Build both sides of the match, including ambiguous pairs that may need review.
@@ -155,9 +157,11 @@ async def reconcile(session, account: ReceiptAccount, instant: datetime):
                 and item.analyzed and not item.replaced and direct_card(order) and has_details(item, order, account)]
     pending_orders = list(await session.scalars(select(Order).where(Order.id.in_(open_orders))))
     bank_profile = await session.get(ReceiptBankProfile, account.card_id)
-    # A matched reference is evidence for review only. Never present it as
+    # Never present a matched reference as
     # unique if another active receipt, a consumed claim or another card uses it.
     references = {i.reference for i, _ in eligible if i.reference} if bank_profile else set()
+    from .models import LocalReceiptPolicy
+    consent = await session.get(LocalReceiptPolicy, account.card_id) if bank_profile else None
     current = await current_sources(session, bank_profile, signals, instant) if references else set()
     taken = {}
     if references:
@@ -239,7 +243,7 @@ async def reconcile(session, account: ReceiptAccount, instant: datetime):
                 set_state(item, 'review', 'ambiguous')
             elif bank_profile and account.ceiling and order.amount_irt > account.ceiling:
                 set_state(item, 'review', 'ceiling')
-            elif bank_profile or account.mode != 'auto' or account.paused:
+            elif (bank_profile and not consent) or account.mode != 'auto' or account.paused:
                 set_state(item, 'suggested', 'exact_match' if bank_profile else 'match')
             elif order.amount_irt > account.ceiling:
                 set_state(item, 'review', 'ceiling')
@@ -296,9 +300,10 @@ async def ingest_signal(session, credential, account, body, transaction_at, inst
         if len(same_ref) == 1:
             candidate = same_ref[0]
             evidence = await session.get(ReceiptVerifiedSignal, candidate.id)
-            # Reviewed notifications may deduplicate only with other unverified
-            # evidence. Never create or promote ReceiptVerifiedSignal here.
-            compatible = (reviewed and not evidence) or (evidence and evidence.scope == trusted_scope)
+            # Collapse two reports on the same phone, never promote legacy
+            # evidence or inherit another device's permission.
+            compatible = (reviewed and (not evidence or evidence.credential_id == credential.id)) or (
+                evidence and evidence.scope == trusted_scope)
             if (compatible and not candidate.conflicting
                     and candidate.amount == body.amount_irt and candidate.suffix == body.suffix
                     and abs((candidate.transaction_at - transaction_at).total_seconds()) <= account.match_seconds):
@@ -327,6 +332,8 @@ async def ingest_signal(session, credential, account, body, transaction_at, inst
     elif not merged and (signal.reference != body.reference or signal.transaction_at != transaction_at):
         # The legacy minute-fingerprint path remains conservative.
         signal.conflicting = True
+    if signal.conflicting and reviewed:
+        account.paused = True
     if contradictions:
         if reviewed:
             account.paused = True
@@ -340,3 +347,18 @@ async def ingest_signal(session, credential, account, body, transaction_at, inst
     await session.flush()
     await reconcile(session, account, instant)
     return fresh
+
+
+async def reserve_manual_reference(session, order):
+    """Use the same permanent unique reference for recognized manual approvals."""
+    if not settings.RECEIPTS_ENABLED or not direct_card(order):
+        return True
+    obs = await session.get(ReceiptObservation, order.id)
+    if not obs or not obs.reference or obs.file_digest != hashlib.sha256(order.receipt_file_id.encode()).hexdigest():
+        return True
+    instant = now_utc()
+    await session.execute(conflict_safe_insert(session, ReceiptAutoClaim).values(
+        reference=obs.reference, order_id=order.id, card_id=obs.card_id, signal_id=0,
+        scope='manual', configured_at=instant, created_at=instant).on_conflict_do_nothing())
+    claim = await session.get(ReceiptAutoClaim, obs.reference)
+    return bool(claim and claim.order_id == order.id)

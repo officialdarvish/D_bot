@@ -453,3 +453,40 @@ test('DApp separates automatic matching from payment and follows a later Telegra
     assert.ok(!calls.some(([m])=>['approve','reject'].includes(m)));
   }finally{w.close();}
 });
+
+test('Automatic delivery needs explicit sources, risk and exclusive use. Emergency pause works immediately',async()=>{
+  const calls=[];
+  const source={source_id:'c'.repeat(32),device:4,source_kind:'bank_sms',app_package:'android.telephony.sms',
+    notification_title:'09999987641',sample_complete:true,reviewed_at:1,valid_until:Date.now()/1000+3600,signing_cert:''};
+  const api={
+    fetchJson:async()=>({enabled:true,license:{state:'active'},reviewers:[1],devices:[],
+      cards:[{id:2,suffix:'4821',name:'Test',bank_id:'saman',configured:true,sources:[source],mode:'suggest',
+        ceiling:50000,match_seconds:60,wait_seconds:1800}],banks:[{bank_id:'saman',fa:'سامان'}]}),
+    submitForm:async(url,data)=>{calls.push({url,data});return {};}
+  };
+  const container=document.getElementById('root'),root=createRoot(container);
+  const select=value=>container.querySelector('option[value="'+value+'"]').parentNode;
+  try {
+    await act(async()=>root.render(React.createElement(component('receipt-app-settings',api).ReceiptAppSettings,{})));
+    await change(select('device'),'device');
+    await change(select('2'),'2');
+    await change(select('auto'),'auto');
+    const form=select('auto').form;
+    assert.ok(form.querySelector('button[type=submit]').disabled);
+    assert.ok(!form.checkValidity());
+    assert.match(form.textContent,/بلو بانک/);
+    await change(select('bank_sms'),'bank_sms');
+    for(const input of form.querySelectorAll('input[type=checkbox]')) await act(async()=>input.click());
+    assert.ok(form.checkValidity());
+    await act(async()=>form.requestSubmit());
+    assert.equal(calls.length,1);
+    assert.ok(calls[0].url.endsWith('/policy'));
+    const data=calls[0].data;
+    assert.equal(data.selected,source.source_id);
+    assert.ok(data.enabled && data.risk && data.exclusive_card && !data.paused);
+    assert.equal(data.channel,'bank_sms');
+    await act(async()=>form.querySelector('button.danger').click());
+    assert.ok(calls[1].url.endsWith('/pause'));
+    assert.equal(calls[1].data.card_id,2);
+  }finally{await act(async()=>root.unmount());}
+});

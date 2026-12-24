@@ -1,12 +1,12 @@
 """Owner web-panel controls for the receipt app."""
 
 from .device_proof import pairing_lock
-from datetime import timedelta
+from datetime import timedelta, timezone
 import re
 import secrets
 import json
 from . import bank_sources as banks
-from .models import ReceiptBankProfile, ReceiptDeviceSources
+from .models import ReceiptBankProfile, ReceiptDeviceSources, LocalReceiptPolicy, ReceiptObservation
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -16,7 +16,7 @@ from sqlalchemy import select, update
 
 from app.api.admin_web import _auth_user
 from app.core.config import settings
-from app.database.models import PaymentCard
+from app.database.models import PaymentCard, Order
 from app.database.session import SessionLocal
 from .api import access_digest, digest
 from .license_client import LicenseFailure, TEXT, activate, activation_configured, panel_domain, require_active, status
@@ -85,6 +85,11 @@ async def config():
                 continue
             policy = await session.get(ReceiptAutoPolicy, card.id) if account else None
             profile = await session.get(ReceiptBankProfile,card.id)
+            local = await session.get(LocalReceiptPolicy,card.id)
+            latest = (await session.execute(select(ReceiptObservation, Order)
+                .join(Order, Order.id == ReceiptObservation.order_id)
+                .where(ReceiptObservation.card_id == card.id)
+                .order_by(ReceiptObservation.submitted_at.desc()).limit(6))).all()
             sources = []
             for cid,raw in (await session.execute(select(ReceiptCredential.id,ReceiptDeviceSources.data)
                     .join(ReceiptDeviceSources,ReceiptDeviceSources.credential_id==ReceiptCredential.id)
@@ -96,7 +101,10 @@ async def config():
                               'configured': bool(account), 'primary_kind': policy.primary_kind if policy else 'bank_notification',
                               'sms_package': policy.sms_package if policy else '',
                               'sms_title': policy.sms_title if policy else '',
-                              'auto_enabled': False,
+                              'auto_enabled': bool(local and policy and policy.enabled and account.mode=='auto' and not account.paused),
+                              'channel': local.channel if local else 'either',
+                              'approved_sources': list(json.loads(local.sources)) if local else [],
+                              'recent': [{'id':o.id,'status':o.status,'reason':(o.pricing_meta or {}).get('receipt_match_reason') or x.reason} for x,o in latest],
                               'exclusive_card': bool(policy and policy.exclusive_card),
                               'mode': account.mode if account else 'suggest', 'paused': account.paused if account else True,
                               'match_seconds': account.match_seconds if account else 60,
@@ -262,6 +270,29 @@ async def revoke_device(device_id: int):
     return no_store()
 
 
+@router.post('/pause-all')
+async def pause_all():
+    # Keep the emergency brake reachable even if the license service cannot be contacted.
+    async with SessionLocal.begin() as session:
+        await session.execute(update(ReceiptAccount).where(ReceiptAccount.mode=='auto').values(paused=True))
+        await session.execute(update(ReceiptAutoPolicy).values(enabled=False))
+    return no_store(paused=True)
+
+
+@router.post('/pause')
+async def pause(request: Request, card_id:int=Form()):
+    # Same authenticated CSRF-protected admin route, even while the issuer is down.
+    async with SessionLocal.begin() as session:
+        account = await lock_account(session, card_id)
+        if not account:
+            raise HTTPException(404)
+        account.paused = True
+        policy = await session.get(ReceiptAutoPolicy, card_id)
+        if policy:
+            policy.enabled = False
+    return no_store(paused=True)
+
+
 @router.post('/policy')
 async def configure_policy(request: Request, card_id: int = Form(),
                            primary_kind: Literal['bank_notification', 'bank_sms'] = Form('bank_notification'),
@@ -269,6 +300,8 @@ async def configure_policy(request: Request, card_id: int = Form(),
                            enabled: bool = Form(False), exclusive_card: bool = Form(False),
                            mode: Literal['manual', 'suggest', 'auto'] = Form('suggest'),
                            paused: bool = Form(True),
+                           channel: Literal['either','bank_sms','bank_notification'] = Form('either'),
+                           risk: bool = Form(False), selected: str = Form('',max_length=800),
                            match_seconds: int = Form(60, ge=0, le=600),
                            wait_seconds: int = Form(1800, ge=60, le=86400),
                            ceiling: int = Form(0, ge=0, le=10**13)):
@@ -281,8 +314,10 @@ async def configure_policy(request: Request, card_id: int = Form(),
         raise HTTPException(422, 'Only the primary SMS source is needed for SMS-only mode')
     if any(c in title for c in '*?') or bool(package) != bool(title) or (package and not re.fullmatch(r'[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+', package)):
         raise HTTPException(422, 'Enter the SMS app package and exact bank sender title, or leave both blank')
-    if enabled or (settings.RECEIPTS_ENABLED and mode=='auto'):
-        raise HTTPException(422,'Independent bank confirmation unavailable')
+    if mode=='auto' or enabled:
+        if not (settings.RECEIPTS_ENABLED and mode=='auto' and enabled and risk and exclusive_card
+                and primary_reviewer() and not paused and 0 < match_seconds <= 300 and ceiling > 0):
+            raise HTTPException(422,'Confirm exclusive card, risk, positive ceiling and a 1–300 second window')
     instant = now_utc()
     async with SessionLocal.begin() as session:
         account = await lock_account(session, card_id)
@@ -292,6 +327,25 @@ async def configure_policy(request: Request, card_id: int = Form(),
         if package and (package, title) == (account.source_package, account.source_title):
             raise HTTPException(422, 'Choose separate exact identities for bank app and SMS notifications')
         if enabled:
+            profile = await session.get(ReceiptBankProfile,card_id)
+            digits = re.sub(r'[ -]', '', normalize(card.card_number))
+            if not profile or profile.destination != digest(digits) or digits[-4:] != account.suffix:
+                raise HTTPException(409,'Pair the bank card first')
+            devices = (await session.execute(select(ReceiptCredential.id, ReceiptDeviceSources.data)
+                .join(ReceiptDeviceSources,ReceiptDeviceSources.credential_id==ReceiptCredential.id)
+                .where(ReceiptCredential.card_id==card_id, ReceiptCredential.role=='device',
+                       ReceiptCredential.revoked.is_(False), ReceiptCredential.expires_at>instant))).all()
+            if len(devices)!=1:
+                raise HTTPException(409,'One paired device required')
+            device, data = devices[0]
+            available = banks.eligible_sources(json.loads(data),profile.bank_id,channel,
+                int(instant.replace(tzinfo=timezone.utc).timestamp()))
+            ids=set(selected.split(','))
+            if not ids.issubset(available):
+                raise HTTPException(422,'Choose complete, unexpired, enrolled sources for this channel')
+            await session.merge(LocalReceiptPolicy(card_id=card_id,actor=primary_reviewer(),
+                credential_id=device,channel=channel,configured_at=instant,destination=profile.destination,
+                sources=json.dumps({sid:available[sid] for sid in ids})))
             same_suffix = [c.id for c in await session.scalars(select(PaymentCard))
                            if re.sub(r'[ -]', '', normalize(c.card_number))[-4:] == account.suffix]
             if same_suffix != [card_id]:
@@ -299,6 +353,8 @@ async def configure_policy(request: Request, card_id: int = Form(),
         policy = await session.get(ReceiptAutoPolicy, card_id)
         source_changed = bool(package or title or primary_kind != 'bank_notification') if not policy else (
             primary_kind, package, title) != (policy.primary_kind, policy.sms_package, policy.sms_title)
+        if enabled and source_changed:
+            raise HTTPException(409,'Do not mix legacy settings with registry sources')
         if not policy:
             policy = ReceiptAutoPolicy(card_id=card_id, configured_at=instant)
             session.add(policy)

@@ -4,7 +4,10 @@ Only modern allowlisted source events with exact receipt+bank reference can reac
 the normal durable delivery queue. A permanent local claim consumes a reference
 even if delivery later fails. Shared cards across installations are not supported.
 """
-from datetime import timedelta
+from types import SimpleNamespace
+import json
+from datetime import timedelta, timezone
+from . import bank_sources as banks
 from hashlib import sha256
 import re
 
@@ -13,11 +16,11 @@ from sqlalchemy import select, update
 from app.core.config import settings
 from app.database.models import Order, PaymentCard
 from .matching import (
-    FUTURE_GRACE, KEEP, conflict_safe_insert, direct_card, has_details,
+    FUTURE_GRACE, KEEP, event_digest, conflict_safe_insert, direct_card, has_details,
     now_utc, reused_receipt, set_state,
 )
 from .models import (
-    ReceiptAccount, ReceiptApproval, ReceiptAutoClaim, ReceiptAutoPolicy,
+    LocalReceiptPolicy, ReceiptBankProfile, ReceiptDeviceSources, ReceiptEventProof, ReceiptAccount, ReceiptApproval, ReceiptAutoClaim, ReceiptAutoPolicy,
     ReceiptCase, ReceiptCommand, ReceiptCredential, ReceiptObservation,
     ReceiptSignal, ReceiptVerifiedSignal,
 )
@@ -44,23 +47,64 @@ async def verified_binding(session, account, signal, scope):
             or policy.scope != scope or account.paused or account.mode != 'auto'
             or not evidence or evidence.scope != scope
             or evidence.recorded_at < policy.configured_at
-            or signal.transaction_at < policy.configured_at - FUTURE_GRACE
-            or not source_matches(account, policy, evidence.source_kind,
-                                  evidence.source_package, evidence.source_title)):
+            or signal.transaction_at < policy.configured_at - FUTURE_GRACE):
         return None
     key = await session.get(ReceiptCredential, evidence.credential_id, populate_existing=True)
     if not key or key.revoked or key.expires_at <= now_utc() or key.role != 'device' or key.card_id != account.card_id:
         return None
+    profile = await session.get(ReceiptBankProfile, account.card_id)
+    if profile:
+        rule = await session.get(LocalReceiptPolicy, account.card_id)
+        record = await session.get(ReceiptDeviceSources, key.id, populate_existing=True)
+        if (not rule or not record or rule.credential_id != key.id or rule.configured_at != policy.configured_at
+                or rule.actor != next(iter(settings.owner_ids), None) or rule.destination != profile.destination
+                or not await permitted_event(session, rule, profile, record, evidence, signal)):
+            return None
+    elif not source_matches(account, policy, evidence.source_kind, evidence.source_package, evidence.source_title):
+        return None
     return policy, key
 
 
+async def permitted_event(session, rule, profile, record, evidence, signal):
+    rows = json.loads(record.data)
+    pinned = json.loads(rule.sources)
+    now = int(now_utc().replace(tzinfo=timezone.utc).timestamp())
+    allowed = banks.eligible_sources(rows, profile.bank_id, rule.channel, now)
+    for row in rows:
+        sid = row['source_id']
+        if (sid in pinned and allowed.get(sid) == pinned[sid]
+                and (row['source_kind'],row['app_package'],row['notification_title']) ==
+                (evidence.source_kind,evidence.source_package,evidence.source_title)
+                and signal.transaction_at >= rule.configured_at):
+            src = SimpleNamespace(source_kind=row['source_kind'], source_package=row['app_package'],
+                                  source_title=row['notification_title'], signing_cert=row['signing_cert'])
+            proof = event_digest(signal.amount, signal.suffix, signal.transaction_at, signal.reference, src, None, True)
+            if await session.scalar(select(ReceiptEventProof.signal_id).where(
+                    ReceiptEventProof.credential_id == evidence.credential_id,
+                    ReceiptEventProof.signal_id == signal.id, ReceiptEventProof.payload_digest == proof).limit(1)):
+                return True
+    return False
+
+
 async def verify_match(session, account, order, item, signal, scope, *, queued=False):
-    if not bank_confirms_transaction(account, order, signal):
-        return None
     instant = now_utc()
+    profile = await session.get(ReceiptBankProfile, account.card_id)
+    if profile:
+        # A short settling delay catches competing notifications and receipts.
+        rule = await session.get(LocalReceiptPolicy, account.card_id)
+        if (not rule or item.submitted_at < rule.configured_at or order.created_at < rule.configured_at
+                or not instant - timedelta(minutes=15) <= signal.transaction_at <= instant
+                or instant < max(item.submitted_at, signal.received_at) + timedelta(seconds=30)
+                or signal.transaction_at < order.created_at - FUTURE_GRACE
+                or signal.transaction_at > item.submitted_at + FUTURE_GRACE
+                or signal.received_at < rule.configured_at):
+            return None
+    elif not bank_confirms_transaction(account, order, signal):
+        return None
     target = await session.get(PaymentCard, account.card_id, populate_existing=True)
     case = await session.get(ReceiptCase, order.id)
     if (not target or not target.is_active
+            or (profile and sha256(re.sub(r'[ -]', '', normalize(target.card_number)).encode()).hexdigest() != profile.destination)
             or re.sub(r'[ -]', '', normalize(target.card_number))[-4:] != account.suffix
             or not direct_card(order) or order.payment_card_id != account.card_id
             or order.status != ('processing' if queued else 'waiting_receipt')
@@ -127,6 +171,10 @@ async def enqueue_live(session, account, scope):
             continue
         order = await session.get(Order, item.order_id, with_for_update=True)
         signal = await session.get(ReceiptSignal, command.signal_id, populate_existing=True)
+        if signal and await session.get(ReceiptBankProfile, account.card_id) and (
+                now_utc() < max(item.submitted_at, signal.received_at) + timedelta(seconds=30)):
+            set_state(item, 'suggested', 'settling')
+            continue
         binding = await verify_match(session, account, order, item, signal, scope) if order and signal else None
         owner = next(iter(settings.owner_ids), None)
         if not binding or owner is None:
@@ -152,6 +200,7 @@ async def enqueue_live(session, account, scope):
         order.pricing_meta = {**(order.pricing_meta or {}),
                               'receipt_processing_started_at': instant.isoformat(),
                               'receipt_approved_from': 'bank_auto',
+                              'receipt_match_reason': 'local_exact' if await session.get(ReceiptBankProfile, account.card_id) else 'bank_verified',
                               'receipt_approved_by': owner, 'receipt_approval_scope': scope}
         session.add(ReceiptApproval(order_id=order.id, credential_id=key.id, actor=owner,
                                     created_at=instant, amount_irt=order.amount_irt,
