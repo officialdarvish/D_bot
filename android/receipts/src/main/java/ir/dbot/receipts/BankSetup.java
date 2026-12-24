@@ -23,6 +23,7 @@ final class BankSetup {
     }
     static synchronized void clear() { profile=""; sample=null; until=0; }
     static synchronized boolean waiting(String id) {
+        if (!visible) return false;
         if (SystemClock.elapsedRealtime()>=until) clear();
         return visible && !profile.isEmpty() && profile.equals(id);
     }

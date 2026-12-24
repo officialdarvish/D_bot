@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "version": "1.5.0",
-  "build": 32,
+  "build": 33,
   "channel": "main",
   "notes": {
-    "fa": "اصلاح ارسال لینک جدید پس از ابطال و امکان دریافت دوباره لینک و QR بدون ابطال مجدد.",
-    "en": "Fix subscription delivery after revocation and allow resending the current link and QR without rotating credentials again."
+    "fa": "محدودسازی بررسی اعلان‌ها و توضیح کاربرد داده‌ها پیش از درخواست دسترسی در DApp.",
+    "en": "Filter notification sources before reading bodies and disclose data use before DApp permission requests."
   }
 }

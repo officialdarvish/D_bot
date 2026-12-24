@@ -111,7 +111,20 @@ window.nativeDone = (id, json) => {
   } else handler.resolve(result.value);
 };
 
+function bankConsent(method) {
+  const sms=method==='smsAccess';
+  const scope=sms?bt('اندروید پیامک‌های جدید را در اختیار DApp می‌گذارد. برنامه صندوق پیامک را نمی‌خواند.',
+    'Android makes new SMS available to DApp. DApp does not read your inbox.'):
+    bt('اندروید دسترسی به اعلان‌های برنامه‌های دیگر را می‌دهد. هنگام شناسایی منبع، اعلان‌های مرتبط روی گوشی بررسی می‌شوند.',
+    'Android grants access to other apps’ notifications. During setup, potential sources are checked on this phone.');
+  return window.confirm(scope+'\n\n'+bt(
+    'برای تطبیق رسید، حتی در پس‌زمینه، مبلغ، مشخصات مقصد، زمان، پیگیری و مشخصات منبع واریزهای منطبق در صف رمزگذاری‌شده قرار می‌گیرند و به پنل متصل ارسال می‌شوند. متن کامل و رمز یک‌بارمصرف ارسال نمی‌شود. دسترسی اختیاری است و از تنظیمات اندروید قابل لغو است. موافقی؟',
+    'To match receipts, even in the background, DApp queues matching deposit amounts, destination details, times, references and source details in encrypted storage and sends them to the linked panel. No full text or OTP is sent. Access is optional and can be revoked in Android settings. Allow this use?'));
+}
+
 function native(method, args) {
+  if((method==='smsAccess'||method==='notificationAccess')&&!bankConsent(method))
+    return Promise.resolve({cancelled:true});
   return new Promise((resolve, reject) => {
     const id = ++serial;
     pending.set(id, {resolve, reject});
@@ -834,7 +847,7 @@ function accessPanel(receiving) {
               await native('monitor',{enabled:!enabled});
               setTimeout(window.refreshPermissions,750);
             }else{
-              await native(action);
+              if((await native(action))?.cancelled)return;
               if(action==='smsAccess'||action==='alerts')
                 hint.textContent=bt('اگر پنجرهٔ مجوز باز نشد، تنظیمات برنامه را بررسی کنید.','If no dialog appears, check App settings.');
             }
