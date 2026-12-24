@@ -1030,18 +1030,8 @@ class XuiService:
             client = updated.get('client') or {}
             sub_id = client.get('subId') or client.get('sub_id')
             uuid_val = self._safe_uuid(client.get('uuid'), client.get('id'), client.get('password'), client.get('auth'))
-            # Read once more from panel to ensure the stored Subscription ID is the real one.
-            found = await xui.find_client(email)
-            if found:
-                real = found.get('client') or {}
-                traffic = found.get('traffic') or {}
-                sub_id = (
-                    real.get('subId') or real.get('sub_id')
-                    or traffic.get('subId') or traffic.get('sub_id')
-                    or traffic.get('subscriptionId') or traffic.get('subscription_id')
-                    or sub_id
-                )
-                uuid_val = self._safe_uuid(real.get('uuid'), real.get('id'), real.get('password'), real.get('auth')) or uuid_val
+            # rotate_client_uuid already returned the verified panel readback.
+            # A second lookup can fail or replace it with a stale replica.
             # Rotate always returns the regular subscription. My Configs may
             # replace it with Happ only if the purchased plan requires it.
             new_link = self.build_subscription_link(server, sub_id, email)

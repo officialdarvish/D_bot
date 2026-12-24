@@ -82,6 +82,21 @@ def terminal_delivery(fn):
     return wrapped
 
 
+async def page_after_delivery(bot, chat, route, text, markup):
+    """Keep delivered files immutable and start a fresh, interactive page."""
+    ctx = current_ui()
+    if ctx and ctx.chat == chat and ctx.bot.id == bot.id:
+        if ctx.final:
+            await ctx.state.clear()
+        ctx.final = False
+        ctx.before = None  # Back must never restore the revoked credential.
+        ctx.route = route
+        ctx.force_new = True
+        ctx.pending_result = ctx.final_candidate = None
+    with output_role('page'):
+        return await bot.send_message(chat, text, parse_mode=None, reply_markup=markup)
+
+
 def restart_keyboard():
     return InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(text='🔄 شروع مجدد ربات', callback_data=RESTART)]])

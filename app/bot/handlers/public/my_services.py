@@ -1,4 +1,5 @@
-from app.bot.ui_navigation import terminal_delivery
+from app.bot.ui_navigation import terminal_delivery, page_after_delivery
+from html import escape
 from datetime import datetime, timedelta
 import asyncio, contextlib
 import logging
@@ -7,6 +8,7 @@ from qrcode.exceptions import DataOverflowError
 from app.bot.config_delivery import send_config_photo, send_config_text
 from app.bot.qr_card import fit_qr
 from aiogram import Router, F
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.fsm.context import FSMContext
 from aiogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery, FSInputFile
 from sqlalchemy import select, update
@@ -148,7 +150,7 @@ async def _deny_invalid_renewal_plan(callback: CallbackQuery):
 
 
 def install_text(sub_link: str) -> str:
-    return (f"📲 نحوه اتصال:\n<code>{sub_link}</code>\n\n"
+    return (f"📲 نحوه اتصال:\n<code>{escape(sub_link)}</code>\n\n"
             "<b>⚠️ فقط و فقط برنامه Happ مورد تایید ما هستش.</b>\n"
             "<b>اگر از برنامه دیگری استفاده می‌کنید، هرچه زودتر Happ را از App Store یا Google Play دانلود و نصب کنید.</b>\n\n"
             "<b>در غیر این صورت، وصل نشدن سرورها مسئولیتش با خود شماست و در پشتیبانی خدماتی ارائه نمی‌شود.</b>\n\n"
@@ -238,6 +240,8 @@ def detail_kb(svc, plan, server_type: str = 'xui', actor_telegram_id: int | None
     is_xui = normalized_server_type == 'xui'
     is_pasarguard = normalized_server_type in {'pasarguard','nx'}
     rows = []
+    if normalized_server_type in {'xui', 'pasarguard'}:
+        rows.append([InlineKeyboardButton(text='📲 دریافت دوباره لینک و QR', callback_data=f'svc:resend:{svc.id}')])
     if normalized_server_type in {'nx', 'rebecca'}:
         rows.append([InlineKeyboardButton(text='📲 دریافت لینک و QR ساب', callback_data=f'svc:nx-sub:{svc.id}')])
     if is_mikrotik:
@@ -786,47 +790,73 @@ async def service_hwid_clear(callback: CallbackQuery):
         is_test=is_trial_service(svc), service_id=svc.id, server_type=server_type, allow_happ=not bool(svc.reseller_id) and not is_trial_service(svc))
 
 
+@router.callback_query(F.data.startswith('svc:resend:'))
 @router.callback_query(F.data.startswith('svc:revoke:'))
 async def revoke_service(callback: CallbackQuery):
     if callback.message:
         cancel_auto_refresh(callback.message.chat.id, callback.message.message_id)
-    sid=int(callback.data.split(':')[-1])
-    detail_text = None
-    detail_markup = None
+    sid = int(callback.data.split(':')[-1])
+    resend = callback.data.startswith('svc:resend:')
     async with SessionLocal() as session:
-        svc=await session.get(ClientService,sid); server=await session.get(Server,svc.server_id) if svc else None
+        svc = await session.get(ClientService, sid)
+        server = await session.get(Server, svc.server_id) if svc else None
         ok_owner, _user = await _owned_public_service(session, svc, callback.from_user.id)
         if not ok_owner or not server:
             await _deny_not_owned(callback); return
         server_type = server.server_type
-        new_password = None
+        if resend and server_type not in {'xui', 'pasarguard', 'nx', 'rebecca'}:
+            await callback.answer('این سرویس لینک اشتراک ندارد.', show_alert=True)
+            return
+        email = svc.xui_email or svc.client_username
         try:
-            if server.server_type == 'mikrotik':
-                new=await MikroTikService().rotate_password(server, svc.xui_email or svc.client_username)
-                new_password=str(new.get('password') or '')
-                svc.xui_uuid=new_password or svc.xui_uuid or ''
-                svc.sub_link=None
-            else:
-                if server.server_type in {'pasarguard','nx', 'rebecca'}:
-                    new = await PasarGuardService().revoke_subscription(server, svc.xui_email or svc.client_username)
-                else:
-                    new = await XuiService().revoke_and_new_link(server, svc.xui_email or svc.client_username)
-                svc.xui_uuid=(str(new.get('uuid')) if isinstance(new, dict) and new.get('uuid') is not None else None)
-                svc.sub_link=new.get('sub_link')
-                rotate_plan = await session.get(Plan, svc.plan_id) if svc.plan_id else None
-                if await XuiService.service_happ_enabled(session, server, svc, rotate_plan) and not str(svc.sub_link or '').startswith('happ://crypt5/'):
-                    svc.sub_link = await XuiService().delivery_subscription_link(server, svc.xui_email or svc.client_username, plan=rotate_plan)
-            await session.commit()
-            await session.refresh(svc)
-            sub=svc.sub_link
             plan = await session.get(Plan, svc.plan_id) if svc.plan_id else None
-            detail_text = service_detail_text(svc, plan, server_type, server)
-            detail_markup = detail_kb(svc, plan, server_type, actor_telegram_id=callback.from_user.id)
+            if server_type == 'mikrotik':
+                new = await MikroTikService().rotate_password(server, email)
+                if not new.get('password'):
+                    raise ValueError('Missing rotated password')
+                new_password = str(new['password'])
+                svc.xui_uuid = new_password
+                svc.sub_link = None
+            else:
+                happ = await XuiService.service_happ_enabled(session, server, svc, plan)
+                if resend:
+                    if server_type != 'xui':
+                        svc.sub_link = await PasarGuardService().current_subscription_link(server, email)
+                    elif not happ:
+                        svc.sub_link = await XuiService().normal_subscription_link(server, email)
+                else:
+                    if server_type in {'pasarguard', 'nx', 'rebecca'}:
+                        new = await PasarGuardService().revoke_subscription(server, email)
+                    else:
+                        new = await XuiService().revoke_and_new_link(server, email)
+                    if new.get('uuid'):
+                        svc.xui_uuid = str(new['uuid'])
+                    svc.sub_link = new.get('sub_link')
+                if happ:
+                    link = str(svc.sub_link or '')
+                    if resend or not link.startswith('happ://crypt5/'):
+                        link = await XuiService().delivery_subscription_link(server, email, plan=plan)
+                    svc.sub_link = link if link and link.startswith('happ://crypt5/') and link.removeprefix('happ://crypt5/').strip() else None
+            sub = svc.sub_link
+            # A failed read-only resend must not erase a saved credential.
+            if not resend or sub:
+                await session.commit()
         except Exception as e:
             await handle_user_facing_error(callback, e, context='User revoke/regenerate service link failed', reply_markup=back_main_inline()); await callback.answer(); return
-    # First send the renewed config card. Then send a second message that opens
-    # the same service detail page from "My configs" for the revoked service.
-    if server_type == 'mikrotik' and callback.message:
+    if not callback.message:
+        await callback.answer()
+        return
+    chat = callback.message.chat.id
+    if server_type != 'mikrotik' and not str(sub or '').strip():
+        notice = '⚠️ لینک فعلاً آماده نیست.' if resend else '⚠️ لینک قبلی باطل شد، اما لینک جدید هنوز آماده نیست.'
+        retry = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text='📲 دریافت دوباره لینک و QR', callback_data=f'svc:resend:{sid}')],
+            [InlineKeyboardButton(text='کانفیگ‌های من', callback_data=CB_MY_SERVICES)],
+        ])
+        await page_after_delivery(callback.bot, chat, f'svc:{sid}', notice + ' بدون ابطال مجدد، دوباره تلاش کنید.', retry)
+        await callback.answer()
+        return
+    if server_type == 'mikrotik':
         # MikroTik has no subscription link; deliver the new PPP password directly.
         await callback.message.answer(
             '✅ رمز جدید با موفقیت ساخته شد.\n\n'
@@ -836,38 +866,41 @@ async def revoke_service(callback: CallbackQuery):
             reply_markup=config_restart_keyboard(),
             parse_mode='HTML',
         )
-        if detail_text and detail_markup:
-            detail_msg = await callback.message.answer(detail_text, reply_markup=detail_markup)
-            # Manual refresh button is enough here; avoid panel polling after revoke.
-    elif server_type in {'nx', 'rebecca'} and callback.message:
+    elif server_type in {'nx', 'rebecca'}:
         from app.bot.service_presenter import send_service_info, is_trial_service
         await send_service_info(callback.bot, callback.message.chat.id, svc.client_username,
             plan.title if plan else ('Rebecca' if server_type == 'rebecca' else 'NX'), svc.total_bytes / 1024**3,
             max(0, ((svc.expires_at or datetime.utcnow()) - datetime.utcnow()).days), sub,
             service_id=svc.id, server_type=server_type, is_test=is_trial_service(svc))
-        if detail_text and detail_markup:
-            await callback.message.answer(detail_text, reply_markup=detail_markup)
-    elif sub and callback.message:
-        caption = '✅ لینک جدید با موفقیت ساخته شد.\n\n' + install_text(sub)
+    else:
+        title = '📲 لینک فعلی سرویس' if resend else '✅ لینک جدید با موفقیت ساخته شد.'
+        caption = title + '\n\n' + install_text(sub)
         qr_path = None
         try:
             from app.bot.qr_card import make_qr_card
             from app.services.user_content import background_bytes
             qr_path = make_qr_card(sub, background_bytes=await background_bytes())
-            await send_config_photo(callback.bot, callback.message.chat.id, FSInputFile(qr_path),
-                                    caption, reply_markup=config_restart_keyboard())
-        except DataOverflowError:
+        except (DataOverflowError, OSError, ValueError):
             await send_config_text(callback.bot, callback.message.chat.id, caption,
                                    reply_markup=config_restart_keyboard())
+        else:
+            try:
+                await send_config_photo(callback.bot, chat, FSInputFile(qr_path),
+                                        caption, reply_markup=config_restart_keyboard())
+            except TelegramBadRequest:
+                await send_config_text(callback.bot, chat, caption, reply_markup=config_restart_keyboard())
         finally:
             if qr_path:
                 with contextlib.suppress(OSError):
                     os.unlink(qr_path)
-        if detail_text and detail_markup:
-            await send_config_text(callback.bot, callback.message.chat.id, detail_text,
-                                   reply_markup=detail_markup)
 
-    await callback.answer('✅ انجام شد')
+    detail = service_detail_text(svc, plan, server_type, server)
+    markup = detail_kb(svc, plan, server_type, actor_telegram_id=callback.from_user.id)
+    if len(detail.encode('utf-16-le')) // 2 > 4096:
+        await send_config_text(callback.bot, chat, escape(detail))
+        detail = 'مدیریت سرویس • ' + svc.client_username
+    await page_after_delivery(callback.bot, chat, f'svc:{sid}', detail, markup)
+    await callback.answer()
 
 @router.callback_query(F.data.startswith('svc:refresh:'))
 async def refresh_service(callback: CallbackQuery):

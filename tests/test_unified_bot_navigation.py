@@ -357,3 +357,53 @@ async def test_waiting_for_receipt_still_allows_normal_back_navigation(env):
  await state.set_state(AwaitReceipt.receipt)
  await click('🔙 بازگشت')
  assert tg.messages[(await ui.load_ui(bot,11))['active']['id']].text=='Admin'
+
+
+async def test_revoke_retries_happ_without_rotating_twice(env, monkeypatch):
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+    from app.bot.handlers.public import my_services as services
+    from app.database.models import ClientService, Server, Plan
+
+    bot, tg, dp, text, click, _ = env
+    svc = ClientService(id=3, server_id=2, plan_id=1, client_username='demo',
+                        is_active=True, used_bytes=0, total_bytes=1024, sub_link='old',
+                        created_at=datetime.now(timezone.utc).replace(tzinfo=None))
+    server = Server(id=2, server_type='xui')
+    plan = Plan(id=1, server_id=2, title='Test')
+    async def get(model, key):
+        return {ClientService: svc, Server: server, Plan: plan}[model]
+
+    @asynccontextmanager
+    async def session():
+        yield SimpleNamespace(get=get, commit=AsyncMock())
+
+    rotate = AsyncMock(return_value={'uuid': 'new-id', 'sub_link': 'https://private.example/new'})
+    happ = AsyncMock(side_effect=[None, 'happ://crypt5/fresh'])
+    monkeypatch.setattr(services, 'SessionLocal', session)
+    monkeypatch.setattr(services, '_owned_public_service', AsyncMock(return_value=(True, None)))
+    monkeypatch.setattr(services.XuiService, 'service_happ_enabled', AsyncMock(return_value=True))
+    monkeypatch.setattr(services.XuiService, 'revoke_and_new_link', rotate)
+    monkeypatch.setattr(services.XuiService, 'delivery_subscription_link', happ)
+    monkeypatch.setattr('app.services.user_content.background_bytes', AsyncMock(return_value=None))
+    dp.callback_query.register(services.revoke_service, F.data.startswith(('svc:revoke:', 'svc:resend:')))
+
+    @dp.message(F.text == '/config')
+    async def config(message):
+        await message.answer('old', reply_markup=services.detail_kb(svc, plan))
+
+    await text('/config')
+    old = tg.messages[(await ui.load_ui(bot, 11))['active']['id']]
+    await click('🔄 باطل کردن و ارسال جدید')
+    retry = (await ui.load_ui(bot, 11))['active']
+    assert 'آماده نیست' in retry['text'] and svc.sub_link is None
+    assert svc.xui_uuid == 'new-id'
+    await click('📲 دریافت دوباره لینک و QR')
+    record = await ui.load_ui(bot, 11)
+    assert 'svc:refresh:3' in record['active']['callbacks']
+    assert 'svc:resend:3' in record['active']['callbacks']
+    assert 'happ://crypt5/fresh' in record['active']['text']
+    assert any('happ://crypt5/fresh' in (tg.messages[mid].caption or '') for mid in record['terminal'])
+    assert 'private.example' not in str(tg.calls)
+    await click('🔄 باطل کردن و ارسال جدید', msg=old)
+    rotate.assert_awaited_once()

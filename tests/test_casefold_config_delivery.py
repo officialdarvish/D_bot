@@ -207,7 +207,7 @@ async def test_revoke_long_happ_delivers_after_single_rotation_and_cleans_qr(siz
         for call in callback.bot.send_document.await_args_list:
             assert uri in call.args[1].data.decode()
         assert callback.bot.send_document.await_count == 2
-    callback.answer.assert_awaited_once_with('✅ انجام شد')
+    callback.answer.assert_awaited_once_with()
 
 
 @pytest.mark.asyncio
@@ -241,3 +241,19 @@ async def test_local_names_are_case_insensitive_in_public_and_reseller(tmp_path)
 def test_duplicate_retry_requires_explicit_duplicate_rejection(message, expected):
     from app.bot.handlers.public.buy import is_duplicate_service_username_error
     assert is_duplicate_service_username_error(RuntimeError(message)) is expected
+
+
+@pytest.mark.asyncio
+async def test_revoke_uses_verified_readback_without_second_lookup(monkeypatch):
+    from app.services import xui_service as mod
+    panel = AsyncMock()
+    panel.rotate_client_uuid.return_value = {'client': {'uuid': 'fresh-id', 'subId': 'fresh-token'}}
+    panel.find_client.side_effect = TimeoutError()
+    monkeypatch.setattr(mod, 'XUIClient', Mock(return_value=panel))
+    monkeypatch.setattr(mod, 'decrypt_text', lambda _: '')
+    server = SimpleNamespace(panel_url='https://panel.example', username='test', password_encrypted='')
+    result = await mod.XuiService().revoke_and_new_link(server, 'demo')
+    assert result['sub_link'] == 'https://panel.example/sub/fresh-token'
+    assert result['uuid'] == 'fresh-id'
+    panel.find_client.assert_not_awaited()
+    panel.close.assert_awaited_once()
