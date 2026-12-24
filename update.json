@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "version": "1.5.0",
-  "build": 25,
+  "build": 26,
   "channel": "main",
   "notes": {
-    "en": "DApp remembers the signed connection. Owners can configure bank sources on the same phone, enable receipt monitoring and opt into new SMS delivery. Payment confirmation remains manual.",
-    "fa": "اتصال ذخیره‌شدهٔ DApp، دریافت واریز روی همان گوشی مالک، پایش رسید در پس‌زمینه و دریافت اختیاری پیامک جدید. تأیید پرداخت همچنان دستی است."
+    "en": "DApp 0.3.2 uses increasing Android build codes for in-place updates. The optional notifications edition omits direct SMS. Both editions keep background receipt monitoring.",
+    "fa": "ارتقای درجا برای DApp 0.3.2 با شمارهٔ داخلی بالاتر و امکان انتخاب نسخهٔ بدون مجوز مستقیم پیامک. هر دو خروجی پایش پس‌زمینهٔ رسیدها را دارند."
   }
 }

@@ -264,6 +264,22 @@ test('DApp handles old servers and a failed profile change without displaying th
   }finally{w.close();}
 });
 
+test('Notifications edition keeps both notification sources without offering direct SMS or asking for a link',async()=>{
+  const access={listener:true,telephony:false,sms:false};
+  const session={connected:true,role:'device',project:'dbot',profile_id:'stored',queued:0,access,
+    account:{suffix:'4821',bank_id:'saman',bank_en:'Saman',bank_fa:'سامان'}};
+  const app=await openDApp(session,m=>({value:m==='permissions'?access:{sources:[],waiting:false}}));
+  try{
+    const buttons=()=>[...app.doc.querySelectorAll('button')].map(b=>b.textContent);
+    assert.ok(buttons().includes('اعلان برنامهٔ پیامک'));
+    assert.ok(buttons().includes('اعلان موبایل‌بانک'));
+    assert.ok(!buttons().includes('پیامک مستقیم'));
+    assert.ok(!buttons().includes('دریافت پیامک جدید'));
+    assert.equal(app.doc.querySelector('#panel-token'),null);
+    assert.ok(!app.calls.some(([m])=>['pair','smsAccess','learn'].includes(m)));
+  }finally{app.w.close();}
+});
+
 test('Existing DApp owner adds a bank and returns to the inbox without any pairing or permission prompts',async()=>{
   const access={listener:false,battery:false,sms:false,notifications:false,telephony:true};
   const session={connected:true,role:'review',project:'dbot',host:'https://fixture.invalid',profile_id:'owner',access};

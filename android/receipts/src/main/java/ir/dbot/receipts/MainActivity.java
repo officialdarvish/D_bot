@@ -172,6 +172,17 @@ public final class MainActivity extends Activity {
         return checkSelfPermission(permission)==PackageManager.PERMISSION_GRANTED;
     }
 
+    private boolean supportsDirectSms() {
+        PackageManager pm=getPackageManager();
+        if(!pm.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)) return false;
+        try {
+            String[] requested=pm.getPackageInfo(getPackageName(),PackageManager.GET_PERMISSIONS).requestedPermissions;
+            return requested!=null && java.util.Arrays.asList(requested).contains(android.Manifest.permission.RECEIVE_SMS);
+        } catch(PackageManager.NameNotFoundException | SecurityException unavailable) {
+            return false;
+        }
+    }
+
     private JSONObject permissions(JSONObject profile) throws Exception {
         NotificationManager notifications=getSystemService(NotificationManager.class);
         ComponentName service=new ComponentName(this,DepositListener.class);
@@ -181,9 +192,10 @@ public final class MainActivity extends Activity {
                 : java.util.Arrays.asList(String.valueOf(Settings.Secure.getString(getContentResolver(),
                     "enabled_notification_listeners")).split(":")).contains(service.flattenToString());
         } catch(SecurityException ignored) { /* A restricted setting must not block session restoration. */ }
+        boolean direct=supportsDirectSms();
         return new JSONObject().put("listener",listener)
-            .put("sms",granted(android.Manifest.permission.RECEIVE_SMS))
-            .put("telephony",getPackageManager().hasSystemFeature(PackageManager.FEATURE_TELEPHONY))
+            .put("sms",direct && granted(android.Manifest.permission.RECEIVE_SMS))
+            .put("telephony",direct)
             .put("notifications",notifications.areNotificationsEnabled())
             .put("battery",getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName()))
             .put("monitor",ReceiptMonitor.active(profile.optString("_id")));
@@ -292,7 +304,7 @@ public final class MainActivity extends Activity {
             case "permissions":
                 return permissions(session);
             case "smsAccess":
-                if(!"device".equals(session.optString("role")) || !session.getJSONObject("account").has("bank_id"))
+                if(!supportsDirectSms() || !"device".equals(session.optString("role")) || !session.getJSONObject("account").has("bank_id"))
                     throw new Server.Error(403);
                 ask(android.Manifest.permission.RECEIVE_SMS);
                 return new JSONObject();
@@ -317,7 +329,11 @@ public final class MainActivity extends Activity {
                     catch(RuntimeException unavailable) { throw new Server.Error(503); }
                 }
                 return new JSONObject();
-            case "learn": case "sample": case "cancelLearn": case "confirmSource": case "removeSource": case "bankSources":
+            case "learn":
+                if("direct_sms".equals(arg.optString("kind")) &&
+                    (!supportsDirectSms() || !granted(android.Manifest.permission.RECEIVE_SMS))) throw new Server.Error(403);
+                return BankSetup.sync(store, session, arg, method);
+            case "sample": case "cancelLearn": case "confirmSource": case "removeSource": case "bankSources":
                 return BankSetup.sync(store, session, arg, method);
             case "notificationAccess":
                 if (!"device".equals(session.optString("role"))) throw new Server.Error(403);

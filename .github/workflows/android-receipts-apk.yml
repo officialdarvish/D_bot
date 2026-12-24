@@ -43,7 +43,7 @@ jobs:
           python3 -m unittest discover -s android/receipts/tests -p "test_universal_apk.py"
           mkdir -p "$RUNNER_TEMP/receipt-parser"
           javac -encoding UTF-8 -cp "$RUNNER_TEMP/receipt-deps/json.jar" -d "$RUNNER_TEMP/receipt-parser" \
-            android/receipts/src/main/java/ir/dbot/receipts/NotificationParser.java android/receipts/tests/ParserTest.java
+            android/receipts/src/main/java/ir/dbot/receipts/{NotificationParser,BankParser}.java android/receipts/tests/ParserTest.java
           java -ea -cp "$RUNNER_TEMP/receipt-parser:$RUNNER_TEMP/receipt-deps/json.jar" ir.dbot.receipts.ParserTest
       - name: Build and verify universal unsigned APK
         run: |
@@ -54,6 +54,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/receipt-apk"
           apk="$RUNNER_TEMP/receipt-apk/D-Bot-Receipts-0.3.2-universal-unsigned.apk"
           bash android/receipts/build-apk.sh unsigned "$apk"
+          bash android/receipts/build-apk.sh unsigned-notifications "$RUNNER_TEMP/notifications-unsigned.apk"
           "$ANDROID_BUILD_TOOLS/aapt" dump badging "$apk" > "$RUNNER_TEMP/receipt-apk/manifest.txt"
           "$ANDROID_BUILD_TOOLS/zipalign" -c -p 4 "$apk"
           # This workflow must never deliver a signed official release.

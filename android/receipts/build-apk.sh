@@ -6,7 +6,7 @@ src="$(cd "$(dirname "$0")" && pwd)"
 : "${ANDROID_PLATFORM_JAR:?Android 35 android.jar required}"
 : "${ANDROID_BUILD_TOOLS:?Build tools 35.0.0 required}"
 : "${ECJ_JAR:?ECJ 3.38.0 required}"
-mode="${1:?preview, unsigned or release}"
+mode="${1:?preview, unsigned[-notifications] or release[-notifications]}"
 dest="${2:?absolute APK path required}"
 [[ "$dest" == /*.apk ]] || exit 2
 tmp="$(mktemp -d)"
@@ -15,6 +15,34 @@ tools="$ANDROID_BUILD_TOOLS"
 project="$src/src/main"
 mkdir -p "$tmp/res" "$tmp/classes" "$tmp/dex" "$(dirname "$dest")"
 manifest="$project/AndroidManifest.xml"
+direct_sms=true
+case "$mode" in
+  preview) direct_sms=false ;;
+  release-notifications|unsigned-notifications)
+    mode="${mode%-notifications}"
+    direct_sms=false
+    # Reserve two successive codes per build so the full APK can update this one.
+    python3 - "$manifest" "$tmp/AndroidManifest.xml" <<'PY_NOTIFICATIONS'
+import sys
+import xml.etree.ElementTree as ET
+uri = "http://schemas.android.com/apk/res/android"
+ET.register_namespace("android", uri)
+tree = ET.parse(sys.argv[1])
+root = tree.getroot()
+code = f"{{{uri}}}versionCode"
+root.set(code, str(int(root.attrib[code]) - 1))
+for parent, tag, name in (
+    (root, "uses-permission", "android.permission.RECEIVE_SMS"),
+    (root, "uses-feature", "android.hardware.telephony"),
+    (root.find("application"), "receiver", ".BankSmsReceiver"),
+):
+    child, = [e for e in parent.findall(tag) if e.get(f"{{{uri}}}name") == name]
+    parent.remove(child)
+tree.write(sys.argv[2], encoding="utf-8", xml_declaration=True)
+PY_NOTIFICATIONS
+    manifest="$tmp/AndroidManifest.xml"
+    ;;
+esac
 # Keep the minimum API used by D8 and the Android manifest in lockstep.
 # This app deliberately uses Java/DEX and no ABI-specific libraries.
 read -r min_api target_api version_code version_name < <(python3 - "$manifest" <<'PY_SDK'
@@ -55,7 +83,9 @@ case "$mode" in
     }
     previous_info="$("$tools/aapt" dump badging "$DBOT_PREVIOUS_APK")"
     previous_code="$(sed -n "s/^package: name='ir.dbot.receipts' versionCode='\([0-9][0-9]*\)'.*/\1/p" <<< "$previous_info")"
-    [[ "$previous_code" =~ ^[0-9]+$ && "$previous_code" -ge 5 && "$previous_code" -le "$version_code" ]] || exit 3
+    [[ "$previous_code" =~ ^[0-9]+$ && "$previous_code" -ge 5 && "$previous_code" -lt "$version_code" ]] || {
+      echo 'Expected a previous official DApp APK with a strictly lower versionCode.' >&2; exit 3;
+    }
     signing=(--ks "$DBOT_RELEASE_KEYSTORE" --ks-key-alias "$DBOT_RELEASE_ALIAS" --ks-pass env:DBOT_RELEASE_PASS)
     if [[ -n "${DBOT_RELEASE_KEY_PASS:-}" ]]; then signing+=(--key-pass env:DBOT_RELEASE_KEY_PASS); fi
     ;;
@@ -65,7 +95,9 @@ esac
 "$tools/aapt2" compile --dir "$project/res" -o "$tmp/res/source.zip"
 "$tools/aapt2" link -I "$ANDROID_PLATFORM_JAR" --manifest "$manifest" -A "$project/assets" \
     -o "$tmp/raw.apk" "$tmp/res/source.zip"
-mapfile -t sources < <(find "$project/java" -name '*.java' -print | sort)
+exclude=()
+if [[ "$direct_sms" == false ]]; then exclude=(! -name BankSmsReceiver.java); fi
+mapfile -t sources < <(find "$project/java" -name '*.java' "${exclude[@]}" -print | sort)
 java -jar "$ECJ_JAR" -1.8 -proc:none -bootclasspath "$ANDROID_PLATFORM_JAR" -d "$tmp/classes" "${sources[@]}"
 (cd "$tmp/classes" && zip -rq "$tmp/classes.jar" .)
 "$tools/d8" --min-api "$min_api" --lib "$ANDROID_PLATFORM_JAR" --output "$tmp/dex" "$tmp/classes.jar"
@@ -90,6 +122,15 @@ if [[ "$mode" == preview ]]; then expected_package+=".preview"; fi
 grep -qF "package: name='$expected_package' versionCode='$version_code' versionName='$version_name'" <<<"$badging"
 grep -qFx "sdkVersion:'$min_api'" <<<"$badging"
 grep -qFx "targetSdkVersion:'$target_api'" <<<"$badging"
+compiled_manifest="$("$tools/aapt" dump xmltree "$tmp/result.apk" AndroidManifest.xml)"
+for marker in android.permission.RECEIVE_SMS .BankSmsReceiver android.provider.Telephony.SMS_RECEIVED; do
+  found=false
+  if grep -Fq "$marker" <<<"$compiled_manifest"; then found=true; fi
+  if [[ "$found" != "$direct_sms" ]]; then
+    echo "Unexpected SMS capability in compiled manifest: $marker" >&2
+    exit 4
+  fi
+done
 if grep -q '^native-code:' <<<"$badging"; then
   echo 'ABI-specific native code is not permitted.' >&2
   exit 4
