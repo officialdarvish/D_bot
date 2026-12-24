@@ -941,3 +941,30 @@ async def test_device_reviewed_sources_never_elevate_an_event(lab,monkeypatch):
     assert (await send()).status_code==422
     monkeypatch.setattr(routes.banks,'time',SimpleNamespace(time=lambda:row['valid_until']))
     assert (await send(source_title='9999920000')).status_code==422
+
+
+async def test_dapp_day_chart_is_scoped_and_not_paginated(lab):
+    client,sessions=lab
+    async with sessions.begin() as s:
+        s.add(routes.ReceiptBankProfile(card_id=1,bank_id='saman',destination=routes.digest('9999999999994821')))
+        for i in range(54):
+            order=Order(id=5000+i,user_id=1,plan_id=1,payment_card_id=1,amount_irt=10000,
+                        payment_method='card:fixture',status='waiting_receipt',receipt_file_id=f'fixture-{i}',
+                        receipt_reviewer_telegram_id=88 if i<2 else 99,created_at=PAID-timedelta(minutes=2))
+            s.add(order)
+            await s.flush()
+            await observe(s,order,PAID)
+            if i!=52:
+                item=await s.get(ReceiptObservation,order.id)
+                order.status='paid'
+                item.confirmed_at=PAID if i!=53 else PAID-timedelta(days=1)
+    result=(await client.get('/orders',headers=auth(OWNER))).json()
+    assert len(result['items'])==50 and result['more']
+    assert len(result['confirmed_hourly_irt'])==24 and sum(result['confirmed_hourly_irt'])==520000
+    assert result['confirmed_hourly_irt'][10]==520000 and result['local_hour']==10
+    assert result['items'][0]['bank_fa']=='سامان'
+    restricted=(await client.get('/orders',headers=auth(REVIEWER))).json()
+    assert sum(restricted['confirmed_hourly_irt'])==20000
+    assert 'confirmed_hourly_irt' not in (await client.get('/orders?today=false',headers=auth(REVIEWER))).json()
+    assert (await client.get('/orders/5000',headers=auth(REVIEWER))).json()['bank_id']=='saman'
+    assert (await client.get('/orders/5004',headers=auth(REVIEWER))).status_code==404

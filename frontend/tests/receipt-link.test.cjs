@@ -147,6 +147,7 @@ test('notification phone renders local samples, requires explicit consent and ha
     runScripts:'outside-only',url:'https://fixture.invalid/'
   });
   const w=app.window, doc=w.document;
+  w.scrollTo=()=>{};
   try {
     let armed=false, calls=[], offline=false;
     const source={source_kind:'bank_sms',app_package:'sms.example',notification_title:'Fixture Bank',
@@ -179,4 +180,86 @@ test('notification phone renders local samples, requires explicit consent and ha
     assert.match(doc.body.textContent,/Panel unavailable/);
     assert.ok(find('SMS notification').disabled);
   } finally {w.close();}
+});
+
+const tickDApp=()=>new Promise(resolve=>setImmediate(resolve));
+async function openDApp(session,respond) {
+  const base=path.join(__dirname,'../../android/receipts/src/main/assets');
+  const app=new JSDOM(fs.readFileSync(path.join(base,'index.html'),'utf8'),{
+    runScripts:'outside-only',url:'https://fixture.invalid/'
+  });
+  const w=app.window, doc=w.document, calls=[];
+  w.scrollTo=()=>{};
+  w.confirm=()=>true;
+  w.ReceiptNative={call(id,method,args){
+    calls.push([method,JSON.parse(args)]);
+    const response=method==='session'?{value:session}:respond(method,JSON.parse(args));
+    if(response)w.nativeDone(id,JSON.stringify(response));
+  }};
+  w.eval(fs.readFileSync(path.join(base,'app.js'),'utf8'));
+  await tickDApp();
+  return {w,doc,calls,click:async selector=>{doc.querySelector(selector).click();await tickDApp();}};
+}
+
+test('DApp isolated preview shows local decisions and bank sources without external calls',async()=>{
+  const {w,doc,calls,click}=await openDApp({preview:true},()=>null);
+  try{
+    assert.match(doc.querySelector('.hero').textContent,/۱۲٬۸۵۰٬۰۰۰/);
+    await click('.order');
+    await click('.decision .primary');
+    assert.equal(doc.querySelector('.decision'),null);
+    w.backFromAndroid();await tickDApp();
+    assert.match(doc.querySelector('.hero').textContent,/۱۳٬۷۰۰٬۰۰۰/);
+    await click('nav button:last-child');await click('.wide');
+    assert.equal(doc.querySelectorAll('.source-row').length,2);
+    await click('.lang');
+    assert.equal(doc.documentElement.dir,'ltr');
+    w.backFromAndroid();await tickDApp();
+    assert.equal(doc.documentElement.dir,'rtl');
+    assert.deepEqual(calls.map(x=>x[0]),['session']);
+  }finally{w.close();}
+});
+
+test('DApp reads the server aggregate, requires a snapshot, and never repeats uncertain decisions',async()=>{
+  const session={connected:true,role:'review',project:'dbot',profile_id:'reviewer',live_approval:true};
+  const item={id:71,amount:900,status:'review',bank_id:'melli',bank_fa:'ملی',submitted:'1405/09/21 01:10'};
+  let snapshot,detail=0;
+  const {w,doc,calls,click}=await openDApp(session,method=>{
+    if(method==='orders')return {value:{items:[item],counts:{review:1},local_hour:1,
+      confirmed_hourly_irt:[12500,300,...Array(22).fill(0)]}};
+    if(method==='detail'){detail++;return {value:{...item,approval_snapshot:snapshot}};}
+    return {error:'قطع ارتباط',status:503};
+  });
+  try{
+    assert.match(doc.querySelector('.hero').textContent,/۱۲٬۸۰۰/);
+    assert.ok(doc.querySelector('.logo-melli'));
+    await click('.order');assert.equal(doc.querySelector('.decision'),null);
+    snapshot='fixture';w.backFromAndroid();await tickDApp();await click('.order');
+    const first=doc.querySelector('.decision .primary');
+    w.confirm=()=>false;first.click();
+    assert.equal(calls.filter(c=>c[0]==='approve').length,0);
+    w.confirm=()=>true;first.click();first.click();await tickDApp();
+    assert.deepEqual(calls.filter(c=>c[0]==='approve'),[['approve',{id:71,snapshot,amount:900,profile_id:'reviewer'}]]);
+    assert.match(doc.querySelector('.decision').textContent,/بررسی وضعیت سفارش/);
+    assert.equal(doc.querySelector('.decision .warn'),null);
+    snapshot=null;await click('.decision button');first.click();await tickDApp();
+    assert.equal(detail,3);assert.equal(doc.querySelector('.decision'),null);
+    assert.equal(calls.filter(c=>c[0]==='approve').length,1);
+  }finally{w.close();}
+});
+
+test('DApp handles old servers and a failed profile change without displaying the wrong project',async()=>{
+  const profiles=['a','b'].map(id=>({id,role:'review',host:id+'.example.org',project:'dlicence'}));
+  const {w,doc,click}=await openDApp({connected:true,role:'review',project:'dlicence',profile_id:'a',profiles},
+    method=>method==='orders'?{value:{items:[],counts:{confirmed:11}}}:{error:'offline',status:0});
+  try{
+    const hero=doc.querySelector('.hero');
+    assert.match(hero.textContent,/۱۱/);assert.doesNotMatch(hero.textContent,/تومان/);
+    assert.equal(hero.querySelector('.trend'),null);
+    await click('#switcher');
+    const select=doc.querySelector('#projects select');
+    select.value='b';select.dispatchEvent(new w.Event('change'));await tickDApp();
+    assert.equal(select.disabled,false);assert.equal(select.value,'a');
+    assert.match(doc.querySelector('main').textContent,/offline/);
+  }finally{w.close();}
 });

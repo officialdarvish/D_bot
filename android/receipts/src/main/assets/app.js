@@ -20,7 +20,7 @@ let filter = '';
 let search = '';
 let pageOffset = 0;
 const tabs = {today: 'امروز', receipts: 'رسیدها', follow: 'پیگیری', settings: 'تنظیمات'};
-const headings = {today: 'رسیدهای تأییدشده امروز', receipts: 'رسیدها', follow: 'پیگیری پرونده‌ها', settings: 'تنظیمات تطبیق'};
+const headings = {today: 'مدیریت رسیدها', receipts: 'رسیدها', follow: 'پیگیری پرونده‌ها', settings: 'تنظیمات'};
 const labels = {
   confirmed: 'تأیید شد', waiting: 'در انتظار اعلان واریز', suggested: 'پیشنهاد تطبیق', simulated: 'تطبیق شبیه‌سازی شد',
   review: 'نیازمند بررسی', queued: 'در صف بررسی', processing: 'در حال خواندن رسید', delivering: 'در حال تحویل', rejected:'رد شد',
@@ -32,18 +32,29 @@ const reasons = {
   existing_order: 'وضعیت ثبت‌شده در D Bot', no_signal: 'هنوز اعلان معتبری دریافت نشده است.',
   unreadable_or_conflict: 'زمان، مبلغ یا مقصد خوانا نیست یا با سفارش سازگار نیست.',
   deadline: 'مهلت انتظار اعلان پایان یافت.', late: 'اعلان پس از پایان مهلت رسیده است.',
-  ambiguous: 'اعلان یا سفارش یکتا نیست.', ceiling: 'مبلغ از سقف آزمایشی بالاتر است.',
+  ambiguous: 'اعلان یا سفارش یکتا نیست.', ceiling: 'مبلغ از سقف تعیین‌شده بالاتر است.',
   test_only: 'نتیجهٔ آزمایشی ثبت شد. تحویل واقعی در این محیط غیرفعال است.',
   match: 'مبلغ دقیق، حساب مقصد و زمان تراکنش در بازهٔ تطبیق هم‌خوان است.',
   ocr: 'در حال استخراج دادهٔ رسید', ocr_timeout: 'استخراج اطلاعات رسید کامل نشد.',
   replaced: 'تصویر رسید عوض شده است و بررسی دستی لازم است.',
   manual: 'این حساب روی بررسی دستی تنظیم شده است.', case: 'رسید پروندهٔ باز دارد.',
 };
-const icons = {
-  today: 'M3 11 12 3l9 8v9h-6v-6H9v6H3Z', receipts: 'M6 3h12v18l-3-2-3 2-3-2-3 2Z M9 8h6 M9 12h6',
-  follow: 'M20 7a8 8 0 1 0 1 8 M20 3v5h-5', settings: 'M12 3l2 3 4 1 1 4 2 2-3 3-1 4-4 1-3-2-4-1-1-4-2-3 3-2 1-4Z M15 12a3 3 0 1 0-6 0 3 3 0 0 0 6 0Z',
-  image: 'M3 5h18v14H3Z M3 16l5-5 4 4 3-3 6 6 M16 9h.1',
-  bank: 'M3 9h18L12 3Z M5 10v7m5-7v7m4-7v7m5-7v7M3 20h18',
+const icons={
+  today:'M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2M7 3v4m10-4v4M3 10h18',
+  receipts:'M5 3h14v18l-3.5-2-3.5 2-3.5-2L5 21Z M9 8h6 M9 12h6 M9 16h3',
+  follow:'M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0ZM16 16l5.5 5.5',
+  settings:'M9.6 2h4.8l.6 2.7 2 .9 2.5-1.1 2.3 4-2 1.8v3.4l2 1.8-2.3 4-2.5-1.1-2 .9-.6 2.7H9.6L9 19.3l-2-.9-2.5 1.1-2.3-4 2-1.8v-3.4l-2-1.8 2.3-4L7 5.6l2-.9Z M15.5 12a3.5 3.5 0 1 0-7 0 3.5 3.5 0 1 0 7 0',
+  bank:'M3 9h18L12 3Z M5 10v7m5-7v7m4-7v7m5-7v7M3 20h18',
+  ok:'M22 12a10 10 0 1 0-20 0 10 10 0 1 0 20 0M7 12l3.3 3.3L17 8.7',
+  clock:'M22 12a10 10 0 1 0-20 0 10 10 0 1 0 20 0M12 5.5V12l4 4',
+  alert:'M10 4Q12 1 14 4L22 18Q23 21 20 21H4Q1 21 2 18ZM12 9v4m0 4h.01',
+  shield:'M12 2l9 4v5q0 7-9 11Q3 18 3 11V6Z M8 12l3 3 5-6',
+  tick:'M4 13l5 5L20 6', close:'M5 5l14 14M19 5L5 19',back:'M9 5l7 7-7 7',
+  left:'M15 5l-7 7 7 7',down:'M6 9l6 6 6-6',plus:'M4 12h16M12 4v16',
+  refresh:'M20 5v6h-6M4 19v-6h6M20 11a8 8 0 0 0-15-3M4 13a8 8 0 0 0 15 3',
+  sms:'M5 4h14q3 0 3 3v9q0 2-3 2H9l-5 4v-4q-2 0-2-2V7q0-3 3-3ZM8 11h.1m3.9 0h.1m3.9 0h.1',
+  expand:'M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6M3 3l6 6m6 6 6 6',
+  link:'M10 14l4-4M7 12l-2 2a4 4 0 0 0 6 6l3-3 M17 12l2-2a4 4 0 0 0-6-6l-3 3'
 };
 
 function node(name, attr) {
@@ -78,7 +89,7 @@ function replace(container, children) {
   container.append.apply(container, children);
 }
 function ltr(text) { return node('bdi', {dir: 'ltr'}, text == null ? '—' : text); }
-function format(value) { return new Intl.NumberFormat('en-US').format(value); }
+function format(value) { return new Intl.NumberFormat('fa-IR').format(value); }
 function money(value) { return value == null ? '—' : node('span', null, ltr(format(value)), ' تومان'); }
 function normalizedDigits(value) {
   return value.replace(/[۰-۹٠-٩]/g, c => String(c.charCodeAt(0) & 15));
@@ -106,120 +117,212 @@ function native(method, args) {
   });
 }
 
-const samples = [
-  {id: 1043, amount: 560000, status: 'confirmed', submitted: '1405/09/23 10:15', transaction: '1405/09/23 10:14', reason: 'existing_order'},
-  {id: 1042, amount: 385000, status: 'simulated', submitted: '1405/09/23 10:02', transaction: '1405/09/23 10:02', reason: 'test_only'},
-  {id: 1041, amount: 475000, status: 'waiting', submitted: '1405/09/23 10:11', reason: 'no_signal'},
-  {id: 1040, amount: 219000, status: 'review', submitted: '1405/09/23 09:42', reason: 'unreadable_or_conflict'},
+const bar=document.getElementById('bar');
+const photo=document.getElementById('photo');
+let demoBank=false;
+let sourceEditor=false;
+let connection='checking';
+let decisionPending=false;
+let bankEnglish=false;
+let previousScroll=0;
+const bt=(fa,en)=>bankEnglish?en:fa;
+const bankScreen=()=>demo ? demoBank : session.role==='device' && !adding;
+const project=()=>session.project==='dlicence'?'D Licence':'D BOT';
+const faDigits=v=>String(v).replace(/[0-9]/g,d=>'۰۱۲۳۴۵۶۷۸۹'[d]);
+const stamp=v=>ltr(v?faDigits(v):null);
+const ref=v=>ltr('#'+(/^[0-9]+$/.test(String(v))?faDigits(v):v));
+function framed(text,style='card') {return node('div',{class:style},text);}
+function actionIcon(name,label,action,style='ghost'){
+  const b=button(icon(name),action,style);
+  b.setAttribute('aria-label',label);
+  return b;
+}
+function bankName(bank){
+  const name=bank.bank_fa;
+  if(!name)return 'رسید پرداخت';
+  return /^(بانک|مؤسسه|مصرف)/.test(name)?name:'بانک '+name;
+}
+function emblem(id){
+  const known=/^[a-z]{2,16}$/.test(id||'') && id!=='dbot';
+  return node('span',{class:known?'emblem logo-'+id:'glyph','aria-hidden':'true'},known?null:icon('bank'));
+}
+function indicate(state){
+  connection=state;
+  const pill=document.getElementById('connection');
+  if(!pill)return;
+  pill.className='connection '+(demo?'sample':state);
+  const label=demo?bt('نسخهٔ نمایشی','Preview'):state==='online'?bt('متصل','Connected'):
+    state==='offline'?bt('قطع ارتباط','Offline'):bt('بررسی اتصال','Checking');
+  replace(pill,[node('i'),label]);
+}
+const samples=[
+  {id:1048,amount:850000,status:'waiting',bank_id:'mellat',bank_fa:'ملت',suffix:'4821',submitted:'1405/09/23 10:42',transaction:'1405/09/23 10:41',reason:'no_signal'},
+  {id:1047,amount:2000000,status:'confirmed',bank_id:'saman',bank_fa:'سامان',suffix:'0139',submitted:'1405/09/23 10:15',transaction:'1405/09/23 10:14',confirmed_at:'1405/09/23 10:18'},
+  {id:1046,amount:10000000,status:'confirmed',bank_id:'melli',bank_fa:'ملی',suffix:'6725',submitted:'1405/09/23 09:47',transaction:'1405/09/23 09:45',confirmed_at:'1405/09/23 09:49'},
+  {id:1045,amount:475000,status:'review',bank_id:'tejarat',bank_fa:'تجارت',suffix:'6298',submitted:'1405/09/23 09:10',reason:'unreadable_or_conflict'},
+  {id:1044,amount:350000,status:'confirmed',bank_id:'mellat',bank_fa:'ملت',suffix:'4821',submitted:'1405/09/23 08:42',confirmed_at:'1405/09/23 08:45'},
+  {id:1043,amount:600000,status:'suggested',bank_id:'pasargad',bank_fa:'پاسارگاد',suffix:'2045',submitted:'1405/09/23 07:25',transaction:'1405/09/23 07:24',reason:'match'},
+  {id:1042,amount:320000,status:'confirmed',bank_id:'sepah',bank_fa:'سپه',suffix:'4766',submitted:'1405/09/23 06:12',confirmed_at:'1405/09/23 06:15'},
+  {id:1041,amount:180000,status:'confirmed',bank_id:'saman',bank_fa:'سامان',suffix:'0139',submitted:'1405/09/23 01:10',confirmed_at:'1405/09/23 01:11'}
 ];
-const demoSettings = {card_id: 1, suffix: '4821', mode: 'suggest', wait_seconds: 1800, match_seconds: 60, ceiling: 0, paused: true};
+const demoSettings={card_id:1,suffix:'4821',mode:'suggest',wait_seconds:1800,match_seconds:60,ceiling:0,paused:true};
+const demoAccount={bank_id:'saman',bank_fa:'سامان',bank_en:'Saman',suffix:'0139',sources:[
+  {source_kind:'bank_sms',notification_title:'0999920000',app_package:'sms.example',source_id:'sms'},
+  {source_kind:'bank_notification',notification_title:'بلو',app_package:'com.samanpr.blu',source_id:'app'}
+]};
 
-async function api(method, args) {
-  if (!demo) return native(method, args);
-  if (method === 'orders') {
-    return {day: '1405/09/23', timezone: 'Asia/Tehran', more: false,
-      counts: samples.reduce((totals, item) => { totals[item.status] = (totals[item.status] || 0) + 1; return totals; }, {}),
-      items: samples.filter(x => (!args.id || String(x.id) === String(args.id)) && (!args.status || x.status === args.status))};
+async function api(method,args){
+  if(!demo){
+    const id=session.profile_id;
+    try{
+      const data=await native(method,args);
+      if(!demo && session.profile_id===id)indicate('online');
+      return data;
+    } catch(e){
+      if(!demo && id===session.profile_id && (!e.status||[401,403,503].includes(e.status)))indicate('offline');
+      throw e;
+    }
   }
-  if (method === 'detail') {
-    const item = samples.find(x => x.id === args.id);
-    return Object.assign({}, item, {suffix: '4821', has_image: true,
-      receipt: {amount: item.amount, suffix: '4821'},
-      signal: item.status === 'simulated' ? {amount: item.amount, suffix: '4821', received: '1405/09/23 10:25', transaction: item.transaction} : null});
+  // The offline demo never submits a decision or a source to a device profile.
+  if(method==='orders'){
+    const counts={}, hourly=Array(24).fill(0);
+    for(const s of samples){
+      counts[s.status]=(counts[s.status]||0)+1;
+      if(s.status==='confirmed')hourly[Number(s.confirmed_at.slice(-5,-3))]+=s.amount;
+    }
+    return {day:'1405/09/23',timezone:'Asia/Tehran',more:false,counts,confirmed_hourly_irt:hourly,local_hour:10,
+      items:samples.filter(s=>(!args.id||String(s.id)===String(args.id))&&(!args.status||s.status===args.status))};
   }
-  if (method === 'flag') {
-    const row = samples.find(x => x.id === args.id);
-    row.status = 'review'; row.case_status = 'open'; row.reason = 'case';
-    return {};
+  if(method==='detail'){
+    const s=samples.find(row=>row.id===args.id);
+    return {...s,has_image:true,receipt:{amount:s.amount,suffix:s.suffix},
+      signal:s.status==='suggested'?{amount:s.amount,suffix:s.suffix,received:s.submitted,transaction:s.transaction}:null};
   }
-  if (method === 'accounts') return {items: [demoSettings], editable: true};
-  if (method === 'settings') { Object.assign(demoSettings, args.settings); return demoSettings; }
-  throw new Error('عملیات فقط با اتصال آزمایشی در دسترس است.');
+  if(method==='flag'){
+    const s=samples.find(row=>row.id===args.id);
+    if(s.status!=='confirmed')s.status='review';
+    s.reason='case';s.case_status='open';return {};
+  }
+  if(method==='accounts')return {items:[demoSettings],editable:true};
+  if(method==='settings'){Object.assign(demoSettings,args.settings);return {};}
+  throw new Error('عملیات واقعی در پیش‌نمایش غیرفعال است.');
 }
 
-function islands() {
-  nav.hidden = !demo && (adding || !session.connected || session.role === 'device');
-  replace(nav, Object.keys(tabs).map(tab => {
-    const b = button([icon(tab), node('span', {class:'island-label'}, tabs[tab])], () => navigate(tab));
-    if (tab === current) b.setAttribute('aria-current', 'page');
+function islands(){
+  nav.hidden=!!selected||adding||bankScreen()||(!demo&&!session.connected);
+  replace(nav,Object.keys(tabs).map(tab=>{
+    const b=button([icon(tab),node('span',null,tabs[tab])],()=>navigate(tab));
+    if(tab===current)b.setAttribute('aria-current','page');
     return b;
   }));
 }
-
-function navigate(tab) {
-  current = tab;
-  selected = null;
-  filter = tab === 'follow' ? 'review' : '';
-  search = '';
-  pageOffset = 0;
-  render(true);
+function navigate(tab,status=''){
+  current=tab;selected=null;detailData=null;
+  filter=tab==='follow'?'review':status;
+  search='';pageOffset=0;render(true);
 }
-window.backFromAndroid = () => {
-  if (dialog.open) dialog.close();
-  else if (adding) { adding = false; render(true); }
-  else if (selected) { selected = null; render(true); }
-  else if (current !== 'today') navigate('today');
+function back(){
+  if(photo.open){photo.close();return;}
+  if(dialog.open){dialog.close();return;}
+  if(!projects.hidden){toggleProjects();return;}
+  if(adding){adding=false;if(session.role!=='device')bankEnglish=false;render(true);return;}
+  if(selected){
+    selected=null;detailData=null;
+    render(true).then(()=>{if(!selected)window.scrollTo(0,previousScroll);});
+    return;
+  }
+  if(sourceEditor){closeSource();return;}
+  if(demoBank){demoBank=false;bankEnglish=false;render(true);return;}
+  if(current!=='today')navigate('today');
   else title.focus();
-};
-
-function demoStart() {
-  demo = true;
-
-  navigate('today');
+}
+window.backFromAndroid=back;
+function demoStart(){demo=true;bankEnglish=false;demoBank=false;navigate('today');}
+async function selectProject(id){
+  try{
+    await native('selectProfile',{id});
+    session=await native('session');
+    adding=false;sourceEditor=false;connection='checking';bankEnglish=false;
+    navigate('today');
+  }catch(e){
+    showError(e);
+    const select=projects.querySelector('select');
+    if(select){select.value=session.profile_id;select.disabled=false;}
+  }
+}
+async function addProject(){
+  try{
+    if(session.role==='device'&&session.account&&session.account.bank_id)await native('cancelLearn');
+    sourceEditor=false;adding=true;selected=null;detailData=null;render(true);
+  }catch(e){showError(e);}
+}
+function toggleProjects(){
+  projects.hidden=!projects.hidden;
+  const b=document.getElementById('switcher');
+  if(b)b.setAttribute('aria-expanded',String(!projects.hidden));
+}
+function brand(){
+  return node('div',{class:'wordmark',dir:'ltr'},node('span',{class:'brand-type'},'DApp',node('small',null,'D BOT')),
+    node('span',{class:'mark','aria-hidden':'true'}));
+}
+function projectBar(){
+  projects.hidden=true;
+  const isBank=bankScreen(), loginVisible=!demo&&(!session.connected||adding);
+  const secondary=selected||isBank;
+  const top=secondary?node('div',{class:'bar-title'},selected||demoBank||sourceEditor?
+    actionIcon('back',bt('بازگشت','Back'),back):null,node('strong',null,title.textContent)):brand();
+  const status=node('span',{id:'connection'});
+  const controls=node('div',{class:'controls'});
+  if(isBank||loginVisible)controls.append(button(bt('English','فارسی'),()=>{bankEnglish=!bankEnglish;render();},'lang'));
+  if(!loginVisible){
+    if(demo||selected)controls.append(status);
+    else {
+      const switcher=button([status,icon('down')],toggleProjects,'switcher');
+      switcher.id='switcher';switcher.setAttribute('aria-expanded','false');
+      switcher.setAttribute('aria-label',bt('اتصال و تغییر پروژه','Connection and profiles'));
+      controls.append(switcher);
+    }
+  }
+  if(!isBank && !selected && !loginVisible)controls.append(actionIcon('refresh','به‌روزرسانی',()=>render(),'round'));
+  replace(bar,[top,controls]);indicate(connection);
+  const context=document.getElementById('project-name');
+  context.hidden=demo||loginVisible||!session.host;
+  replace(context,context.hidden?[]:[ltr(project()),'·',ltr(session.host)]);
+  title.className=secondary||loginVisible?'sr':'';
+  if(demo||!session.connected||adding||selected){replace(projects,[]);return;}
+  const options=(session.profiles||[]).map(p=>[p.id,(p.project==='dlicence'?'D Licence':'D BOT')+
+    ' · '+(p.role==='device'?bt('اعلان · ••','Notifications · ••')+p.suffix:bt('بررسی','Review'))+' · '+p.host]);
+  const select=dropdown(options,session.profile_id);
+  select.addEventListener('change',()=>{select.disabled=true;void selectProject(select.value);});
+  replace(projects,[field(bt('پروژهٔ فعال','Active project'),select),button([icon('plus'),bt('افزودن پروژه / دستگاه','Add project / device')],addProject)]);
+}
+function login(){
+  const token=node('input',{id:'panel-token',type:'password',dir:'ltr',autocomplete:'off',spellcheck:'false',
+    autocapitalize:'none',maxlength:'400',required:'',placeholder:'https://…'});
+  const errors=node('p',{role:'alert'});
+  const submit=node('button',{type:'submit',class:'primary'},icon('link'),bt('اتصال به پنل','Connect'));
+  const form=node('form',{class:'card stack login'},node('h2',null,bt('اتصال به پنل','Connect to panel')),
+    node('p',{class:'muted'},bt('لینک خصوصی را از پنل بگیرید. کد خرید لایسنس را فقط در وب وارد کنید.',
+      'Get a private link from the panel. Enter your purchase code on the web only.')),
+    field(bt('لینک لایسنس','Licence link'),token),errors,submit);
+  form.onsubmit=async e=>{
+    e.preventDefault();submit.disabled=true;errors.textContent='';
+    try{
+      await native('pair',{panel_token:token.value.trim()});token.value='';
+      session=await native('session');adding=false;connection='online';
+      if(session.role!=='device')bankEnglish=false;
+      navigate('today');
+    }catch(error){errors.textContent=bankEnglish?(error.status===409?'Check for an existing profile for this card or project.':
+      error.status===422?'Enter a valid pairing link.':sourceError(error)):error.message;}
+    finally{submit.disabled=false;}
+  };
+  replace(content,[node('div',{class:'stack entry'},node('img',{src:'card.svg',class:'art',alt:''}),form,
+    adding?button(bt('بازگشت','Back'),back):button(bt('نمایش اطلاعات نمونه','View demo'),demoStart,'subtle'),credit())]);
+}
+function credit(){
+  return node('small',{class:'credit',dir:'ltr'},node('span',{class:'logo-dbot'}),'DApp · © 2026 Darvish Style / D BOT');
 }
 
-async function selectProject(id) {
-  try {
-    await native('selectProfile', {id});
-    if (dialog.open) dialog.close();
-    session = await native('session');
-    adding = false; selected = null; detailData = null; current = 'today';
-    filter = ''; search = ''; pageOffset = 0;
-    render(true);
-  } catch (e) { showError(e); }
-}
-
-function projectBar() {
-  projects.hidden = demo || !session.connected || adding;
-  if (projects.hidden) { replace(projects, []); return; }
-  const options = (session.profiles || []).map(p => [p.id, (p.project === 'dlicence' ? 'D Licence' : 'D BOT') +
-    ' · ' + (p.role === 'device' ? bt('اعلان · ••','Notifications · ••') + p.suffix : bt('بررسی','Review')) + ' · ' + p.host]);
-  const select = dropdown(options, session.profile_id);
-  select.setAttribute('aria-label', bt('پروژهٔ فعال','Active project'));
-  select.addEventListener('change', () => { select.disabled = true; void selectProject(select.value); });
-  replace(projects, [field(bt('پروژهٔ فعال','Active project'), select),
-    button(bt('افزودن پروژه / دستگاه','Add project / device'), async () => {
-      if(session.role==='device' && session.account?.bank_id) await native('cancelLearn');
-      adding = true; selected = null; detailData = null; render(true);
-    })]);
-}
-
-function login() {
-  const token = node('input', {id:'panel-token', type:'password', dir:'ltr', autocomplete:'off',
-    spellcheck:'false', autocapitalize:'none', maxlength:'400', required:''});
-  const errors = node('p', {role:'alert'});
-  const submit = node('button', {type:'submit', class:'primary'}, bt('اتصال به پنل','Connect'));
-  const form = node('form', {class:'card stack'}, node('h2', null, bt('اتصال به وب‌پنل','Connect to panel')),
-    node('p', {class:'muted'}, bt('لینک یک‌بارمصرف را از بخش اتصال اپ پنل بگیرید. لینک به اولین دستگاه متصل می‌شود.','Get a single-use link from the panel. It binds to the first phone to connect.')),
-    field(bt('لینک لایسنس','Licence link'), token), submit, errors);
-  form.addEventListener('submit', async e => {
-    e.preventDefault();
-    submit.disabled = true; errors.textContent = '';
-    try {
-      await native('pair', {panel_token:token.value.trim()});
-      token.value = '';
-      session = await native('session');
-      adding = false; selected = null; detailData = null; current = 'today'; filter = ''; search = ''; pageOffset = 0;
-      render(true);
-    } catch (error) { errors.textContent = bankEnglish ? (error.status===409?'Check for an existing connection for this card or project.':
-      error.status===422?'Enter a valid pairing link.':sourceError(error)) : error.message; }
-    finally { submit.disabled = false; }
-  });
-  replace(content, [node('div', {class:'stack',dir:bankEnglish?'ltr':'rtl'}, button(bt('English','فارسی'),()=>{bankEnglish=!bankEnglish;render();}), form, adding ? button(bt('بازگشت','Back'), () => {adding = false; render(true);}) : button(bt('نمایش اطلاعات نمونه','View demo'), demoStart))]);
-}
-
-let bankEnglish=false;
-const bt=(fa,en)=>bankEnglish?en:fa;
 function sourceError(e) {
   if(e.status===401 || e.status===403) return bt('اتصال مجاز نیست یا منقضی شده. دسترسی دستگاه را بررسی کنید.','Connection expired or denied. Check device access.');
   if(e.status===409) return bt('زمان نمونه تمام شده یا بانک تغییر کرده است. دوباره بررسی کنید.','Sample expired or bank changed. Check again.');
@@ -227,62 +330,98 @@ function sourceError(e) {
   return bt('پنل در دسترس نیست. تغییرات تأیید نشد.','Panel unavailable. Changes were not confirmed.');
 }
 
-async function device(version) {
-  const refreshed=await native('session');
-  if(version!==rendering) return;
-  session=refreshed;
-  const account=session.account||{}, id=session.profile_id;
-  const current=()=>version===rendering && id===session.profile_id;
-  title.textContent=bt('گوشی دریافت اعلان','Notification phone');
-  const box=node('div',{class:'stack',dir:bankEnglish?'ltr':'rtl',lang:bankEnglish?'en':'fa'});
-  const notice=node('p',{role:'status',class:'muted'});
-  const panel=node('div',{class:'card stack'});
-  const list=node('div',{class:'stack'});
-  const action=async(method,args)=>{
-    try { await native(method,args); if(current())await render(); }
-    catch(e){if(current())notice.textContent=sourceError(e);}
+async function closeSource(){
+  try{
+    if(!demo)await native('cancelLearn');
+    sourceEditor=false;render(true);
+  }catch(error){showError(error);}
+}
+
+async function device(version){
+  const refreshed=demo?{account:demoAccount,queued:0}:await native('session');
+  if(version!==rendering)return;
+  if(!demo)session=refreshed;
+  const account=refreshed.account||{}, id=refreshed.profile_id;
+  const current=()=>version===rendering&&(demo||id===session.profile_id);
+  const box=node('div',{class:'stack device',dir:bankEnglish?'ltr':'rtl',lang:bankEnglish?'en':'fa'});
+  const notice=node('p',{role:'status',class:'muted mini'});
+  const showSourceError=e=>{
+    if(current()){notice.className='error';notice.textContent=sourceError(e);}
   };
-  box.append(button(bt('English','فارسی'),()=>{bankEnglish=!bankEnglish;render();}),
-    node('h2',null,(bankEnglish?account.bank_en:account.bank_fa)||bt('حساب متصل','Paired account'),' · ',ltr('••'+account.suffix)),
-    notice,message(bt('فقط بررسی دستی • تأیید منبع، واریز را اثبات نمی‌کند.','Manual review only • Source approval does not prove a deposit.')),
-    node('p',null,bt('صف رمزگذاری‌شده: ','Encrypted queue: '),ltr(session.queued)),
-    button(bt('دسترسی اعلان‌ها','Notification access'),()=>native('notificationAccess').catch(e=>{notice.textContent=sourceError(e);})),
-    panel,list,button(bt('ارسال مجدد و تازه‌سازی','Retry and refresh'),()=>action('retry')),
-    button(bt('قطع اتصال دستگاه','Disconnect phone'),disconnect));
-  if(session.warning||session.syncNotice) box.prepend(message(bt('اعلان‌های ارسال‌نشده را بررسی کنید.','Check unsent notifications.')));
+  const permission=button(bt('دسترسی اعلان‌ها','Notification access'),()=>native('notificationAccess').catch(showSourceError));
+  const panel=node('div',{class:'card stack enrollment'});
+  const list=node('section',{class:'card sources'});
+  const action=async(method,args)=>{
+    try{
+      await api(method,args);
+      if(current()){sourceEditor=false;await render(true);}
+    }catch(error){showSourceError(error);}
+  };
+  const identity=account.bank_id?(bankEnglish?account.bank_en:bankName(account)):bt('حساب متصل','Paired account');
+  box.append(node('section',{class:'card-art'},node('img',{src:'card.svg',class:'art',alt:''}),
+    node('h2',null,identity),ltr('••••  '+(bankEnglish?account.suffix:faDigits(account.suffix)))),notice);
+  if(!demo && (session.warning||session.syncNotice))box.append(message(bt('اعلان‌های ارسال‌نشده را بررسی کنید.','Check unsent notifications.')));
+  if(!sourceEditor)box.append(list);
+  const safety=framed([icon('shield'),bt('بررسی دستی فعال است','Manual review is active')],'safe');
+  const more=node('div',{class:'stack tools'},node('p',{class:'muted mini'},bt('صف رمزگذاری‌شده: ','Encrypted queue: '),ltr(refreshed.queued)),
+    permission,
+    button(bt('ارسال مجدد و تازه‌سازی','Retry and refresh'),()=>action('retry')),
+    button(bt('قطع اتصال دستگاه','Disconnect phone'),disconnect,'warn'));
+  if(!demo && !sourceEditor)box.append(more);
   replace(content,[box]);
   if(!account.bank_id){
-    panel.append(node('p',null,account.title||'—',' · ',account.sms_title||''),
-      node('p',null,bt('اتصال قدیمی است. برای شناسایی منبع، بانک را در پنل انتخاب و گوشی را با لینک جدید متصل کنید.',
-      'Legacy connection. Select the bank in the panel and pair again to discover sources.')));
-    notice.textContent=bt('اتصال قبلی • وضعیت آنلاین بررسی نشده','Legacy pairing • Live status not checked');
+    list.append(node('h2',null,bt('اتصال قبلی','Legacy pairing')),node('p',null,account.title||'—',' · ',account.sms_title||''),
+      node('p',null,bt('برای شناسایی منبع، بانک را در پنل انتخاب و گوشی را با لینک جدید متصل کنید.',
+      'Select a bank in the panel and pair again to discover sources.')));
+    notice.textContent=bt('وضعیت آنلاین بررسی نشده','Live status not checked');
     return;
   }
   notice.textContent=bt('در حال بررسی اتصال…','Checking connection…');
   let rows=account.sources||[], online=false;
-  try {
-    const data=await native('bankSources');
-    if(!current())return;
-    rows=data.sources;online=true;notice.textContent=bt('اتصال پنل برقرار است','Panel connected');
-  }catch(e){if(!current())return;notice.textContent=sourceError(e);}
-  const kindLabel=k=>k==='bank_sms'?bt('اعلان پیامک','SMS notification'):bt('اعلان برنامهٔ بانک','Bank app notification');
-  function sourceInfo(s) {
-    return node('div',{class:'stack'},node('strong',null,kindLabel(s.source_kind),' · ',node('bdi',null,s.notification_title)),
-      ltr(s.app_package),node('small',{class:'muted',style:'overflow-wrap:anywhere'},bt('گواهی: ','Certificate: '),ltr(s.signing_cert||bt('نامشخص','Unavailable'))));
+  if(!demo){
+    try{
+      const data=await api('bankSources');
+      if(!current())return;
+      rows=data.sources;online=true;notice.textContent=bt('اتصال پنل برقرار است','Panel connected');notice.className='sr';
+    }catch(e){if(!current())return;notice.textContent=sourceError(e);}
+  }else notice.textContent='';
+  const kindLabel=k=>k==='bank_sms'?bt('پیامک بانک','SMS notification'):bt('اعلان موبایل‌بانک','Bank app');
+  function sourceInfo(s){
+    return node('div',{class:'stack mini'},node('strong',null,kindLabel(s.source_kind),' · ',node('bdi',null,s.notification_title)),
+      ltr(s.app_package),node('small',{class:'muted'},bt('گواهی: ','Certificate: '),ltr(s.signing_cert||bt('نامشخص','Unavailable'))));
   }
-  list.append(node('h2',null,bt('منابع انتخاب‌شده','Selected sources')));
-  if(!rows.length)list.append(node('p',null,bt('هنوز منبعی ثبت نشده است.','No sources added yet.')));
+  list.append(node('h2',null,bt('منابع ثبت‌شده','Registered sources')));
+  if(!rows.length)list.append(node('p',{class:'muted mini'},bt('هنوز منبعی ثبت نشده است.','No sources added yet.')));
   for(const s of rows){
+    const sms=s.source_kind==='bank_sms', expired=!demo && !(s.valid_until*1000>Date.now());
     const remove=button(bt('حذف منبع','Remove source'),()=>{
       if(window.confirm(bt('این منبع حذف شود؟','Remove this source?')))action('removeSource',{source_id:s.source_id});
-    });
+    },'warn');
     remove.disabled=!online;
-    list.append(node('div',{class:'card stack'},sourceInfo(s),
+    const label=!sms&&s.app_package==='com.samanpr.blu'?bt('اعلان بلو','Blu notification'):kindLabel(s.source_kind);
+    const head=node('summary',{class:'source-row'},framed(icon(sms?'sms':'bank'),'glyph'),
+      node('span',{class:'grow'},node('strong',null,label),node('bdi',{class:'muted mini',dir:'ltr'},sms?s.notification_title:s.app_package)),
+      expired?node('strong',{class:'waiting'},bt('منقضی','Expired')):framed(icon('tick'),'check'),icon('down'));
+    list.append(node('details',null,head,framed([sourceInfo(s),
+      demo?message(bt('این منبع نمایشی است.','Demo source only.')):[
       node('small',null,s.sample_complete?bt('نمونهٔ محلی کامل','Complete local sample'):bt('نمونهٔ محلی ناقص','Incomplete local sample')),
-      node('p',null,s.valid_until*1000>Date.now()?bt('اعتبار تا ','Valid until '):bt('منقضی • ','Expired • '),
-        new Date(s.valid_until*1000).toLocaleString(bankEnglish?'en-GB':'fa-IR')),remove));
+      node('p',null,expired?bt('منقضی • ','Expired • '):bt('اعتبار تا ','Valid until '),
+        s.valid_until?new Date(s.valid_until*1000).toLocaleString(bankEnglish?'en-GB':'fa-IR'):'—'),remove]],'stack sub')));
   }
-  const cancel=button(bt('لغو شناسایی','Cancel discovery'),()=>action('cancelLearn'));
+  const add=button([icon('plus'),bt('افزودن منبع','Add source')],()=>{sourceEditor=true;render(true);},'primary');
+  add.disabled=!online&&!demo;
+  if(!sourceEditor)box.insertBefore(safety,more.parentNode?more:null);
+  if(!sourceEditor&&rows.length)box.insertBefore(add,more.parentNode?more:null);
+  else box.insertBefore(panel,more.parentNode?more:null);
+  const cancel=button(bt('لغو شناسایی','Cancel discovery'),closeSource);
+  if(demo){
+    if(sourceEditor)panel.append(node('h2',null,bt('افزودن منبع','Add source')),
+      message(bt('در نسخهٔ متصل، یک اعلان واریز را روی گوشی شناسایی و با گردش حساب تطبیق دهید. پیش‌نمایش به اعلان‌ها دسترسی ندارد.',
+      'On a paired phone, compare a real deposit with your statement. Preview has no access to notifications.')),button(bt('بازگشت','Back'),back));
+    return;
+  }
+
+
   let shownSample;
   async function check() {
     if(!current())return;
@@ -309,158 +448,269 @@ async function device(version) {
         node('p',null,s.amount_irt?format(s.amount_irt)+bt(' تومان · ',' toman · ')+s.time:bt('مبلغ یا مقصد قابل تطبیق نیست.','Amount or destination not matched.')),
         node('p',null,s.complete?bt('اطلاعات برای بررسی دستی موجود است.','Details available for manual review.'):bt('نمونه ناقص است و تراکنش ارسال نمی‌شود.','Incomplete sample. No transaction will be sent.')),
         node('label',null,verified,' ',bt('منبع و واریز واقعی را با گردش حساب تطبیق دادم.','I checked this source and deposit against the bank statement.')),save,cancel]);
-    }catch(e){if(current())notice.textContent=sourceError(e);}
+    }catch(e){showSourceError(e);}
   }
   async function start(kind){
     try{
       await native('learn',{kind});
       if(!current())return;
+      sourceEditor=true;
       replace(panel,[message(bt('تا ۵ دقیقه صفحه را باز نگه دارید و منتظر یک واریز واقعی بمانید. متن اعلان ذخیره یا ارسال نمی‌شود.',
         'Keep this screen open for up to five minutes for a real deposit. Notification text stays transient and local.')),cancel]);
       await check();
-    }catch(e){notice.textContent=sourceError(e);}
+    }catch(e){showSourceError(e);}
   }
   panel.append(node('h2',null,bt('افزودن منبع','Add source')),
+    permission,
     node('p',null,bt('پس از دادن دسترسی، نوع اعلان را انتخاب کنید. برای هر فرستندهٔ تازه همین کار را تکرار کنید.',
       'Grant access, then select a notification type. Repeat for each new sender.')));
   for(const kind of ['bank_notification','bank_sms']){
     const b=button(kindLabel(kind),()=>start(kind),'primary');b.disabled=!online;panel.append(b);
   }
-  if((await native('sample')).waiting && current()){replace(panel,[cancel]);check();}
+  if(sourceEditor)panel.append(button(bt('بازگشت','Back'),back));
+  if(online && (await native('sample')).waiting && current()){
+    if(!sourceEditor){sourceEditor=true;render(true);return;}
+    replace(panel,[message(bt('در انتظار واریز…','Waiting for a deposit…')),cancel]);check();
+  }
 }
 
 async function disconnect() {
-  if (session.role === 'device' && session.queued && !window.confirm(bt('با قطع اتصال، اعلان‌های ارسال‌نشده پاک می‌شوند. ادامه می‌دهید؟','Disconnecting clears unsent notifications. Continue?'))) return;
+  const prompt=session.role==='device' && session.queued
+    ?bt('با قطع اتصال، اعلان‌های ارسال‌نشده پاک می‌شوند. ادامه می‌دهید؟','Disconnecting clears unsent notifications. Continue?')
+    :bt('اتصال این پروفایل قطع شود؟','Disconnect this profile?');
+  if(!window.confirm(prompt))return;
   try {
-    await native('disconnect');
+    await native('disconnect');sourceEditor=false;connection='checking';bankEnglish=false;
     session = await native('session'); selected = null; detailData = null; current = 'today'; adding = false; filter = ''; search = ''; pageOffset = 0;
     render(true);
   } catch (e) { showError(e); }
 }
 
 function showError(error) { content.prepend(failure(error)); announce.textContent = error.message; }
-function row(item) {
-  return button([
-    node('div', {class:'order-top'}, node('span', {class:'icon-row order-id'}, icon('receipts'), ltr('#' + item.id)),
-      node('span', {class:'badge '+item.status}, labels[item.status] || 'وضعیت نامشخص')),
-    node('div', null, money(item.amount)), node('time', {class:'muted mini', dir:'ltr'}, item.submitted || '—')
-  ], () => { selected = item.id; render(true); }, 'order card');
+function tone(status){
+  if(status==='confirmed')return 'confirmed';
+  if(status==='rejected')return 'rejected';
+  if(status==='review')return 'review';
+  if(status==='suggested'||status==='simulated')return 'suggested';
+  return 'waiting';
 }
-
-function dropdown(values, initial) {
-  const select = node('select', null, values.map(([value, name]) => node('option', {value}, name)));
-  select.value = String(initial);
-  return select;
+function row(item){
+  const state=tone(item.status), status=labels[item.status]||'وضعیت نامشخص';
+  const time=(item.submitted||'').slice(-5);
+  const detail=current!=='today';
+  const b=button([emblem(item.bank_id),node('div',{class:'grow'},
+    node('strong',null,item.bank_id?bankName(item):['سفارش ',ref(item.id)]),
+    node('span',{class:'order-money'},money(item.amount)),
+    detail&&item.bank_id?node('small',{class:'muted'},ref(item.id)):null),
+    node('div',{class:'row-status '+state},icon(({confirmed:'ok',rejected:'close',review:'alert',suggested:'shield'})[state]||'clock'),
+      detail?node('small',null,status):null,stamp(detail?item.submitted:time))],()=>{
+        previousScroll=window.scrollY;selected=item.id;render(true);
+      },'order card');
+  b.setAttribute('aria-label',[bankName(item),'سفارش',item.id,item.amount,'تومان',status,item.submitted].join('، '));
+  return b;
 }
-
-async function list(version) {
-  const today = current === 'today', requested = await api('orders', {
-    today, status:filter, id:search, offset:pageOffset
-  });
-  if (version !== rendering) return;
-  const items = requested.items || [];
-  const filters = dropdown([['','همهٔ وضعیت‌ها']].concat(Object.keys(labels).map(k => [k, labels[k]])), filter);
-  filters.addEventListener('change', () => { filter = filters.value; pageOffset = 0; render(); });
-  const input = node('input',{inputmode:session.project === 'dlicence' ? 'text' : 'numeric',type:'search',dir:'ltr','aria-label':'شماره سفارش',placeholder:'#1042'});
-  input.value = search;
-  const submit = node('button', {type:'submit'}, 'جست‌وجو');
-  const form = node('form',{class:'search'},input,submit);
-  form.addEventListener('submit', e => {
+function dropdown(values,initial){
+  const select=node('select',null,values.map(([value,name])=>node('option',{value},name)));
+  select.value=String(initial);return select;
+}
+function vector(tag,attrs){
+  const el=document.createElementNS('http://www.w3.org/2000/svg',tag);
+  Object.keys(attrs).forEach(key=>el.setAttribute(key,attrs[key]));return el;
+}
+function chart(points){
+  const svg=vector('svg',{viewBox:'0 0 360 128',preserveAspectRatio:'none','aria-hidden':'true'});
+  const defs=vector('defs',{}), grad=vector('linearGradient',{id:'haze',x2:0,y2:1});
+  grad.append(vector('stop',{offset:'0%','stop-color':'#75ffff','stop-opacity':'.52'}),
+    vector('stop',{offset:'100%','stop-color':'#86f5ff','stop-opacity':'0'}));
+  defs.append(grad);svg.append(defs);
+  for(let i=0;i<16;i++){
+    svg.append(vector('path',{d:'M-10 '+(90+i*4)+' Q64 '+(65+i*7)+' 170 '+(106+i*2)+' T377 '+(75+i*5),
+      stroke:'#87dbff','stroke-opacity':'.23','stroke-width':'.65',fill:'none'}));
+  }
+  if(!points || points.length<2 || !points.some(Boolean))return svg;
+  const max=Math.max(...points), tick=137/(points.length-1);
+  let d='M16 103', lastY=103;
+  for(let i=1;i<points.length;i++){
+    const x=16+i*tick, y=103-69*points[i]/max;
+    d+=' C'+(x-tick*.55)+' '+lastY+' '+(x-tick*.45)+' '+y+' '+x+' '+y;
+    lastY=y;
+  }
+  svg.append(vector('path',{d:d+' L153 125 H16Z',fill:'url(#haze)'}),
+    vector('path',{d,stroke:'#95ffff','stroke-width':'2.4',fill:'none',class:'trend'}),
+    vector('circle',{cx:153,cy:lastY,r:8,fill:'#98ffff','fill-opacity':'.3'}),
+    vector('circle',{cx:153,cy:lastY,r:4,fill:'white',stroke:'#9affff','stroke-width':1.4}));
+  return svg;
+}
+function hero(result){
+  const h=result.confirmed_hourly_irt, hour=result.local_hour;
+  const valid=Array.isArray(h)&&h.length===24&&Number.isInteger(hour)&&hour>=0&&hour<24&&h.every(n=>Number.isSafeInteger(n)&&n>=0);
+  let total=0;
+  const points=valid?[0,...h.slice(0,hour+1).map(n=>(total+=n))]:null;
+  const known=valid&&Number.isSafeInteger(total);
+  const caption=known?'واریزی تأییدشدهٔ امروز':'رسیدهای امروز';
+  const block=node('section',{class:'hero'},chart(known?points:null),
+    node('div',{class:'sum'},node('span',null,caption),node('strong',null,known?ltr(format(total)):stamp((result.counts||{}).confirmed||0)),
+      node('small',null,known?'تومان':'تأییدشده')));
+  if(known&&total)block.setAttribute('aria-label','مجموع تأییدهای امروز تا ساعت '+hour+'، '+format(total)+' تومان');
+  return block;
+}
+function counters(counts){
+  const pending=['waiting','review','suggested','processing'].reduce((sum,k)=>sum+(counts[k]||0),0);
+  return node('div',{class:'pair metrics'},[
+    ['تأیید شده',counts.confirmed||0,'ok','confirmed'],['در انتظار بررسی',pending,'clock','waiting']
+  ].map(([label,count,symbol,state])=>framed([node('div',null,node('span',null,label),node('strong',null,faDigits(count))),icon(symbol)],'card metric '+state)));
+}
+async function list(version){
+  const today=current==='today';
+  const requested=await api('orders',{today,status:filter,id:search,offset:pageOffset});
+  if(version!==rendering)return;
+  const items=requested.items||[];
+  const filters=dropdown([['','همهٔ وضعیت‌ها']].concat(Object.keys(labels).map(k=>[k,labels[k]])),filter);
+  filters.setAttribute('aria-label','وضعیت رسید');
+  filters.onchange=()=>{filter=filters.value;pageOffset=0;render();};
+  const input=node('input',{inputmode:session.project==='dlicence'?'text':'numeric',type:'search',dir:'auto','aria-label':'شماره سفارش',placeholder:'شماره سفارش'});
+  input.value=search;
+  const form=node('form',{class:'search'},input,node('button',{type:'submit','aria-label':'جست‌وجو',class:'primary'},icon('follow')));
+  form.onsubmit=e=>{
     e.preventDefault();
-    search = normalizedDigits(input.value).replace(session.project === 'dlicence' ? /[^A-Za-z0-9_-]/g : /[^0-9]/g,'').slice(0,64);
-    pageOffset = 0; render();
-  });
-  const overview = today ? node('div', {class:'metrics'},
-    [['confirmed','تأییدشده'], ['waiting','در انتظار'], ['review','نیازمند بررسی']].map(([key,label]) =>
-      node('div',{class:'card counter '+key},node('strong', {dir:'ltr'},(requested.counts || {})[key] || 0),
-        node('span',null,label)))) : null;
-  replace(content, [node('div',{class:'stack'},
-    demo ? message('نمایش نمونه · نتیجهٔ بانکی واقعی نیست')
-      : !session.live_approval ? message('تأیید مستقیم در این سرور فعال نیست.') : null,
-    node('p',{class:'muted mini'},'تاریخ پنل ',ltr(requested.day),' · ',ltr(requested.timezone)),overview,
-    form,field('وضعیت رسید',filters),
-    node('h2', null, today ? 'آخرین رسیدهای امروز' : current === 'follow' ? 'رسیدهای نیازمند پیگیری' : 'فهرست رسیدها'),
-    items.length ? items.map(row) : node('p',{class:'card muted'},'رسیدی برای این فیلتر پیدا نشد.'),
-    requested.more || pageOffset > 0 ? node('div',{class:'pair'},
-      pageOffset > 0 ? button('صفحه قبل',() => {pageOffset = Math.max(0,pageOffset-50);render();}) : null,
-      requested.more ? button('صفحه بعد',() => {pageOffset+=50;render();}) : null) : null)]);
+    search=normalizedDigits(input.value).replace(session.project==='dlicence'?/[^A-Za-z0-9_-]/g:/[^0-9]/g,'').slice(0,64);
+    pageOffset=0;render();
+  };
+  const overview=today?[hero(requested),counters(requested.counts||{}),
+    node('div',{class:'section-head'},node('h2',null,'آخرین رسیدها'),button(['مشاهده همه',icon('left')],()=>navigate('receipts'),'text-btn'))]:
+    [form,current==='follow'?message('رسیدهای نیازمند بررسی و پرونده‌های باز'):filters,
+     search?button('پاک کردن جست‌وجو',()=>navigate(current,filter),'text-btn'):null];
+  const paginate=delta=>{pageOffset=Math.max(0,pageOffset+delta);render(true);};
+  replace(content,[framed([
+    !demo&&!session.live_approval?message('تأیید مستقیم در این سرور فعال نیست.'):null,
+    overview,items.length?framed((today?items.slice(0,5):items).map(row),'rows'+(today?' compact':'')):
+      framed([icon('receipts'),node('p',null,today?'امروز هنوز رسیدی ثبت نشده است.':'رسیدی در این فهرست نیست.')],'card empty'),
+    !today && (requested.more||pageOffset>0)?framed([
+      pageOffset>0?button('صفحه قبل',()=>paginate(-50)):null,
+      requested.more?button('صفحه بعد',()=>paginate(50)):null],'pair'):null,
+    node('small',{class:'calendar'},stamp(requested.day),' · ',ltr(requested.timezone),' · ',ltr(project()))],'stack feed')]);
 }
 
-function facts(pairs) {
-  return node('dl', {class:'facts card'}, pairs.map(([key,value]) => node('div', null, node('dt',null,key),node('dd',null,value || '—'))));
+function facts(pairs){
+  return node('dl',{class:'facts'},pairs.map(([label,value])=>node('div',null,node('dt',null,label),node('dd',null,value==null?'—':value))));
 }
+function fakeSlip(item){
+  return framed([
+    node('strong',null,emblem(item.bank_id),bankName(item)),
+    node('span',null,'رسید نمونه • فاقد اعتبار'),
+    facts([['مبلغ',money(item.amount)],['مقصد',ltr('•••• '+faDigits(item.suffix))],
+      ['زمان',stamp(item.transaction||item.submitted)],['سفارش',ref(item.id)]]),
+    node('small',null,'نسخهٔ نمایشی DApp')],'slip');
+}
+function zoom(target){
+  const copy=target.cloneNode(true);
+  const close=actionIcon('close','بستن تصویر',()=>photo.close());
+  const size=button([icon('expand'),'بزرگ‌نمایی'],()=>copy.classList.toggle('zoomed'));
+  replace(photo,[framed([close,size],'photo-bar'),framed(copy,'photo-scroll')]);
+  photo.showModal();
+}
+photo.addEventListener('close',()=>replace(photo,[]));
 
-async function showDetails(version) {
-  const item = await api('detail', {id:selected});
-  if (version !== rendering) return;
-  detailData = item;
-  const shot = node('div', {class:'stack'}, node('h3',{class:'icon-row'},icon('image'),'عکس رسید'));
-  const signal = item.signal;
-  const side = node('div', {class:'stack'}, node('h3',{class:'icon-row'},icon('bank'),'اعلان واریز'),
-    node('div',{class:'signal-preview'},signal ? node('strong',null,'واریز ثبت‌شده') : 'اعلان موجود نیست',
-      signal ? node('span',null,money(signal.amount)) : null,
-      signal ? ltr('••'+signal.suffix) : null));
-  if (demo) shot.append(node('div',{class:'receipt-mock','aria-label':'تصویر نمونه رسید'},'رسید نمونه',money(item.amount),ltr('••' + item.suffix)));
-  else if (item.has_image) shot.append(button('نمایش تصویر رسید', async e => {
-    const trigger = e.currentTarget;
-    trigger.disabled = true;
-    try {
-      const result = await api('image',{id:item.id});
-      trigger.replaceWith(node('img',{src:result.image,alt:'تصویر رسید ارسالی مشتری',class:'detail-photo'}));
-    } catch (error) { trigger.disabled = false; showError(error); }
-  }));
-  else shot.append(node('p',{class:'muted'},'تصویر موجود نیست.'));
-  const openButton = button('بررسی در ربات', async () => {
-    try { await native('bot',{link:item.bot_link}); } catch (e) { showError(e); }
-  }, 'primary');
-  openButton.disabled = !item.bot_link || demo;
-  const approve = item.approval_snapshot ? button('تأیید پرداخت و تحویل سرویس', async e => {
-    if (!window.confirm('تحویل سرویس برای سفارش #' + item.id + ' به مبلغ ' + format(item.amount) + ' تومان شروع شود؟')) return;
-    const trigger = e.currentTarget;
-    trigger.disabled = true;
-    try {
-      await api('approve', {id:item.id, snapshot:item.approval_snapshot, amount:item.amount});
-      announce.textContent = 'تأیید در پروژهٔ فعال ثبت شد.';
-      await render();
-    } catch (error) { trigger.disabled = false; showError(error); }
-  }, 'primary') : null;
-  const reject = !demo && item.approval_snapshot ? button('رد رسید', async e => {
-    if (!window.confirm('رسید سفارش #' + item.id + ' رد شود؟')) return;
-    const trigger = e.currentTarget;
-    trigger.disabled = true;
-    try {
-      await api('reject', {id:item.id, snapshot:item.approval_snapshot, amount:item.amount});
-      announce.textContent = 'رد رسید در پروژهٔ فعال ثبت شد.';
-      await render();
-    } catch (error) { trigger.disabled = false; showError(error); }
-  }, 'warn') : null;
-  const statusNote = item.status === 'confirmed' && item.buyer_notified === false
-    ? 'پرداخت تأیید شده است. ارسال پیام به خریدار هنوز ثبت نشده است.'
-    : {
-    queued:'تأیید ثبت شد و در صف تحویل است.',
-    running:'D BOT در حال تحویل سرویس است.',
-    attention:'نتیجهٔ تحویل نیازمند بررسی مدیر در D BOT است.',
-    cancelled:'درخواست تحویل پیش از اجرا متوقف شد.'
-  }[item.approval_state];
-  replace(content,[node('div',{class:'stack'},
-    button('بازگشت به فهرست',window.backFromAndroid),
-    node('p',null,node('bdi',{dir:'ltr'},'#'+item.id),' · ',labels[item.status]),
-    node('div',{class:'pair'}, node('section',{class:'card'},shot),node('section',{class:'card'},side)),
-    facts([['مبلغ نهایی سفارش',money(item.amount)],['مبلغ روی رسید',money(item.receipt && item.receipt.amount)],
-      ['حساب مقصد',ltr('••'+item.suffix)],['مقصد روی رسید',ltr(item.receipt && item.receipt.suffix ? '••'+item.receipt.suffix : null)],
-      ['زمان روی رسید',ltr(item.transaction)],['زمان تراکنش در اعلان',ltr(signal && signal.transaction)],
-      ['زمان دریافت اعلان',ltr(signal && signal.received)]]),
-    message('عکس رسید و اعلان، واریز قطعی را ثابت نمی‌کنند. پیش از تأیید، گردش حساب را بررسی کنید.'),
-    node('div',{class:'card stack'},node('h3',null,'علت وضعیت'),node('p',{class:'muted'},reasons[item.reason] || 'در انتظار بررسی')),
-    session.project === 'dlicence' ? null : button('رسید مشکل دارد',() => {
-      issueError.textContent = ''; document.getElementById('reason').value = ''; dialog.showModal();
-    },'warn'),
-    approve, reject, statusNote ? message(statusNote) : null,
-    item.status === 'delivering' ? button('به‌روزرسانی وضعیت', () => render()) : null,
-    session.project === 'dlicence' ? null : openButton,
-    session.project !== 'dlicence' && !item.bot_link && !demo ? node('p',{class:'muted mini'},'پس از ثبت پرونده و تنظیم ربات، لینک بررسی در دسترس است.') : null)]);
-  if (item.approval_state === 'queued' || item.approval_state === 'running') {
-    window.setTimeout(() => { if (rendering === version && selected === item.id) void render(); }, 5000);
+async function receiptImage(item,version,frame){
+  if(!demo&&!item.has_image){replace(frame,[node('span',{class:'muted'},'تصویر موجود نیست.')]);return;}
+  const retry=()=>{replace(frame,[node('span',null,'دریافت تصویر…')]);receiptImage(item,version,frame);};
+  try{
+    let image;
+    if(demo)image=fakeSlip(item);
+    else{
+      const data=await api('image',{id:item.id});
+      if(version!==rendering)return;
+      if(!/^data:image\/jpeg;base64,/.test(data.image))throw new Error('تصویر معتبر نیست.');
+      image=node('img',{src:data.image,alt:'تصویر رسید ارسالی مشتری',class:'detail-photo'});
+      image.onerror=()=>replace(frame,[button('دریافت دوبارهٔ تصویر',retry)]);
+    }
+    const display=button([image,framed(icon('expand'),'expand')],()=>zoom(image),'image-btn');
+    display.setAttribute('aria-label','بزرگ‌نمایی تصویر رسید');
+    replace(frame,[display]);
+  }catch(e){if(version===rendering)replace(frame,[failure(e),button('تلاش دوباره',retry)]);}
+}
+function decisions(item,version){
+  const panel=node('div',{class:'decision'});
+  const notice=node('p',{role:'alert'});
+  const act=async method=>{
+    if(decisionPending||version!==rendering)return;
+    const accept=method==='approve', subject=session.project==='dlicence'?'صدور یا تمدید لایسنس':'تحویل سرویس';
+    const prompt=(demo?'فقط در پیش‌نمایش، ':'')+(accept?(demo?'تأیید رسید':'تأیید پرداخت و '+subject):'رد رسید')+' برای سفارش #'+item.id+' به مبلغ '+format(item.amount)+' تومان در '+project()+(!demo&&session.host?' ('+session.host+')':'')+'؟';
+    if(!window.confirm(prompt))return;
+    if(demo){
+      const sample=samples.find(s=>s.id===item.id);
+      sample.status=accept?'confirmed':'rejected';sample.reason='test_only';
+      if(accept)sample.confirmed_at='1405/09/23 10:45';
+      await render(true);return;
+    }
+    decisionPending=true;
+    yes.disabled=no.disabled=true;
+    try{
+      await api(method,{id:item.id,snapshot:item.approval_snapshot,amount:item.amount});
+      if(version===rendering){
+        announce.textContent=accept?'درخواست تأیید ثبت شد.':'رسید رد شد.';
+        await render(true);
+      }
+    }catch(error){
+      if(version===rendering){
+        notice.textContent=error.message+' پیش از تصمیم دوباره، وضعیت را به‌روز کنید.';
+        replace(panel,[notice,button([icon('refresh'),'بررسی وضعیت سفارش'],()=>render(true))]);
+      }
+    }finally{decisionPending=false;}
+  };
+  const yes=button([icon('tick'),'تأیید رسید'],()=>act('approve'),'primary');
+  const no=button([icon('close'),'رد رسید'],()=>act('reject'),'warn');
+  panel.append(framed([yes,no],'pair'));return panel;
+}
+async function showDetails(version){
+  const item=await api('detail',{id:selected});
+  if(version!==rendering)return;
+  detailData=item;
+  const signal=item.signal;
+  const frame=framed(node('span',{role:'status'},'دریافت تصویر…'),'frame');
+  const pending=['waiting','review','suggested','processing'].includes(item.status);
+  const canDecide=demo?pending&&item.case_status!=='open':!!item.approval_snapshot;
+  const statusNote=item.status==='confirmed'&&item.buyer_notified===false?
+    'پرداخت تأیید شده است. ارسال پیام به خریدار هنوز ثبت نشده است.':{
+      queued:'تأیید ثبت شد و در صف تحویل است.',running:'D BOT در حال تحویل سرویس است.',
+      attention:'نتیجهٔ تحویل نیازمند بررسی مدیر در D BOT است.',cancelled:'درخواست تحویل پیش از اجرا متوقف شد.'
+    }[item.approval_state];
+  const info=[['بانک مقصد',item.bank_fa?bankName(item):'ثبت نشده'],['کارت مقصد',item.suffix?ltr('•••• '+faDigits(item.suffix)):null],
+    ['زمان ثبت رسید',stamp(item.submitted)],['شماره سفارش',ref(item.id)]];
+  if(item.license_name)info.push(['نام لایسنس',item.license_name]);
+  if(item.confirmed_at)info.push(['زمان تأیید',stamp(item.confirmed_at)]);
+  const match=node('details',{class:'card evidence'},node('summary',null,icon('bank'),'مقایسهٔ رسید و اعلان',icon('down')),
+    facts([['مبلغ سفارش',money(item.amount)],['مبلغ روی رسید',money((item.receipt||{}).amount)],
+      ['مقصد روی رسید',item.receipt&&item.receipt.suffix?ltr('•••• '+faDigits(item.receipt.suffix)):null],
+      ['زمان روی رسید',stamp(item.transaction)]]),
+    signal?facts([['مبلغ اعلان',money(signal.amount)],['مقصد اعلان',signal.suffix?ltr('•••• '+faDigits(signal.suffix)):null],
+      ['زمان واریز',stamp(signal.transaction)],['زمان دریافت اعلان',stamp(signal.received)]]):
+    node('p',{class:'muted mini'},'اعلان بانکی منطبق موجود نیست.'));
+  const extra=[];
+  if(session.project!=='dlicence'){
+    if(item.case_status!=='open')extra.push(button([icon('alert'),'گزارش مشکل'],()=>{
+      issueError.textContent='';document.getElementById('reason').value='';dialog.showModal();
+    },'text-btn'));
+    if(item.case_status==='open'&&!item.bot_link&&!demo)extra.push(message('پرونده باز است. پیوند بررسی در ربات هنوز در دسترس نیست.'));
+    if(item.bot_link&&!demo)extra.push(button('بررسی در ربات',async()=>{
+      try{await native('bot',{link:item.bot_link});}catch(e){showError(e);}
+    },'text-btn'));
+  }
+  replace(content,[framed([
+    framed([node('span',{class:'badge '+tone(item.status)},item.status==='waiting'?'در انتظار بررسی':labels[item.status]||'نامشخص'),
+      node('strong',null,money(item.amount))],'focus-amount'),
+    frame,framed([node('h2',null,'اطلاعات واریز'),facts(info)],'card deposit'),
+    statusNote?message(statusNote):null,
+    canDecide?framed([icon('alert'),demo?'نسخهٔ نمایشی • بدون پرداخت واقعی':
+      (item.reason==='no_signal'?reasons.no_signal+' ':'')+'پیش از تأیید، گردش حساب را بررسی کنید.'],'caution'):null,
+    item.reason!=='no_signal'&&reasons[item.reason]?node('p',{class:'mini muted'},reasons[item.reason]):null,
+    match,
+    item.status==='delivering'?button('به‌روزرسانی وضعیت',()=>render()):null,
+    extra.length?framed(extra,'options'):null,
+    canDecide?decisions(item,version):null],'stack detail')]);
+  void receiptImage(item,version,frame);
+  if(['queued','running'].includes(item.approval_state)){
+    window.setTimeout(()=>{if(rendering===version&&selected===item.id&&!photo.open&&!dialog.open)void render();},5000);
   }
 }
 
@@ -487,12 +737,12 @@ async function settings(version) {
     const definitions = [
       ['manual','دستی','بررسی همه رسیدها به‌صورت دستی'],
       ['suggest','پیشنهاد تطبیق','نتیجه برای بررسی نمایش داده می‌شود.'],
-      ['auto',demo ? 'خودکار آزمایشی' : 'خودکار (غیرفعال)',demo ? 'ثبت فرمان آزمایشی' : 'منبع مستقل تأیید بانکی متصل نیست.']
+      ['auto','خودکار (غیرفعال)','منبع مستقل تأیید بانکی متصل نیست.']
     ];
     const modes = node('fieldset',null,node('legend',{class:'sr'},'روش تطبیق حساب'),
       definitions.map(([mode,label,help]) => {
         const radio = node('input',{type:'radio', name:'mode-'+account.card_id, value:mode});
-        radio.checked = account.mode === mode; radio.disabled = !result.editable || (!demo && mode==='auto');
+        radio.checked = account.mode === mode; radio.disabled = !result.editable || mode==='auto';
         return node('label',{class:'choice card'+(radio.checked ? ' selected' : '')},radio,node('span',null,node('strong',null,label),
           node('span',{class:'muted mini'},node('br'),help)));
       }));
@@ -507,7 +757,7 @@ async function settings(version) {
     const save = node('button',{type:'submit',class:'primary'},'ذخیره تنظیمات حساب');
     save.disabled = !result.editable;
     const note = node('p',{role:'status',class:'muted mini'});
-    const form = node('form',{class:'stack'},node('h2',null,'حساب ',ltr('••'+account.suffix)),modes,
+    const form = node('form',{class:'stack'},modes,
       node('div',{class:'card stack'},field('مهلت انتظار اعلان (دقیقه)',wait),field('بازهٔ تطبیق زمان (ثانیه)',range),
         field('سقف مبلغ (تومان)',ceiling),node('label',{class:'choice'},pause,'توقف فوری تطبیق خودکار')),
       save,note);
@@ -521,39 +771,51 @@ async function settings(version) {
       } catch (error) { note.textContent = error.message; }
       finally { save.disabled = false; }
     });
-    return form;
+    return node('details',{class:'card account'},node('summary',null,icon('bank'),'حساب ',ltr('•••• '+faDigits(account.suffix)),icon('down')),form);
   });
-  replace(content,[node('div',{class:'stack'},!demo ? button('لینک لایسنس',()=>{adding=true;render(true);}) : null,message('تأیید خودکار غیرفعال است. منبع بانکی را روی گوشی دریافت اعلان ثبت کنید.'),forms,
-    forms.length ? null : node('div',{class:'card muted'},'حساب قابل مشاهده‌ای تعریف نشده است.'),
-    session.preview ? null : button(demo ? 'خروج از نمایش نمونه' : 'قطع اتصال این دستگاه',() => {
-      if (demo) { demo = false; render(true); }
-      else disconnect();
-    }))]);
+  const sources=button([icon('bank'),'منابع بانکی',icon('left')],async()=>{
+    if(demo){demoBank=true;render(true);return;}
+    const same=(session.profiles||[]).filter(p=>p.host===session.host && p.project===session.project && p.role==='device');
+    if(same.length===1)return selectProject(same[0].id);
+    if(!same.length)return addProject();
+    projects.hidden=false;document.getElementById('switcher').setAttribute('aria-expanded','true');
+    projects.querySelector('select').focus();
+  },'wide');
+  replace(content,[framed([
+    framed([node('h2',null,'اتصال و منابع'),sources,
+      !demo?button([icon('link'),'افزودن لینک لایسنس',icon('left')],addProject,'wide'):null,
+      node('p',{class:'mini muted'},demo?'در پیش‌نمایش، اطلاعات فقط روی همین صفحه تغییر می‌کند.':'برای ثبت منبع، پروفایل گوشی دریافت اعلان را انتخاب یا با لینک خودش اضافه کنید.')],'card stack'),
+    framed([icon('shield'),'بررسی دستی فعال است'],'safe'),
+    node('h2',null,'تنظیمات تطبیق'),forms.length?forms:framed('حساب قابل مشاهده‌ای تعریف نشده است.','card muted'),
+    session.preview?button('بازنشانی پیش‌نمایش',()=>location.reload()):button(demo?'خروج از نمایش نمونه':'قطع اتصال این دستگاه',()=>{
+      if(demo){demo=false;bankEnglish=false;current='today';render(true);}else disconnect();
+    },'warn'),credit()],'stack settings')]);
 }
-
-async function render(focus) {
-  const version = ++rendering;
-  title.textContent = selected ? 'جزئیات رسید' : !demo && (!session.connected || adding) ? bt('مدیریت رسید','Receipts')
-    : session.role === 'device' && !demo ? 'گوشی دریافت اعلان' : headings[current];
-  islands();
-  projectBar();
+async function render(focus){
+  const version=++rendering;
+  const deviceView=bankScreen();
+  document.documentElement.lang=bankEnglish?'en':'fa';
+  document.documentElement.dir=bankEnglish?'ltr':'rtl';
+  title.textContent=selected?'جزئیات رسید':deviceView?bt('منابع بانکی','Bank sources'):
+    !demo&&(!session.connected||adding)?bt('اتصال به پنل','Connect'):headings[current];
+  islands();projectBar();
   content.setAttribute('aria-busy','true');
-  try {
-    if (!demo && (!session.connected || adding)) login();
-    else {
-      replace(content,[node('p',{class:'card',role:'status'},'در حال دریافت اطلاعات…')]);
-      if (!demo && session.role === 'device') await device(version);
-      else if (selected) await showDetails(version);
-      else if (current === 'settings') await settings(version);
+  try{
+    if(!demo&&(!session.connected||adding))login();
+    else{
+      replace(content,[node('p',{class:'muted mini',role:'status'},bt('در حال دریافت اطلاعات…','Loading…'))]);
+      if(deviceView)await device(version);
+      else if(selected)await showDetails(version);
+      else if(current==='settings')await settings(version);
       else await list(version);
     }
-  } catch (e) {
-    if (version === rendering) replace(content,[node('div',{class:'stack'},failure(e),
-      button('تلاش دوباره',() => render()),!demo ? button('بازگشت به اتصال',disconnect) : null)]);
-  } finally {
-    if (version === rendering) {
+  }catch(e){
+    if(version===rendering)replace(content,[framed([failure(e),button(bt('تلاش دوباره','Retry'),()=>render()),
+      selected?button('بازگشت به فهرست',back):!demo?button(bt('قطع اتصال','Disconnect'),disconnect,'warn'):null],'stack')]);
+  }finally{
+    if(version===rendering){
       content.setAttribute('aria-busy','false');
-      if (focus) { title.focus(); window.scrollTo(0,0); }
+      if(focus){title.focus();window.scrollTo(0,0);}
     }
   }
 }
@@ -578,6 +840,7 @@ async function watchReceipts() {
   try {
     const result = await native('changes',{cursor:changeCursor});
     if (profile !== session.profile_id || demo || adding) return;
+    indicate('online');
     if (result.cursor !== changeCursor) {
       changeCursor = result.cursor;
       if (!selected && current !== 'settings' && !document.hidden &&
@@ -587,7 +850,7 @@ async function watchReceipts() {
     }
   } catch (error) {
     pause = 30000;
-    if (profile === session.profile_id && !demo) announce.textContent = error.message;
+    if (profile === session.profile_id && !demo){indicate('offline');announce.textContent = error.message;}
   } finally { watching = false; nextWatch=Date.now()+pause; setTimeout(watchReceipts,pause+20); }
 }
 setInterval(watchReceipts,5000);
@@ -598,6 +861,6 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden){
 setInterval(async ()=>{
   if (document.hidden || !session.connected || demo || session.project !== 'dbot') return;
   const profile=session.profile_id;
-  try { await native('heartbeat'); }
-  catch(error) { if(profile===session.profile_id && !demo)showError(error); }
+  try { await native('heartbeat'); if(profile===session.profile_id)indicate('online'); }
+  catch(error) { if(profile===session.profile_id && !demo){indicate('offline');announce.textContent=error.message;} }
 },300000);

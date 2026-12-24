@@ -271,7 +271,13 @@ def local_stamp(value):
     return f'{fa_date(local)} {local:%H:%M}'
 
 
-def summary(order, item, case, command, approval_state=None):
+def bank_label(bank_id):
+    # Display only an explicitly configured bank, never infer from a partial PAN.
+    bank = banks.BANKS.get(bank_id)
+    return {'bank_id': bank_id, 'bank_fa': bank['fa']} if bank else {}
+
+
+def summary(order, item, case, command, approval_state=None, bank_id=None):
     if order.status == 'paid':
         status = 'confirmed'
     elif order.status == 'rejected':
@@ -287,7 +293,7 @@ def summary(order, item, case, command, approval_state=None):
     reason = 'case' if case and case.status == 'open' else item.reason
     if approval_state == 'attention' and order.status != 'paid':
         reason = 'delivery_unknown'
-    return {'id': order.id, 'amount': order.amount_irt, 'status': status, 'reason': reason,
+    return {**bank_label(bank_id), 'id': order.id, 'amount': order.amount_irt, 'status': status, 'reason': reason,
             'submitted': local_stamp(item.submitted_at), 'transaction': local_stamp(item.transaction_at),
             'confirmed_at': local_stamp(item.confirmed_at),
             'simulated_at': local_stamp(command.completed_at) if command else None,
@@ -306,8 +312,9 @@ async def orders(today: bool = True, status: Literal['confirmed', 'suggested', '
                          (Order.status == 'processing', 'delivering'), (Order.status == 'failed', 'review'),
                          (ReceiptCase.status == 'open', 'review'), else_=ReceiptObservation.state)
     async with SessionLocal() as session:
-        statement = (select(Order, ReceiptObservation, ReceiptCase, ReceiptCommand, ReceiptApproval.state)
+        statement = (select(Order, ReceiptObservation, ReceiptCase, ReceiptCommand, ReceiptApproval.state, ReceiptBankProfile.bank_id)
                      .join(ReceiptObservation, ReceiptObservation.order_id == Order.id)
+                     .outerjoin(ReceiptBankProfile, ReceiptBankProfile.card_id == ReceiptObservation.card_id)
                      .outerjoin(ReceiptApproval, ReceiptApproval.order_id == Order.id)
                      .outerjoin(ReceiptCase, ReceiptCase.order_id == Order.id)
                      .outerjoin(ReceiptCommand, ReceiptCommand.order_id == Order.id)
@@ -318,6 +325,18 @@ async def orders(today: bool = True, status: Literal['confirmed', 'suggested', '
                                            ReceiptCommand.completed_at >= midnight))
         if order_id is not None:
             statement = statement.where(Order.id == order_id)
+        # Scope the full-day chart exactly like the list, before pagination.
+        # Only timestamped confirmations belong to the daily amount.
+        daily = {}
+        if today and not status and order_id is None and offset == 0:
+            hourly = [0] * 24
+            paid = statement.with_only_columns(ReceiptObservation.confirmed_at, Order.amount_irt,
+                                               maintain_column_froms=True).where(
+                Order.status == 'paid', ReceiptObservation.confirmed_at.between(midnight, instant))
+            zone = panel_zone()
+            for stamp, amount in await session.execute(paid):
+                hourly[stamp.replace(tzinfo=timezone.utc).astimezone(zone).hour] += amount
+            daily = {'confirmed_hourly_irt': hourly, 'local_hour': instant.replace(tzinfo=timezone.utc).astimezone(zone).hour}
         counts = {}
         if today:
             totals = statement.with_only_columns(state_col.label('state'), func.count(), maintain_column_froms=True)
@@ -328,7 +347,7 @@ async def orders(today: bool = True, status: Literal['confirmed', 'suggested', '
             statement = statement.where(state_col == status)
         rows = (await session.execute(statement.order_by(ReceiptObservation.submitted_at.desc())
                  .offset(max(0, min(offset, 10_000))).limit(51))).all()
-    return {'day': fa_date(local_day), 'timezone': settings.TZ, 'more': len(rows) > 50, 'counts': counts,
+    return {**daily, 'day': fa_date(local_day), 'timezone': settings.TZ, 'more': len(rows) > 50, 'counts': counts,
             'items': [summary(*row) for row in rows[:50]]}
 
 
@@ -358,7 +377,9 @@ async def detail(oid: int, key=Depends(credential)):
         bot = settings.RECEIPTS_BOT_USERNAME if settings.RECEIPTS_ENABLED else settings.RECEIPTS_TEST_BOT_USERNAME
         link = f'https://t.me/{bot}?start=rc_{case.key}' if case and re.fullmatch(r'[A-Za-z0-9_]{5,32}', bot) else None
         approval = await session.get(ReceiptApproval, oid)
-        return {**summary(order, item, case, cmd, approval.state if approval else None),
+        profile = await session.get(ReceiptBankProfile, item.card_id)
+        return {**summary(order, item, case, cmd, approval.state if approval else None,
+                          profile.bank_id if profile else None),
                 'approval_state': approval.state if approval else None,
                 'buyer_notified': bool((order.pricing_meta or {}).get('buyer_delivery_done')) if approval else None,
                 'approval_snapshot': item.file_digest if settings.RECEIPTS_ENABLED and (not approval or approval.state == 'cancelled')

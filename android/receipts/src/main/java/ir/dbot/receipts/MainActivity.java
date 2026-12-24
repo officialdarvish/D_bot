@@ -32,10 +32,10 @@ public final class MainActivity extends Activity {
         super.onCreate(state);
         view = new WebView(this);
         store = new SecureStore(this);
-        getWindow().setStatusBarColor(Color.rgb(3, 8, 20));
-        getWindow().setNavigationBarColor(Color.rgb(3, 8, 20));
+        getWindow().setStatusBarColor(Color.rgb(3, 14, 31));
+        getWindow().setNavigationBarColor(Color.rgb(3, 14, 31));
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        view.setBackgroundColor(Color.rgb(3, 8, 20));
+        view.setBackgroundColor(Color.rgb(3, 14, 31));
         WebSettings settings = view.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(false);
@@ -57,6 +57,8 @@ public final class MainActivity extends Activity {
                     switch (name) {
                         case "index.html": mime = "text/html"; break;
                         case "app.js": mime = "application/javascript"; break;
+                        case "banks.css": mime = "text/css"; break;
+                        case "card.svg": mime = "image/svg+xml"; break;
                         case "islands.css": mime = "text/css"; break;
                         case "Vazirmatn-Regular.woff2":
                         case "Vazirmatn-Bold.woff2": mime = "font/woff2"; break;

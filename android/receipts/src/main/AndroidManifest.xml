@@ -9,7 +9,7 @@
     <intent><action android:name="android.intent.action.SENDTO"/><data android:scheme="smsto"/></intent>
     <package android:name="com.samanpr.blu"/>
   </queries>
-  <application android:label="D Bot | مدیریت رسید" android:icon="@drawable/dbot_mark"
+  <application android:label="DApp" android:icon="@drawable/dbot_mark"
       android:allowBackup="false" android:usesCleartextTraffic="false" android:supportsRtl="true"
       android:theme="@android:style/Theme.Material.NoActionBar">
     <activity android:name=".MainActivity" android:exported="true">
