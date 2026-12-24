@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "version": "1.5.0",
-  "build": 28,
+  "build": 29,
   "channel": "main",
   "notes": {
-    "en": "DApp updates registered Telegram receipt buttons after review. Improved Persian OCR and automatic matching for authorized bank sources. Matching alone does not confirm payment. Review uses panel data and keeps the bank queue paused.",
-    "fa": "وضعیت بررسی رسید در پیام‌های ثبت‌شدهٔ تلگرام همگام می‌شود. اسکن فارسی و تطبیق خودکار با منبع مجاز بهبود یافت. تطبیق به‌تنهایی پرداخت را تأیید نمی‌کند. DApp Review اطلاعات را از پنل می‌گیرد و صف بانکی گوشی غیرفعال می‌ماند."
+    "fa": "نمایش نام بلو بانک برای فرستندهٔ دقیق 09999987641 در منابع پیامکی سامان. تأیید منبع همچنان لازم است.",
+    "en": "Label exact Saman SMS sender 09999987641 as Blu Bank. Source confirmation is still required."
   }
 }

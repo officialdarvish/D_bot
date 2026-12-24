@@ -270,7 +270,8 @@ export function ReceiptAppSettings({onClose, onAuthRequired}: {onClose:() => voi
           <p>{fa?'فقط بررسی دستی. هر عنوان جدید باید روی گوشی تأیید شود.':'Manual review only. Confirm each new title on the phone.'}</p>
           {(config.cards.find(c=>String(c.id)===cardId)?.sources||[]).map(row=>
             <div className="kv" key={row.device+row.source_id}>
-              <span><strong><bdi>{row.notification_title}</bdi></strong> · {row.source_kind==='bank_sms'?(fa?'پیامک':'SMS'):(fa?'اعلان بانک':'Bank app')}
+              <span><strong>{row.source_kind==='bank_sms' && row.notification_title==='09999987641' &&
+                config.cards.find(c=>String(c.id)===cardId)?.bank_id==='saman' && (fa?'بلو بانک · ':'Blu Bank · ')}<bdi>{row.notification_title}</bdi></strong> · {row.source_kind==='bank_sms'?(fa?'پیامک':'SMS'):(fa?'اعلان بانک':'Bank app')}
                 <br/><bdi dir="ltr">{row.app_package}</bdi> · {row.valid_until*1000>Date.now()?(fa?'معتبر تا':'Until'):(fa?'منقضی':'Expired')} {new Date(row.valid_until*1000).toLocaleDateString(fa?'fa-IR':'en-GB')}
                 <br/>{row.sample_complete?(fa?'نمونهٔ محلی کامل':'Complete local sample'):(fa?'نمونهٔ محلی ناقص':'Incomplete local sample')} · {new Date(row.reviewed_at*1000).toLocaleDateString(fa?'fa-IR':'en-GB')}
                 <br/>{row.signing_cert?<bdi dir="ltr" style={{overflowWrap:'anywhere'}}>SHA-256 · {row.signing_cert}</bdi>:(fa?'گواهی نامشخص':'Certificate unavailable')}</span>

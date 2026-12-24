@@ -150,7 +150,7 @@ test('notification phone renders local samples, requires explicit consent and ha
   w.scrollTo=()=>{};
   try {
     let armed=false, calls=[], offline=false;
-    const source={source_kind:'bank_sms',app_package:'sms.example',notification_title:'Fixture Bank',
+    const source={source_kind:'bank_sms',app_package:'sms.example',notification_title:'09999987641',
       signing_cert:'a'.repeat(64),reported:false,complete:false,id:'sample'};
     const session={connected:true,role:'device',project:'dbot',profile_id:'device',queued:0,
       account:{suffix:'4821',bank_id:'saman',bank_en:'Saman',bank_fa:'سامان'}};
@@ -168,7 +168,8 @@ test('notification phone renders local samples, requires explicit consent and ha
     assert.match(doc.body.textContent,/اتصال پنل برقرار است/);
     find('English').click();await tick();
     find('SMS notification').click();await tick();
-    assert.match(doc.body.textContent,/Fixture Bank/);
+    assert.match(doc.body.textContent,/Blu Bank/);
+    assert.match(doc.body.textContent,/09999987641/);
     const save=find('Add this exact source');
     assert.ok(save.disabled);
     doc.querySelector('input[type="checkbox"]').click();

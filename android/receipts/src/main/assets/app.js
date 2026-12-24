@@ -404,8 +404,16 @@ async function device(version){
     }catch(e){if(!current())return;notice.textContent=sourceError(e);}
   }else notice.textContent='';
   const kindLabel=k=>k==='direct_sms'?bt('پیامک مستقیم','Direct SMS'):k==='bank_sms'?bt('اعلان برنامهٔ پیامک','SMS notification'):bt('اعلان موبایل‌بانک','Bank app');
+  function sourceLabel(s){
+    const sms=['bank_sms','direct_sms'].includes(s.source_kind);
+    const direct=s.source_kind==='direct_sms'||s.app_package==='android.telephony.sms';
+    const kind=direct?bt('پیامک مستقیم','Direct SMS'):kindLabel(s.source_kind);
+    if(sms&&account.bank_id==='saman'&&s.notification_title==='09999987641')
+      return bt('بلو بانک','Blu Bank')+' · '+kind;
+    return !sms&&s.app_package==='com.samanpr.blu'?bt('اعلان بلو','Blu notification'):kind;
+  }
   function sourceInfo(s){
-    return node('div',{class:'stack mini'},node('strong',null,kindLabel(s.source_kind),' · ',node('bdi',null,s.notification_title)),
+    return node('div',{class:'stack mini'},node('strong',null,sourceLabel(s),' · ',node('bdi',null,s.notification_title)),
       s.app_package==='android.telephony.sms'?bt('دریافت مستقیم پیامک','Direct SMS'):
         [ltr(s.app_package),node('small',{class:'muted'},bt('گواهی: ','Certificate: '),ltr(s.signing_cert||bt('نامشخص','Unavailable')))]);
   }
@@ -417,7 +425,7 @@ async function device(version){
       if(window.confirm(bt('این منبع حذف شود؟','Remove this source?')))action('removeSource',{source_id:s.source_id});
     },'warn');
     remove.disabled=!online;
-    const label=sms&&s.app_package==='android.telephony.sms'?bt('پیامک مستقیم','Direct SMS'):!sms&&s.app_package==='com.samanpr.blu'?bt('اعلان بلو','Blu notification'):kindLabel(s.source_kind);
+    const label=sourceLabel(s);
     const head=node('summary',{class:'source-row'},framed(icon(sms?'sms':'bank'),'glyph'),
       node('span',{class:'grow'},node('strong',null,label),node('bdi',{class:'muted mini',dir:'ltr'},sms?s.notification_title:s.app_package)),
       expired?node('strong',{class:'waiting'},bt('منقضی','Expired')):framed(icon('tick'),'check'),icon('down'));
