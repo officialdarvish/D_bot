@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "version": "1.5.0",
-  "build": 30,
+  "build": 31,
   "channel": "main",
   "notes": {
-    "fa": "تأیید اختیاری هر کارت با پیامک یا اعلان، کنترل سقف و توقف فوری، تطبیق شارژ کیف پول و رسیدها.",
-    "en": "Opt-in per-card SMS or notification matching, limits, emergency pause and wallet receipt support."
+    "fa": "بهبود بازیابی صف و بررسی اتصال DApp پس از راه‌اندازی گوشی یا ارتقا و اصلاح نمایش در اندروید ۱۵.",
+    "en": "Restore DApp queue scheduling and heartbeat after reboot or upgrade and handle Android 15 screen insets."
   }
 }

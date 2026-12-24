@@ -80,12 +80,29 @@ public final class MainActivity extends Activity {
             }
         });
         view.addJavascriptInterface(new Bridge(), "ReceiptNative");
-        setContentView(view);
-        view.loadUrl(PAGE);
-        if (!isPreview()) {
-            try { BankAccess.schedule(this); HeartbeatJob.schedule(this); }
-            catch(RuntimeException ignored) { /* Job restrictions must not block opening the saved connection. */ }
+        if (Build.VERSION.SDK_INT >= 35) {
+            // Edge-to-edge is enforced on Android 15. Keep the WebView inside
+            // the cutout, navigation and keyboard bounds without double insets.
+            android.widget.FrameLayout frame = new android.widget.FrameLayout(this);
+            frame.setBackgroundColor(Color.rgb(3, 14, 31));
+            frame.addView(view);
+            frame.setOnApplyWindowInsetsListener(new android.view.View.OnApplyWindowInsetsListener() {
+                @Override public android.view.WindowInsets onApplyWindowInsets(
+                        android.view.View root, android.view.WindowInsets insets) {
+                    android.graphics.Insets safe = insets.getInsets(
+                        android.view.WindowInsets.Type.systemBars() |
+                        android.view.WindowInsets.Type.displayCutout() |
+                        android.view.WindowInsets.Type.ime());
+                    root.setPadding(safe.left, safe.top, safe.right, safe.bottom);
+                    return android.view.WindowInsets.CONSUMED;
+                }
+            });
+            setContentView(frame);
+        } else {
+            setContentView(view);
         }
+        view.loadUrl(PAGE);
+        if (!isPreview()) RestoreJobs.schedule(this);
     }
 
     private boolean isPreview() {

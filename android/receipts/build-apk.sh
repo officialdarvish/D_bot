@@ -5,7 +5,7 @@ umask 077
 src="$(cd "$(dirname "$0")" && pwd)"
 : "${ANDROID_PLATFORM_JAR:?Android 35 android.jar required}"
 : "${ANDROID_BUILD_TOOLS:?Build tools 35.0.0 required}"
-: "${ECJ_JAR:?ECJ 3.38.0 required}"
+
 mode="${1:?preview, unsigned or release, optionally suffixed with -review or -notifications}"
 dest="${2:?absolute APK path required}"
 [[ "$dest" == /*.apk ]] || exit 2
@@ -37,6 +37,7 @@ root.set(code, str(int(root.attrib[code]) - (2 if review_only else 1)))
 if review_only:
     root.remove(root.find("queries"))
     app = root.find("application")
+    app.remove(next(e for e in app.findall("receiver") if e.get(f"{{{uri}}}name") == ".RestoreJobs"))
     for service in (".DepositListener", ".UploadJob"):
         child, = [e for e in app.findall("service") if e.get(f"{{{uri}}}name") == service]
         app.remove(child)
@@ -115,7 +116,17 @@ mapfile -t sources < <(find "$project/java" -name '*.java' "${exclude[@]}" -prin
 if [[ "$review_only" == true ]]; then
   sources+=("$src/src/review/java/ir/dbot/receipts/BankAccess.java")
 fi
-java -jar "$ECJ_JAR" -1.8 -proc:none -bootclasspath "$ANDROID_PLATFORM_JAR" -d "$tmp/classes" "${sources[@]}"
+if [[ "$direct_sms" == true ]]; then
+  # The release command always compiles these sources afresh. Only the
+  # unsigned Gradle task supplies its own JavaCompile output.
+  if [[ "$mode" == unsigned && -n "${DAPP_CLASSES:-}" ]]; then
+    cp -R "$DAPP_CLASSES/." "$tmp/classes/"
+  else
+    javac --release 17 -XDstringConcat=inline -encoding UTF-8 -proc:none -classpath "$ANDROID_PLATFORM_JAR" -d "$tmp/classes" "${sources[@]}"
+  fi
+else
+  java -jar "${ECJ_JAR:?ECJ required for legacy modes}" -1.8 -proc:none -bootclasspath "$ANDROID_PLATFORM_JAR" -d "$tmp/classes" "${sources[@]}"
+fi
 (cd "$tmp/classes" && zip -rq "$tmp/classes.jar" .)
 "$tools/d8" --min-api "$min_api" --lib "$ANDROID_PLATFORM_JAR" --output "$tmp/dex" "$tmp/classes.jar"
 (cd "$tmp/dex" && zip -q "$tmp/raw.apk" classes*.dex)

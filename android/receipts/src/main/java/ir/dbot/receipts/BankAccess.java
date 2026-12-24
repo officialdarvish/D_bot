@@ -23,7 +23,7 @@ final class BankAccess {
 
     static void foreground(boolean active) { BankSetup.foreground(active); }
     static void clear() { BankSetup.clear(); }
-    static void schedule(MainActivity app) { UploadJob.schedule(app); }
+    static void schedule(android.content.Context app) { UploadJob.schedule(app); }
 
     private static boolean supportsDirectSms(MainActivity app) {
         PackageManager pm=app.getPackageManager();

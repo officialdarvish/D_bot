@@ -1,0 +1,23 @@
+// Offline Android build. Use the same pinned AOSP packaging and verification
+// for local signing and unsigned CI. No signing material belongs in Gradle.
+plugins { id 'base' }
+
+def platform = providers.environmentVariable('ANDROID_PLATFORM_JAR').get()
+def compileDApp = tasks.register('compileDApp', JavaCompile) {
+    source fileTree('src/main/java') { include '**/*.java' }
+    classpath = files(platform)
+    destinationDirectory = layout.buildDirectory.dir('classes/dapp')
+    sourceCompatibility = '17'
+    targetCompatibility = '17'
+    options.debugOptions.debugLevel = 'source,lines'
+    options.compilerArgs.add('-proc:none')
+    options.release = 17
+    options.encoding = 'UTF-8'
+    options.compilerArgs.add('-XDstringConcat=inline')
+}
+
+tasks.register('assembleRelease', Exec) {
+    dependsOn compileDApp
+    environment 'DAPP_CLASSES', compileDApp.get().destinationDirectory.get().asFile.absolutePath
+    commandLine 'bash', 'build-apk.sh', 'unsigned', layout.buildDirectory.file('outputs/DApp-unsigned.apk').get().asFile
+}

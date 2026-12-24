@@ -11,7 +11,7 @@ final class BankAccess {
     }
     static void foreground(boolean active) {}
     static void clear() {}
-    static void schedule(MainActivity app) {}
+    static void schedule(android.content.Context app) {}
     static JSONObject permissions(MainActivity app) { return new JSONObject(); }
     static JSONObject request(MainActivity app, SecureStore store, JSONObject session, JSONObject arg, String method) throws Exception {
         throw new Server.Error(403);
