@@ -26,7 +26,7 @@ public final class DepositListener extends NotificationListenerService {
             Bundle extras = posted.getNotification().extras;
             CharSequence rawTitle = extras.getCharSequence(Notification.EXTRA_TITLE);
             if (rawTitle == null) return;
-            String title = rawTitle.toString().trim();
+            String title = rawTitle.toString();
             CharSequence text = extras.getCharSequence(Notification.EXTRA_BIG_TEXT);
             if (text == null) text = extras.getCharSequence(Notification.EXTRA_TEXT);
             if (text == null) return;
@@ -37,6 +37,18 @@ public final class DepositListener extends NotificationListenerService {
                 if (!"device".equals(session.optString("role"))) continue;
                 JSONObject account = session.getJSONObject("account");
                 String pkg = posted.getPackageName();
+                if (account.has("bank_id")) {
+                    if (BankSetup.waiting(session.getString("_id"))) {
+                        BankSetup.observe(this,session,pkg,title,text.toString(),posted.getPostTime());
+                        continue;
+                    }
+                    JSONObject result=BankSetup.match(this,session,pkg,title,text.toString());
+                    if (result==null) continue;
+                    if (selected!=null) return;
+                    selected=session;
+                    selectedEvent=result;
+                    continue;
+                }
                 boolean primary = pkg.equals(account.optString("package")) && title.equals(account.optString("title"));
                 boolean sms = pkg.equals(account.optString("sms_package")) && title.equals(account.optString("sms_title"));
                 if (primary == sms) continue; // unmatched or ambiguous source

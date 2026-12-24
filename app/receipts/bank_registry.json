@@ -1,0 +1,1092 @@
+{
+  "version": 1,
+  "provenance": {
+    "cbi": "https://cbi.ir/BanksInstitutions/BankInstitute.aspx",
+    "directory": "https://www.tgju.org/institutions",
+    "reported": "https://github.com/doxigo/muchToman/blob/main/README.md#banks-it-reads",
+    "melli": "https://t.me/s/bankmelli_ir/7806",
+    "edbi": "https://khabarfarsi.com/u/166432556",
+    "sarmayeh": "https://tejaratgardan.ir/?p=311448",
+    "temporary1400": "https://khabarfarsi.com/u/114008778",
+    "saman1401": "https://khabarfarsi.com/u/141716196",
+    "iz1400": "https://purson.ir/fa/content/367711/",
+    "history": "https://irangaah.ir/blog/iranian-banks-list",
+    "research": [
+      "https://github.com/amir2139/HomiBank",
+      "https://github.com/edrisranjbar/ir_bank_sms_parser"
+    ],
+    "owner-research": "Owner-provided research, sender validity not confirmed",
+    "old": "Previous number, no automatic enrollment",
+    "dima": "Dima, owner-reported",
+    "later": "Later report, owner-provided",
+    "preview": "https://github.com/doxigo/muchToman/tree/2c4be49c0b703058b5454371b9d45439f5b4963a/app/src/test/resources/sms"
+  },
+  "banks": [
+    {
+      "bank_id": "melli",
+      "fa": "ملی",
+      "en": "Melli",
+      "category": "domestic",
+      "historical_names": [
+        "آینده"
+      ],
+      "sender_candidates": [
+        {
+          "sender": "30009417",
+          "approval_status": "reported",
+          "provenance": "melli",
+          "valid_until": null
+        },
+        {
+          "sender": "700717",
+          "approval_status": "historical",
+          "provenance": "melli",
+          "valid_until": null
+        },
+        {
+          "sender": "6037",
+          "approval_status": "reported",
+          "provenance": "reported",
+          "valid_until": null
+        }
+      ],
+      "approval_status": "reported",
+      "verified_sources": [],
+      "app_package": null,
+      "signing_cert": null,
+      "notification_title": null,
+      "template_version": 0,
+      "provenance": [
+        "cbi",
+        "directory",
+        "owner-research",
+        "melli"
+      ],
+      "reviewed_on": "2026-12-24",
+      "services": [],
+      "template_status": "unknown"
+    },
+    {
+      "bank_id": "sepah",
+      "fa": "سپه",
+      "en": "Sepah",
+      "category": "domestic",
+      "historical_names": [
+        "انصار",
+        "قوامین",
+        "مهر اقتصاد",
+        "حکمت ایرانیان",
+        "کوثر"
+      ],
+      "sender_candidates": [
+        {
+          "sender": "SEPAH BANK",
+          "approval_status": "reported",
+          "provenance": "reported",
+          "valid_until": null
+        }
+      ],
+      "approval_status": "reported",
+      "verified_sources": [],
+      "app_package": null,
+      "signing_cert": null,
+      "notification_title": null,
+      "template_version": 0,
+      "provenance": [
+        "cbi",
+        "directory",
+        "owner-research",
+        "reported"
+      ],
+      "reviewed_on": "2026-12-24",
+      "services": [],
+      "template_status": "unknown"
+    },
+    {
+      "bank_id": "keshavarzi",
+      "fa": "کشاورزی",
+      "en": "Keshavarzi",
+      "category": "domestic",
+      "historical_names": [],
+      "sender_candidates": [
+        {
+          "sender": "KESHAVARZI",
+          "approval_status": "reported",
+          "provenance": "reported",
+          "valid_until": null
+        }
+      ],
+      "approval_status": "reported",
+      "verified_sources": [],
+      "app_package": null,
+      "signing_cert": null,
+      "notification_title": null,
+      "template_version": 0,
+      "provenance": [
+        "cbi",
+        "directory",
+        "owner-research",
+        "reported"
+      ],
+      "reviewed_on": "2026-12-24",
+      "services": [],
+      "template_status": "unknown"
+    },
+    {
+      "bank_id": "maskan",
+      "fa": "مسکن",
+      "en": "Maskan",
+      "category": "domestic",
+      "historical_names": [],
+      "sender_candidates": [
+        {
+          "sender": "Bank Maskan",
+          "approval_status": "reported",
+          "provenance": "reported",
+          "valid_until": null
+        }
+      ],
+      "approval_status": "reported",
+      "verified_sources": [],
+      "app_package": null,
+      "signing_cert": null,
+      "notification_title": null,
+      "template_version": 0,
+      "provenance": [
+        "cbi",
+        "directory",
+        "owner-research",
+        "reported"
+      ],
+      "reviewed_on": "2026-12-24",
+      "services": [],
+      "template_status": "unknown"
+    },
+    {
+      "bank_id": "bim",
+      "fa": "صنعت و معدن",
+      "en": "Industry and Mine",
+      "category": "domestic",
+      "historical_names": [],
+      "sender_candidates": [],
+      "approval_status": "unknown",
+      "verified_sources": [],
+      "app_package": null,
+      "signing_cert": null,
+      "notification_title": null,
+      "template_version": 0,
+      "provenance": [
+        "cbi",
+        "directory"
+      ],
+      "reviewed_on": "2026-12-24",
+      "services": [],
+      "template_status": "unknown"
+    },
+    {
+      "bank_id": "edbi",
+      "fa": "توسعه صادرات ایران",
+      "en": "Export Development",
+      "category": "domestic",
+      "historical_names": [],
+      "sender_candidates": [
+        {
+          "sender": "30009430",
+          "approval_status": "reported",
+          "provenance": "edbi",
+          "valid_until": null
+        },
+        {
+          "sender": "98700730",
+          "approval_status": "historical",
+          "provenance": "edbi",
+          "valid_until": null
+        }
+      ],
+      "approval_status": "reported",
+      "verified_sources": [],
+      "app_package": null,
+      "signing_cert": null,
+      "notification_title": null,
+      "template_version": 0,
+      "provenance": [
+        "cbi",
+        "directory",
+        "owner-research",
+        "edbi"
+      ],
+      "reviewed_on": "2026-12-24",
+      "services": [],
+      "template_status": "unknown"
+    },
+    {
+      "bank_id": "ttbank",
+      "fa": "توسعه تعاون",
+      "en": "Tose'e Ta'avon",
+      "category": "domestic",
+      "historical_names": [],
+      "sender_candidates": [
+        {
+          "sender": "5000157",
+          "approval_status": "reported",
+          "provenance": "reported",
+          "valid_until": null
+        },
+        {
+          "sender": "10007000",
+          "approval_status": "historical",
+          "provenance": "temporary1400",
+          "valid_until": null
+        },
+        {
+          "sender": "TTBANK",
+          "approval_status": "reported",
+          "provenance": "reported",
+          "valid_until": null
+        }
+      ],
+      "approval_status": "reported",
+      "verified_sources": [],
+      "app_package": null,
+      "signing_cert": null,
+      "notification_title": null,
+      "template_version": 0,
+      "provenance": [
+        "cbi",
+        "directory",
+        "owner-research",
+        "reported"
+      ],
+      "reviewed_on": "2026-12-24",
+      "services": [],
+      "template_status": "unknown"
+    },
+    {
+      "bank_id": "post",
+      "fa": "پست بانک",
+      "en": "Post Bank",
+      "category": "domestic",
+      "historical_names": [],
+      "sender_candidates": [
+        {
+          "sender": "POSTBANK",
+          "approval_status": "reported",
+          "provenance": "reported",
+          "valid_until": null
+        },
+        {
+          "sender": "50004940",
+          "approval_status": "reported",
+          "provenance": "reported",
+          "valid_until": null
+        }
+      ],
+      "approval_status": "reported",
+      "verified_sources": [],
+      "app_package": null,
+      "signing_cert": null,
+      "notification_title": null,
+      "template_version": 0,
+      "provenance": [
+        "cbi",
+        "directory",
+        "owner-research",
+        "reported"
+      ],
+      "reviewed_on": "2026-12-24",
+      "services": [],
+      "template_status": "unknown"
+    },
+    {
+      "bank_id": "mellat",
+      "fa": "ملت",
+      "en": "Mellat",
+      "category": "domestic",
+      "historical_names": [],
+      "sender_candidates": [
+        {
+          "sender": "Bank Mellat",
+          "approval_status": "reported",
+          "provenance": "reported",
+          "valid_until": null
+        },
+        {
+          "sender": "6104",
+          "approval_status": "reported",
+          "provenance": "reported",
+          "valid_until": null
+        },
+        {
+          "sender": "15560001",
+          "approval_status": "reported",
+          "provenance": "reported",
+          "valid_until": null
+        },
+        {
+          "sender": "500092000",
+          "approval_status": "reported",
+          "provenance": "dima",
+          "valid_until": null
+        }
+      ],
+      "approval_status": "reported",
+      "verified_sources": [],
+      "app_package": null,
+      "signing_cert": null,
+      "notification_title": null,
+      "template_version": 0,
+      "provenance": [
+        "cbi",
+        "directory",
+        "owner-research",
+        "reported"
+      ],
+      "reviewed_on": "2026-12-24",
+      "services": [],
+      "template_status": "unknown"
+    },
+    {
+      "bank_id": "tejarat",
+      "fa": "تجارت",
+      "en": "Tejarat",
+      "category": "domestic",
+      "historical_names": [],
+      "sender_candidates": [
+        {
+          "sender": "TejaratBank",
+          "approval_status": "reported",
+          "provenance": "reported",
+          "valid_until": null
+        }
+      ],
+      "approval_status": "reported",
+      "verified_sources": [],
+      "app_package": null,
+      "signing_cert": null,
+      "notification_title": null,
+      "template_version": 0,
+      "provenance": [
+        "cbi",
+        "directory",
+        "owner-research",
+        "reported"
+      ],
+      "reviewed_on": "2026-12-24",
+      "services": [],
+      "template_status": "unknown"
+    },
+    {
+      "bank_id": "saderat",
+      "fa": "صادرات ایران",
+      "en": "Saderat",
+      "category": "domestic",
+      "historical_names": [],
+      "sender_candidates": [
+        {
+          "sender": "BankSaderat",
+          "approval_status": "reported",
+          "provenance": "reported",
+          "valid_until": null
+        },
+        {
+          "sender": "98700719",
+          "approval_status": "reported",
+          "provenance": "reported",
+          "valid_until": null
+        },
+        {
+          "sender": "9830009419",
+          "approval_status": "reported",
+          "provenance": "reported",
+          "valid_until": null
+        }
+      ],
+      "approval_status": "reported",
+      "verified_sources": [],
+      "app_package": null,
+      "signing_cert": null,
+      "notification_title": null,
+      "template_version": 1,
+      "provenance": [
+        "cbi",
+        "directory",
+        "owner-research",
+        "reported",
+        "preview"
+      ],
+      "reviewed_on": "2026-12-24",
+      "services": [],
+      "template_status": "preview_only"
+    },
+    {
+      "bank_id": "refah",
+      "fa": "رفاه کارگران",
+      "en": "Refah",
+      "category": "domestic",
+      "historical_names": [],
+      "sender_candidates": [
+        {
+          "sender": "100031",
+          "approval_status": "reported",
+          "provenance": "reported",
+          "valid_until": null
+        },
+        {
+          "sender": "100032",
+          "approval_status": "reported",
+          "provenance": "reported",
+          "valid_until": null
+        },
+        {
+          "sender": "Refah Bank",
+          "approval_status": "reported",
+          "provenance": "reported",
+          "valid_until": null
+        },
+        {
+          "sender": "RefahBank",
+          "approval_status": "reported",
+          "provenance": "reported",
+          "valid_until": null
+        }
+      ],
+      "approval_status": "reported",
+      "verified_sources": [],
+      "app_package": null,
+      "signing_cert": null,
+      "notification_title": null,
+      "template_version": 1,
+      "provenance": [
+        "cbi",
+        "directory",
+        "owner-research",
+        "reported",
+        "preview"
+      ],
+      "reviewed_on": "2026-12-24",
+      "services": [],
+      "template_status": "preview_only"
+    },
+    {
+      "bank_id": "en",
+      "fa": "اقتصاد نوین",
+      "en": "Eghtesad Novin",
+      "category": "domestic",
+      "historical_names": [],
+      "sender_candidates": [
+        {
+          "sender": "ENBank",
+          "approval_status": "reported",
+          "provenance": "reported",
+          "valid_until": null
+        },
+        {
+          "sender": "500015",
+          "approval_status": "reported",
+          "provenance": "reported",
+          "valid_until": null
+        },
+        {
+          "sender": "200050",
+          "approval_status": "reported",
+          "provenance": "reported",
+          "valid_until": null
+        }
+      ],
+      "approval_status": "reported",
+      "verified_sources": [],
+      "app_package": null,
+      "signing_cert": null,
+      "notification_title": null,
+      "template_version": 0,
+      "provenance": [
+        "cbi",
+        "directory",
+        "owner-research",
+        "reported"
+      ],
+      "reviewed_on": "2026-12-24",
+      "services": [],
+      "template_status": "unknown"
+    },
+    {
+      "bank_id": "parsian",
+      "fa": "پارسیان",
+      "en": "Parsian",
+      "category": "domestic",
+      "historical_names": [],
+      "sender_candidates": [
+        {
+          "sender": "PARSIANBANK",
+          "approval_status": "reported",
+          "provenance": "reported",
+          "valid_until": null
+        },
+        {
+          "sender": "300054",
+          "approval_status": "reported",
+          "provenance": "reported",
+          "valid_until": null
+        },
+        {
+          "sender": "300055",
+          "approval_status": "reported",
+          "provenance": "reported",
+          "valid_until": null
+        },
+        {
+          "sender": "50001099",
+          "approval_status": "reported",
+          "provenance": "reported",
+          "valid_until": null
+        }
+      ],
+      "approval_status": "reported",
+      "verified_sources": [],
+      "app_package": null,
+      "signing_cert": null,
+      "notification_title": null,
+      "template_version": 0,
+      "provenance": [
+        "cbi",
+        "directory",
+        "owner-research",
+        "reported"
+      ],
+      "reviewed_on": "2026-12-24",
+      "services": [],
+      "template_status": "unknown"
+    },
+    {
+      "bank_id": "saman",
+      "fa": "سامان",
+      "en": "Saman",
+      "category": "domestic",
+      "historical_names": [],
+      "sender_candidates": [
+        {
+          "sender": "0999920000",
+          "approval_status": "reported",
+          "provenance": "saman1401",
+          "valid_until": null
+        },
+        {
+          "sender": "20000",
+          "approval_status": "reported",
+          "provenance": "saman1401",
+          "valid_until": null
+        },
+        {
+          "sender": "9999920000",
+          "approval_status": "reported",
+          "provenance": "later",
+          "valid_until": null
+        }
+      ],
+      "approval_status": "reported",
+      "verified_sources": [],
+      "app_package": null,
+      "signing_cert": null,
+      "notification_title": null,
+      "template_version": 1,
+      "provenance": [
+        "cbi",
+        "directory",
+        "owner-research",
+        "reported",
+        "preview"
+      ],
+      "reviewed_on": "2026-12-24",
+      "services": [
+        {
+          "fa": "بلو",
+          "en": "Blu",
+          "app_package": "com.samanpr.blu",
+          "sender_candidates": [
+            {
+              "sender": "09999987641",
+              "approval_status": "reported",
+              "provenance": "reported",
+              "valid_until": null
+            },
+            {
+              "sender": "90000258",
+              "approval_status": "reported",
+              "provenance": "reported",
+              "valid_until": null
+            },
+            {
+              "sender": "98300087641",
+              "approval_status": "reported",
+              "provenance": "reported",
+              "valid_until": null
+            }
+          ],
+          "approval_status": "reported",
+          "verified_sources": [],
+          "reviewed_on": "2026-12-24",
+          "provenance": "reported",
+          "signing_cert": null,
+          "notification_title": null,
+          "template_version": 1
+        }
+      ],
+      "template_status": "preview_only"
+    },
+    {
+      "bank_id": "karafarin",
+      "fa": "کارآفرین",
+      "en": "Karafarin",
+      "category": "domestic",
+      "historical_names": [],
+      "sender_candidates": [],
+      "approval_status": "unknown",
+      "verified_sources": [],
+      "app_package": null,
+      "signing_cert": null,
+      "notification_title": null,
+      "template_version": 0,
+      "provenance": [
+        "cbi",
+        "directory"
+      ],
+      "reviewed_on": "2026-12-24",
+      "services": [],
+      "template_status": "unknown"
+    },
+    {
+      "bank_id": "pasargad",
+      "fa": "پاسارگاد",
+      "en": "Pasargad",
+      "category": "domestic",
+      "historical_names": [],
+      "sender_candidates": [
+        {
+          "sender": "B.Pasargad",
+          "approval_status": "reported",
+          "provenance": "reported",
+          "valid_until": null
+        }
+      ],
+      "approval_status": "reported",
+      "verified_sources": [],
+      "app_package": null,
+      "signing_cert": null,
+      "notification_title": null,
+      "template_version": 0,
+      "provenance": [
+        "cbi",
+        "directory",
+        "owner-research",
+        "reported"
+      ],
+      "reviewed_on": "2026-12-24",
+      "services": [
+        {
+          "fa": "ویپاد",
+          "en": "Wepod",
+          "app_package": null,
+          "sender_candidates": [],
+          "approval_status": "unknown",
+          "verified_sources": [],
+          "reviewed_on": "2026-12-24",
+          "provenance": "owner-research",
+          "signing_cert": null,
+          "notification_title": null,
+          "template_version": 0
+        }
+      ],
+      "template_status": "unknown"
+    },
+    {
+      "bank_id": "sarmayeh",
+      "fa": "سرمایه",
+      "en": "Sarmayeh",
+      "category": "domestic",
+      "historical_names": [],
+      "sender_candidates": [
+        {
+          "sender": "7007058",
+          "approval_status": "reported",
+          "provenance": "sarmayeh",
+          "valid_until": null
+        },
+        {
+          "sender": "300058",
+          "approval_status": "historical",
+          "provenance": "sarmayeh",
+          "valid_until": null
+        }
+      ],
+      "approval_status": "reported",
+      "verified_sources": [],
+      "app_package": null,
+      "signing_cert": null,
+      "notification_title": null,
+      "template_version": 0,
+      "provenance": [
+        "cbi",
+        "directory",
+        "owner-research",
+        "sarmayeh"
+      ],
+      "reviewed_on": "2026-12-24",
+      "services": [],
+      "template_status": "unknown"
+    },
+    {
+      "bank_id": "sina",
+      "fa": "سینا",
+      "en": "Sina",
+      "category": "domestic",
+      "historical_names": [],
+      "sender_candidates": [],
+      "approval_status": "unknown",
+      "verified_sources": [],
+      "app_package": null,
+      "signing_cert": null,
+      "notification_title": null,
+      "template_version": 0,
+      "provenance": [
+        "cbi",
+        "directory"
+      ],
+      "reviewed_on": "2026-12-24",
+      "services": [],
+      "template_status": "unknown"
+    },
+    {
+      "bank_id": "shahr",
+      "fa": "شهر",
+      "en": "Shahr",
+      "category": "domestic",
+      "historical_names": [],
+      "sender_candidates": [],
+      "approval_status": "unknown",
+      "verified_sources": [],
+      "app_package": null,
+      "signing_cert": null,
+      "notification_title": null,
+      "template_version": 0,
+      "provenance": [
+        "cbi",
+        "directory"
+      ],
+      "reviewed_on": "2026-12-24",
+      "services": [],
+      "template_status": "unknown"
+    },
+    {
+      "bank_id": "day",
+      "fa": "دی",
+      "en": "Day",
+      "category": "domestic",
+      "historical_names": [],
+      "sender_candidates": [
+        {
+          "sender": "Day Bank",
+          "approval_status": "reported",
+          "provenance": "reported",
+          "valid_until": null
+        },
+        {
+          "sender": "DayBank",
+          "approval_status": "reported",
+          "provenance": "reported",
+          "valid_until": null
+        },
+        {
+          "sender": "2000266",
+          "approval_status": "reported",
+          "provenance": "reported",
+          "valid_until": null
+        },
+        {
+          "sender": "2000766",
+          "approval_status": "reported",
+          "provenance": "reported",
+          "valid_until": null
+        }
+      ],
+      "approval_status": "reported",
+      "verified_sources": [],
+      "app_package": null,
+      "signing_cert": null,
+      "notification_title": null,
+      "template_version": 0,
+      "provenance": [
+        "cbi",
+        "directory",
+        "owner-research",
+        "reported"
+      ],
+      "reviewed_on": "2026-12-24",
+      "services": [],
+      "template_status": "unknown"
+    },
+    {
+      "bank_id": "gardeshgari",
+      "fa": "گردشگری",
+      "en": "Tourism",
+      "category": "domestic",
+      "historical_names": [],
+      "sender_candidates": [],
+      "approval_status": "unknown",
+      "verified_sources": [],
+      "app_package": null,
+      "signing_cert": null,
+      "notification_title": null,
+      "template_version": 0,
+      "provenance": [
+        "cbi",
+        "directory"
+      ],
+      "reviewed_on": "2026-12-24",
+      "services": [],
+      "template_status": "unknown"
+    },
+    {
+      "bank_id": "iz",
+      "fa": "ایران زمین",
+      "en": "Iran Zamin",
+      "category": "domestic",
+      "historical_names": [],
+      "sender_candidates": [
+        {
+          "sender": "500045",
+          "approval_status": "reported",
+          "provenance": "iz1400",
+          "valid_until": null
+        },
+        {
+          "sender": "9999900045",
+          "approval_status": "reported",
+          "provenance": "iz1400",
+          "valid_until": null
+        },
+        {
+          "sender": "300069000",
+          "approval_status": "reported",
+          "provenance": "iz1400",
+          "valid_until": null
+        }
+      ],
+      "approval_status": "reported",
+      "verified_sources": [],
+      "app_package": null,
+      "signing_cert": null,
+      "notification_title": null,
+      "template_version": 0,
+      "provenance": [
+        "cbi",
+        "directory",
+        "owner-research",
+        "reported"
+      ],
+      "reviewed_on": "2026-12-24",
+      "services": [],
+      "template_status": "unknown"
+    },
+    {
+      "bank_id": "middleeast",
+      "fa": "خاورمیانه",
+      "en": "Middle East",
+      "category": "domestic",
+      "historical_names": [],
+      "sender_candidates": [
+        {
+          "sender": "20004861",
+          "approval_status": "reported",
+          "provenance": "reported",
+          "valid_until": null
+        },
+        {
+          "sender": "9820004860",
+          "approval_status": "reported",
+          "provenance": "reported",
+          "valid_until": null
+        }
+      ],
+      "approval_status": "reported",
+      "verified_sources": [],
+      "app_package": null,
+      "signing_cert": null,
+      "notification_title": null,
+      "template_version": 1,
+      "provenance": [
+        "cbi",
+        "directory",
+        "owner-research",
+        "reported",
+        "preview"
+      ],
+      "reviewed_on": "2026-12-24",
+      "services": [
+        {
+          "fa": "بانکینو",
+          "en": "Bankino",
+          "app_package": null,
+          "sender_candidates": [],
+          "approval_status": "unknown",
+          "verified_sources": [],
+          "reviewed_on": "2026-12-24",
+          "provenance": "owner-research",
+          "signing_cert": null,
+          "notification_title": null,
+          "template_version": 0
+        }
+      ],
+      "template_status": "preview_only"
+    },
+    {
+      "bank_id": "mehr",
+      "fa": "قرض‌الحسنه مهر ایران",
+      "en": "Mehr Iran",
+      "category": "domestic",
+      "historical_names": [],
+      "sender_candidates": [
+        {
+          "sender": "B.QMEHRIRAN",
+          "approval_status": "reported",
+          "provenance": "reported",
+          "valid_until": null
+        },
+        {
+          "sender": "9810008528",
+          "approval_status": "reported",
+          "provenance": "reported",
+          "valid_until": null
+        }
+      ],
+      "approval_status": "reported",
+      "verified_sources": [],
+      "app_package": null,
+      "signing_cert": null,
+      "notification_title": null,
+      "template_version": 0,
+      "provenance": [
+        "cbi",
+        "directory",
+        "owner-research",
+        "reported"
+      ],
+      "reviewed_on": "2026-12-24",
+      "services": [],
+      "template_status": "unknown"
+    },
+    {
+      "bank_id": "resalat",
+      "fa": "قرض‌الحسنه رسالت",
+      "en": "Resalat",
+      "category": "domestic",
+      "historical_names": [],
+      "sender_candidates": [
+        {
+          "sender": "ResalatBank",
+          "approval_status": "reported",
+          "provenance": "reported",
+          "valid_until": null
+        }
+      ],
+      "approval_status": "reported",
+      "verified_sources": [],
+      "app_package": null,
+      "signing_cert": null,
+      "notification_title": null,
+      "template_version": 0,
+      "provenance": [
+        "cbi",
+        "directory",
+        "owner-research",
+        "reported"
+      ],
+      "reviewed_on": "2026-12-24",
+      "services": [],
+      "template_status": "unknown"
+    },
+    {
+      "bank_id": "melal",
+      "fa": "مؤسسه ملل",
+      "en": "Melal Institute",
+      "category": "institution",
+      "historical_names": [],
+      "sender_candidates": [],
+      "approval_status": "unknown",
+      "verified_sources": [],
+      "app_package": null,
+      "signing_cert": null,
+      "notification_title": null,
+      "template_version": 0,
+      "provenance": [
+        "cbi",
+        "directory"
+      ],
+      "reviewed_on": "2026-12-24",
+      "services": [],
+      "template_status": "unknown"
+    },
+    {
+      "bank_id": "ivbb",
+      "fa": "مشترک ایران و ونزوئلا",
+      "en": "Iran–Venezuela Joint Bank",
+      "category": "joint",
+      "historical_names": [],
+      "sender_candidates": [],
+      "approval_status": "unknown",
+      "verified_sources": [],
+      "app_package": null,
+      "signing_cert": null,
+      "notification_title": null,
+      "template_version": 0,
+      "provenance": [
+        "cbi",
+        "directory"
+      ],
+      "reviewed_on": "2026-12-24",
+      "services": [],
+      "template_status": "unknown"
+    },
+    {
+      "bank_id": "eih",
+      "fa": "تجارتی ایران و اروپا",
+      "en": "Europäisch-Iranische Handelsbank",
+      "category": "foreign",
+      "historical_names": [],
+      "sender_candidates": [],
+      "approval_status": "unknown",
+      "verified_sources": [],
+      "app_package": null,
+      "signing_cert": null,
+      "notification_title": null,
+      "template_version": 0,
+      "provenance": [
+        "cbi",
+        "directory"
+      ],
+      "reviewed_on": "2026-12-24",
+      "services": [],
+      "template_status": "unknown"
+    },
+    {
+      "bank_id": "icb",
+      "fa": "مصرف التعاون الاسلامی للاستثمار",
+      "en": "Islamic Cooperation Bank for Investment",
+      "category": "foreign",
+      "historical_names": [],
+      "sender_candidates": [],
+      "approval_status": "unknown",
+      "verified_sources": [],
+      "app_package": null,
+      "signing_cert": null,
+      "notification_title": null,
+      "template_version": 0,
+      "provenance": [
+        "cbi",
+        "directory"
+      ],
+      "reviewed_on": "2026-12-24",
+      "services": [],
+      "template_status": "unknown"
+    }
+  ]
+}

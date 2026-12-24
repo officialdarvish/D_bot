@@ -9,12 +9,30 @@ import org.json.JSONObject;
 
 final class NotificationParser {
     private static final Pattern CREDIT = Pattern.compile("واریز(?:[ \\t]+موفق)?|بستانکار|\\bcredit(?:ed)?\\b", Pattern.CASE_INSENSITIVE);
-    private static final Pattern REJECT = Pattern.compile("برداشت|خرید با کارت|ناموفق|لغو|رمز|آزمایشی|تستی|کد تایید|کد تأیید|کد ورود|برگشت|غیرموفق|\\b(?:otp|password|pin|verification code|test|debit|failed|withdrawal|reversed)\\b", Pattern.CASE_INSENSITIVE);
-    private static final Pattern AMOUNT = Pattern.compile("(?<![\\d.٫,٬])([0-9][0-9,٬]{0,20})[ \\t]*(تومان|ریال|toman|irt|rial|irr)\\b", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CHARACTER_CLASS);
-    private static final Pattern DEST = Pattern.compile("(?:کارت مقصد|حساب مقصد|مقصد|destination)[ \\t:：*•●×xX-]*([0-9][0-9 \\t-]{2,25})(?!\\d)", Pattern.CASE_INSENSITIVE);
-    private static final Pattern DATE = Pattern.compile("\\b(\\d{4})[/-](\\d{1,2})[/-](\\d{1,2})\\b");
+    private static final Pattern REJECT = Pattern.compile(
+        "برداشت|خرید|ناموفق|لغو|رمز|آزمایشی|تستی|تایید|تأیید|کد ورود|یکبار|یک بار مصرف|برگشت|برگشتی|عودت|استرداد|بازپرداخت|غیرموفق|انتقال *داخلی|انتقال *بین|انتقال *به *خود|جابجایی *داخلی|واریز *معکوس|عودتی|ابطال|کارمزد|در حال بررسی|در انتظار|واریز نشده|حواله خروجی|کد *امنیتی|یکبارمصرف|بین *حساب|تسویه|جایزه|تبلیغ|تخفیف|سود|وام|باشگاه|لینک|پرداخت قبض|بدهکار|عدم واریز|واریز نشد|واریز نشده|برداشـت"
+        + "|(?:https?[:/]|www[.]|[a-z0-9-]+[.][a-z]{2,}|@)|(?:[-−–] *[0-9][0-9,٬]* *[ریالتومن]|(?:مبلغ|واریز) *[:：]? *[-−–]|[0-9] *[−–-] *(?:ریال|تومان|irt|irr|rial|toman))"
+        + "|otp|password|verification|passcode|one.time|debit|failed|withdraw|revers|refund|purchase|internal|transfer between|balance only|settlement|pending|chargeback|cashback|promo|bonus|cancel|not credited|\\b(?:pin|test)\\b", Pattern.CASE_INSENSITIVE);
+    private static final Pattern AMOUNT = Pattern.compile("(?<![\\d.٫,٬−–-])([0-9][0-9,٬]{0,20})[+ ]?[ \\t]*(تومان|ریال|toman|irt|rial|irr)\\b", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CHARACTER_CLASS);
+    private static final Pattern DEST = Pattern.compile("(?:کارت مقصد|حساب مقصد|مقصد|destination)[ \\t:：-]*(?:[0-9]{6}[*•●×xX]{6}|[*•●×xX]*)([0-9][0-9 \\t-]{2,25})(?![0-9*•])", Pattern.CASE_INSENSITIVE);
+    private static final Pattern DATE = Pattern.compile("\\b(\\d{4})[./-](\\d{1,2})[./-](\\d{1,2})\\b");
     private static final Pattern CLOCK = Pattern.compile("\\b([01]\\d|2[0-3]):([0-5]\\d)(?::([0-5]\\d))?\\b");
     private static final Pattern REF = Pattern.compile("(?:شماره پیگیری|کد پیگیری|reference|tracking)[ \\t:：]*([0-9]{6,24})(?!\\w)", Pattern.CASE_INSENSITIVE);
+
+    private static final Pattern COMPACT = Pattern.compile("(?<![0-9])((?:13|14|19|20)[0-9]{2})([01][0-9])([0-3][0-9])(?=[ T-][0-2][0-9]:)");
+    private static final Pattern NEGATIVE = Pattern.compile("(?:^|[\\s:：])[-−–] *[0-9]|[0-9] *[-−–] *(?:$|ریال|تومان|irr|irt|rial|toman)|(?:ریال|تومان|irt|irr|rial|toman) *[-−–]",Pattern.MULTILINE|Pattern.CASE_INSENSITIVE);
+
+    static boolean rejected(String text) {
+        return REJECT.matcher(text.replace("ـ","")).find() || NEGATIVE.matcher(text).find();
+    }
+
+    static boolean creditWithAmount(String text) {
+        if (!CREDIT.matcher(text).find()) return false;
+        Matcher money=AMOUNT.matcher(text);
+        if (!money.find()) return false;
+        String first=money.group(1).replace('٬',',');
+        return first.matches("[0-9]{1,14}|[0-9]{1,3}(?:,[0-9]{3}){1,4}") && !money.find();
+    }
 
     static String normalize(String text) {
         String from = "۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩يكة";
@@ -29,9 +47,16 @@ final class NotificationParser {
     }
 
     static JSONObject parse(String source, String text, String suffix, ZoneId zone) throws Exception {
+        try { return extract(source,text,suffix,zone); }
+        catch (DateTimeException | NumberFormatException bad) { return null; }
+    }
+
+    private static JSONObject extract(String source, String text, String suffix, ZoneId zone) throws Exception {
         if (text == null || text.length() > 2000) return null;
-        text = normalize(text);
-        if (!CREDIT.matcher(text).find() || REJECT.matcher(text).find()) return null;
+        text = COMPACT.matcher(normalize(text)).replaceAll("$1/$2/$3")
+            .replaceFirst("([0-9]{4}[./-][0-9]{1,2}[./-][0-9]{1,2})[T-]([0-9]{2}:)", "$1 $2");
+        Matcher credits=CREDIT.matcher(text);
+        if (!credits.find() || credits.find() || rejected(text)) return null;
         Matcher money = AMOUNT.matcher(text), account = DEST.matcher(text), date = DATE.matcher(text), clock = CLOCK.matcher(text);
         if (!money.find() || !account.find() || !date.find() || !clock.find()) return null;
         String amountText = money.group(1).replace('٬', ',');
@@ -42,6 +67,7 @@ final class NotificationParser {
             if (amount % 10 != 0) return null;
             amount /= 10;
         }
+        if (Pattern.compile("(?:کارت مقصد|حساب مقصد|مقصد|destination)",Pattern.CASE_INSENSITIVE).split(text,-1).length!=2) return null;
         String digits = account.group(1).replaceAll("[^0-9]", "");
         if ((digits.length() != 4 && digits.length() != 16) || !digits.endsWith(suffix)) return null;
         LocalDate day = calendarDate(Integer.parseInt(date.group(1)), Integer.parseInt(date.group(2)), Integer.parseInt(date.group(3)));
@@ -56,7 +82,7 @@ final class NotificationParser {
         Matcher ref = REF.matcher(text);
         if (ref.find()) {
             String digitsOnly = ref.group(1);
-            if (ref.find()) return null;
+            if (ref.find() || digitsOnly.matches("0+") || Pattern.compile("شماره پیگیری|کد پیگیری|reference|tracking",Pattern.CASE_INSENSITIVE).split(text,-1).length!=2) return null;
             {
                 byte[] bytes = MessageDigest.getInstance("SHA-256").digest(digitsOnly.getBytes(StandardCharsets.UTF_8));
                 StringBuilder hex = new StringBuilder();

@@ -4,6 +4,9 @@ from .device_proof import pairing_lock
 from datetime import timedelta
 import re
 import secrets
+import json
+from . import bank_sources as banks
+from .models import ReceiptBankProfile, ReceiptDeviceSources
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -15,7 +18,7 @@ from app.api.admin_web import _auth_user
 from app.core.config import settings
 from app.database.models import PaymentCard
 from app.database.session import SessionLocal
-from .api import access_digest
+from .api import access_digest, digest
 from .license_client import LicenseFailure, TEXT, activate, activation_configured, panel_domain, require_active, status
 from .matching import lock_account, now_utc
 from .models import ReceiptAccount, ReceiptAutoPolicy, ReceiptCredential, ReceiptPairing
@@ -81,18 +84,25 @@ async def config():
             if not re.fullmatch(r'[0-9]{16}', re.sub(r'[ -]', '', normalize(card.card_number))):
                 continue
             policy = await session.get(ReceiptAutoPolicy, card.id) if account else None
-            all_cards.append({'id': card.id, 'name': card.owner_name, 'suffix': card.card_number[-4:],
+            profile = await session.get(ReceiptBankProfile,card.id)
+            sources = []
+            for cid,raw in (await session.execute(select(ReceiptCredential.id,ReceiptDeviceSources.data)
+                    .join(ReceiptDeviceSources,ReceiptDeviceSources.credential_id==ReceiptCredential.id)
+                    .where(ReceiptCredential.card_id==card.id,ReceiptCredential.revoked.is_(False),
+                           ReceiptCredential.expires_at>now_utc()))).all():
+                sources.extend(dict(item,device=cid) for item in json.loads(raw))
+            all_cards.append({'id': card.id,'bank_id':profile.bank_id if profile else '', 'sources':sources, 'name': card.owner_name, 'suffix': card.card_number[-4:],
                               'package': account.source_package if account else '', 'title': account.source_title if account else '',
                               'configured': bool(account), 'primary_kind': policy.primary_kind if policy else 'bank_notification',
                               'sms_package': policy.sms_package if policy else '',
                               'sms_title': policy.sms_title if policy else '',
-                              'auto_enabled': bool(policy and policy.enabled),
+                              'auto_enabled': False,
                               'exclusive_card': bool(policy and policy.exclusive_card),
                               'mode': account.mode if account else 'suggest', 'paused': account.paused if account else True,
                               'match_seconds': account.match_seconds if account else 60,
                               'wait_seconds': account.wait_seconds if account else 1800,
                               'ceiling': account.ceiling if account else 0})
-        return no_store(enabled=True, default_reviewer=primary_reviewer(), license=license_info, activation_configured=activation_configured(), reviewers=settings.staff_ids, cards=all_cards, devices=devices)
+        return no_store(enabled=True, default_reviewer=primary_reviewer(), license=license_info, activation_configured=activation_configured(), reviewers=settings.staff_ids, cards=all_cards, banks=banks.choices(), devices=devices)
 
 
 @router.post('/license')
@@ -139,7 +149,7 @@ async def licence_activate(request: Request, code: str = Form(max_length=60)):
 @router.post('/tokens')
 async def issue_token(request: Request, role: Literal['review', 'device'] = Form(),
                       reviewer_id: int = Form(0), card_id: int = Form(0),
-                      source_package: str = Form('', max_length=200), source_title: str = Form('', max_length=100)):
+                      bank_id: str = Form('',max_length=32), source_package: str = Form('', max_length=200), source_title: str = Form('', max_length=100)):
     if not settings.receipts_enabled:
         raise HTTPException(404)
     origin = panel_origin(request)
@@ -158,14 +168,28 @@ async def issue_token(request: Request, role: Literal['review', 'device'] = Form
             if not card or not card.is_active or not re.fullmatch(r'[0-9]{16}', digits):
                 raise HTTPException(422, 'Select an active bank card')
             package, title = source_package.strip(), source_title.strip()
-            if not re.fullmatch(r'[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+', package) or not title:
-                raise HTTPException(422, 'Enter the app package and exact notification title')
+            if bank_id:
+                if bank_id not in banks.BANKS or package or title:
+                    raise HTTPException(422,'Invalid bank')
+            elif not re.fullmatch(r'[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+',package) or not title or any(c in title for c in '*?'):
+                raise HTTPException(422,'Select a bank')
+            profile = await session.get(ReceiptBankProfile,card_id)
+            if profile and (profile.bank_id!=bank_id or profile.destination!=digest(digits)):
+                if await session.scalar(select(ReceiptCredential.id).where(ReceiptCredential.card_id==card_id,
+                        ReceiptCredential.revoked.is_(False),ReceiptCredential.expires_at>instant)):
+                    raise HTTPException(409,'Revoke the old device before changing the bank')
+                if not bank_id:
+                    raise HTTPException(422,'Select a bank')
+                profile.bank_id,profile.destination = bank_id,digest(digits)
             account = await session.get(ReceiptAccount, card_id)
             source = (digits[-4:], package, title)
             if not account:
                 session.add(ReceiptAccount(card_id=card_id, suffix=source[0], source_package=package, source_title=title))
                 await session.flush()
             elif source != (account.suffix, account.source_package, account.source_title):
+                if bank_id and await session.scalar(select(ReceiptCredential.id).where(
+                        ReceiptCredential.card_id==card_id,ReceiptCredential.revoked.is_(False),ReceiptCredential.expires_at>instant)):
+                    raise HTTPException(409,'Revoke the old device before changing the bank')
                 account = await lock_account(session, card_id)
                 account.suffix, account.source_package, account.source_title = source
                 policy = await session.get(ReceiptAutoPolicy, card_id)
@@ -179,6 +203,8 @@ async def issue_token(request: Request, role: Literal['review', 'device'] = Form
                 await session.execute(update(ReceiptPairing).where(
                     ReceiptPairing.card_id == card_id, ReceiptPairing.used_at.is_(None)
                 ).values(used_at=instant))
+            if bank_id and not profile:
+                session.add(ReceiptBankProfile(card_id=card_id,bank_id=bank_id,destination=digest(digits)))
         await pairing_lock(session)
         if settings.RECEIPTS_ENABLED:
             owner = ReceiptCredential.actor == actor if actor else ReceiptCredential.card_id == card_id
@@ -242,11 +268,10 @@ async def configure_policy(request: Request, card_id: int = Form(),
     package, title = sms_package.strip(), sms_title.strip()
     if primary_kind == 'bank_sms' and (package or title):
         raise HTTPException(422, 'Only the primary SMS source is needed for SMS-only mode')
-    if bool(package) != bool(title) or (package and not re.fullmatch(r'[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+', package)):
+    if any(c in title for c in '*?') or bool(package) != bool(title) or (package and not re.fullmatch(r'[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+', package)):
         raise HTTPException(422, 'Enter the SMS app package and exact bank sender title, or leave both blank')
-    if enabled and (not settings.RECEIPTS_ENABLED or scope == 'test' or not exclusive_card
-                    or mode != 'auto' or paused or not ceiling):
-        raise HTTPException(422, 'Live auto requires an exclusive card, enabled auto mode, unpaused matching and a positive ceiling')
+    if enabled or (settings.RECEIPTS_ENABLED and mode=='auto'):
+        raise HTTPException(422,'Independent bank confirmation unavailable')
     instant = now_utc()
     async with SessionLocal.begin() as session:
         account = await lock_account(session, card_id)
@@ -281,3 +306,16 @@ async def configure_policy(request: Request, card_id: int = Form(),
                 ReceiptPairing.card_id == card_id, ReceiptPairing.used_at.is_(None)
             ).values(used_at=instant))
     return no_store(repair_required=source_changed)
+
+
+@router.post('/remove-source')
+async def remove_source(request:Request, device:int=Form(), source_id:str=Form(max_length=32)):
+    panel_origin(request)
+    await require_active()
+    async with SessionLocal.begin() as session:
+        key=await session.get(ReceiptCredential,device,with_for_update=True)
+        record=await session.get(ReceiptDeviceSources,device)
+        if not key or not record or key.role!='device':
+            raise HTTPException(404)
+        record.data=json.dumps([s for s in json.loads(record.data) if s['source_id']!=source_id])
+    return no_store()

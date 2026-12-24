@@ -22,6 +22,7 @@ from .models import (
     ReceiptSignal, ReceiptVerifiedSignal,
 )
 from .parse import normalize
+from .bank_sources import bank_confirms_transaction
 
 
 def source_matches(account, policy, source_kind, package, title):
@@ -54,6 +55,8 @@ async def verified_binding(session, account, signal, scope):
 
 
 async def verify_match(session, account, order, item, signal, scope, *, queued=False):
+    if not bank_confirms_transaction(account, order, signal):
+        return None
     instant = now_utc()
     target = await session.get(PaymentCard, account.card_id, populate_existing=True)
     case = await session.get(ReceiptCase, order.id)

@@ -82,6 +82,9 @@ public final class MainActivity extends Activity {
         return "ir.dbot.receipts.preview".equals(getPackageName());
     }
 
+    @Override protected void onResume() { super.onResume(); BankSetup.foreground(true); }
+    @Override protected void onPause() { BankSetup.foreground(false); super.onPause(); }
+
     @Override protected void onDestroy() {
         updates.shutdownNow();
         requests.shutdownNow();
@@ -173,10 +176,12 @@ public final class MainActivity extends Activity {
                 if ("device".equals(pair.optString("role"))) UploadJob.schedule(this);
                 return new JSONObject().put("role", pair.getString("role"));
             case "selectProfile":
+                BankSetup.clear();
                 store.select(arg.getString("id"));
                 return new JSONObject();
             case "disconnect":
                 requireProfile(session, arg);
+                BankSetup.clear();
                 store.disconnect(session.optString("_id"));
                 return new JSONObject();
             case "demo":
@@ -190,6 +195,8 @@ public final class MainActivity extends Activity {
         String orderId = arg.optString("id", "");
         String encodedId = orderId.isEmpty() ? "" : safeId(orderId);
         switch (method) {
+            case "learn": case "sample": case "cancelLearn": case "confirmSource": case "removeSource": case "bankSources":
+                return BankSetup.sync(store, session, arg, method);
             case "notificationAccess":
                 if (!"device".equals(session.optString("role"))) throw new Server.Error(403);
                 openFromUi(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));

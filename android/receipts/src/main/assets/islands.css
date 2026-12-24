@@ -55,3 +55,8 @@ dialog::backdrop{background:#010710c7}dialog form{display:grid;gap:.55rem}
 #projects{width:100%;max-width:760px;margin:0 auto;padding:.75rem 1rem 0;grid-template-columns:minmax(0,1fr)}
 #projects select{min-width:0;max-width:100%;text-overflow:ellipsis}
 .rejected{color:var(--red)}
+
+/* Device enrolment includes long package names and exact certificate digests. */
+#content .stack bdi { overflow-wrap:anywhere; white-space:normal; }
+#content .stack[lang="en"] { text-align:left; }
+#content .stack label input[type="checkbox"] { width:1.25rem; height:1.25rem; vertical-align:middle; }

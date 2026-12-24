@@ -348,6 +348,26 @@ async def test_panel_token_resolves_origin_grants_scope_and_can_be_revoked(lab, 
         paired = await mobile.post('/pair', json={'code': device.json()['token'].rsplit('#',1)[1]})
         assert paired.json()['account']['package'] == 'bank.new'
         assert (await mobile.get('/orders', headers=auth(paired.json()['token']))).status_code == 403
+        # An existing device cannot silently change its bank or inherit sources.
+        form={'role':'device','card_id':1,'bank_id':'saman'}
+        assert (await web.post(endpoint+'/tokens',headers=admin,data=form)).status_code==409
+        cfg=(await web.get(endpoint,headers=admin)).json()
+        device_id=next(x['id'] for x in cfg['devices'] if x['role']=='device')
+        assert (await web.post(f'{endpoint}/devices/{device_id}/revoke',headers=admin)).status_code==200
+        link=await web.post(endpoint+'/tokens',headers=admin,data=form)
+        assert link.status_code==200
+        paired=(await mobile.post('/pair',json={'code':link.json()['token'].split('#')[1]})).json()
+        assert paired['account']['bank_id']=='saman' and paired['account']['sources']==[]
+        headers=auth(paired['token'])
+        metadata=dict(action='add',bank_id='saman',source_kind='bank_sms',app_package='sms.example',
+                      notification_title='0999920000',confirmed=True,registry_version=1)
+        assert (await mobile.post('/bank-sources',headers=headers,json=metadata)).status_code==200
+        cfg=(await web.get(endpoint,headers=admin)).json()
+        source=cfg['cards'][0]['sources'][0]
+        assert source['notification_title']=='0999920000'
+        assert (await web.post(endpoint+'/remove-source',headers=admin,data={
+            'device':source['device'],'source_id':source['source_id']})).status_code==200
+        assert (await mobile.get('/bank-sources',headers=headers)).json()['sources']==[]
 
 
 async def test_app_approval_hands_original_order_to_bot_once(lab, monkeypatch):
@@ -700,6 +720,7 @@ async def test_receipt_reused_between_orders_is_not_queued(lab, monkeypatch):
 async def test_live_auto_requires_one_exact_allowlisted_event(lab,monkeypatch,kind,package,title,signal_first):
     from app.receipts import approval, automatic, license_client
     from app.receipts.models import ReceiptApproval, ReceiptAutoClaim, ReceiptAutoPolicy
+    monkeypatch.setattr(automatic,'bank_confirms_transaction',lambda *args: True)  # synthetic independent confirmation
 
     client,sessions=lab
     instant=PAID+timedelta(minutes=23)
@@ -738,10 +759,12 @@ async def test_live_auto_requires_one_exact_allowlisted_event(lab,monkeypatch,ki
     assert await approval.claim(1042,scope) is None
 
 
-@pytest.mark.parametrize('case',['disabled','shared','no_reference','legacy','wrong_sender','revoked'])
+@pytest.mark.parametrize('case',['disabled','shared','no_reference','legacy','wrong_sender','revoked','no_settlement'])
 async def test_live_auto_fails_closed(lab,monkeypatch,case):
     from app.receipts import automatic, license_client
     from app.receipts.models import ReceiptApproval, ReceiptAutoClaim, ReceiptAutoPolicy
+    if case!='no_settlement':
+        monkeypatch.setattr(automatic,'bank_confirms_transaction',lambda *args: True)
     client,sessions=lab
     instant=PAID+timedelta(minutes=23)
     await enable_live_access(sessions,monkeypatch)
@@ -865,3 +888,56 @@ async def test_panel_activation_and_link_recheck_are_separate(lab, monkeypatch):
     path, secret = data['token'].split('#')
     assert path == 'https://receipts.test/api/receipts/v1/pair'
     assert len(secret) == 32 and 'synthetic-only' not in data['token']
+
+
+def test_registry_hints_are_never_authorizations():
+    registry = routes.banks
+    assert len(registry.BANKS)==len(registry.REGISTRY['banks'])==30
+    assert sum(x['category']=='domestic' for x in registry.BANKS.values())==26
+    assert not any(b['verified_sources'] for b in registry.BANKS.values())
+    assert '700717' not in registry.profile('melli')['candidates']
+    assert {'0999920000','9999920000','09999987641'} <= set(registry.profile('saman')['candidates'])
+    assert 'com.samanpr.blu' in registry.profile('saman')['candidate_packages']
+    assert not registry.bank_confirms_transaction()
+
+
+async def test_device_reviewed_sources_never_elevate_an_event(lab,monkeypatch):
+    client,sessions=lab
+    async with sessions.begin() as s:
+        s.add(routes.ReceiptBankProfile(card_id=1,bank_id='saman',destination=routes.digest('9999999999994821')))
+    epoch=int(PAID.replace(tzinfo=timezone.utc).timestamp())
+    monkeypatch.setattr(routes.banks,'time',SimpleNamespace(time=lambda:epoch-1))
+    path='/bank-sources'
+    headers=auth(DEVICE)
+    assert (await client.get(path,headers=auth(OWNER))).status_code==403
+    assert (await client.get(path,headers=headers)).json()['sources']==[]
+    new=dict(action='add',bank_id='saman',source_kind='bank_sms',app_package='sms.example',
+             notification_title='0999920000',signing_cert='b'*64,confirmed=True,registry_version=1)
+    async def change(**kw):
+        return await client.post(path,headers=headers,json=new|kw)
+    for invalid in [dict(confirmed=False),dict(notification_title='3000*'),dict(notification_title='OTP 12345'),
+                    dict(registry_version=0),dict(raw='forbidden')]:
+        assert (await change(**invalid)).status_code==422
+    assert (await change(bank_id='sepah')).status_code==409
+    row=(await change()).json()['sources'][0]
+    assert row['approval_status']=='manual_only' and (await change()).json()['sources']==[row]
+    assert len((await change(notification_title='9999920000')).json()['sources'])==2
+    event=notice(source_package='sms.example',source_kind='bank_sms',source_title='0999920000',
+                 signing_cert='b'*64,reference='a'*64)
+    async def send(**kw):
+        return await client.post('/signals',headers=headers,json=event|kw)
+    for invalid in [dict(source_title='+98999920000'),dict(source_title='20000'),dict(source_kind='bank_notification'),
+                    dict(signing_cert='c'*64),dict(reference=None),dict(source_package='sms.other')]:
+        assert (await send(**invalid)).status_code==422
+    assert (await send()).json()['new']
+    assert not (await send()).json()['new']
+    assert (await send(source_title='9999920000')).status_code==409
+    assert not (await send(event_id=str(uuid4()),source_title='9999920000')).json()['new']
+    assert (await send(event_id=str(uuid4()),amount_irt=123)).status_code==200
+    async with sessions.begin() as s:
+        assert (await s.get(ReceiptAccount,1)).paused
+        assert not await s.scalar(select(func.count()).select_from(routes.ReceiptVerifiedSignal))
+    assert (await change(action='remove',source_id=row['source_id'])).status_code==200
+    assert (await send()).status_code==422
+    monkeypatch.setattr(routes.banks,'time',SimpleNamespace(time=lambda:row['valid_until']))
+    assert (await send(source_title='9999920000')).status_code==422

@@ -1,6 +1,9 @@
 """HTTPS API for paired D BOT receipt devices."""
 
 import asyncio
+import json
+from . import bank_sources as banks
+from .models import ReceiptBankProfile, ReceiptDeviceSources
 from datetime import datetime, time, timedelta, timezone
 from hashlib import sha256
 import re
@@ -117,10 +120,44 @@ def account_view(account, policy=None, scope=None):
     return {'card_id': account.card_id, 'suffix': account.suffix, 'package': account.source_package,
             'title': account.source_title, 'source_kind': policy.primary_kind if policy else 'bank_notification',
             'sms_package': policy.sms_package if policy else '', 'sms_title': policy.sms_title if policy else '',
-            'mode': account.mode, 'paused': account.paused,
+            'mode': 'manual' if settings.RECEIPTS_ENABLED and account.mode=='auto' else account.mode, 'paused': account.paused,
             'wait_seconds': account.wait_seconds, 'match_seconds': account.match_seconds, 'ceiling': account.ceiling,
-            'live_auto': bool(policy and policy.enabled and policy.exclusive_card and policy.scope == scope
-                              and scope != 'test' and settings.RECEIPTS_ENABLED)}
+            'live_auto': False}
+
+
+async def source_state(session, key, change=None):
+    account = await lock_account(session, key.card_id)
+    active = await session.get(ReceiptCredential, key.id, with_for_update=True, populate_existing=True)
+    if not active or active.revoked or active.expires_at <= now_utc() or active.role!='device' or active.card_id!=key.card_id:
+        raise HTTPException(401)
+    bank = await session.get(ReceiptBankProfile,key.card_id)
+    card = await session.get(PaymentCard,key.card_id)
+    if not account or not bank or not card or not card.is_active or bank.destination!=digest(
+            re.sub(r'[ -]','',normalize(card.card_number))):
+        raise HTTPException(409,'Pair this card with a bank first')
+    record = await session.get(ReceiptDeviceSources,key.id)
+    rows = json.loads(record.data) if record else []
+    if change:
+        rows = banks.update_sources(rows,change,bank.bank_id,int(active.expires_at.replace(tzinfo=timezone.utc).timestamp()))
+        if not record:
+            record = ReceiptDeviceSources(credential_id=key.id)
+            session.add(record)
+        record.data = json.dumps(rows)
+    return {**banks.profile(bank.bank_id),'sources':rows,'manual_only':True}
+
+
+@api.get('/bank-sources')
+async def device_sources(key=Depends(credential)):
+    require_role(key,'device')
+    async with SessionLocal.begin() as session:
+        return await source_state(session,key)
+
+
+@api.post('/bank-sources')
+async def edit_sources(body:banks.Change,key=Depends(credential)):
+    require_role(key,'device')
+    async with SessionLocal.begin() as session:
+        return await source_state(session,key,body)
 
 
 @api.post('/pair')
@@ -146,11 +183,19 @@ async def pair(body: Pair, request: Request):
         session.add(ReceiptCredential(digest=access_digest(token + binding, request.state.receipt_scope), role=pairing.role, actor=pairing.actor,
                                       card_id=pairing.card_id, expires_at=instant + timedelta(days=30)))
         policy = await session.get(ReceiptAutoPolicy, acct.card_id) if acct else None
-        return {'token': token, 'role': pairing.role, 'account': account_view(acct, policy, request.state.receipt_scope) if acct else None,
+        info = account_view(acct, policy, request.state.receipt_scope) if acct else None
+        bank = await session.get(ReceiptBankProfile,acct.card_id) if acct else None
+        if bank:
+            card = await session.get(PaymentCard,acct.card_id)
+            if not card or not card.is_active or bank.destination!=digest(re.sub(r'[ -]','',normalize(card.card_number))):
+                raise HTTPException(409)
+            info.update(banks.profile(bank.bank_id),sources=[],manual_only=True,sms_package='',sms_title='')
+        return {'token': token, 'role': pairing.role, 'account': info,
                 'timezone': settings.TZ, 'live_approval': settings.RECEIPTS_ENABLED, 'project': 'dbot'}
 
 
 class Signal(StrictBody):
+    signing_cert: str = Field(default='',pattern=r'^(?:[a-f0-9]{64})?$')
     event_id: UUID
     kind: Literal['credit']
     source_package: str = Field(min_length=1, max_length=200)
@@ -183,13 +228,22 @@ async def signals(body: Signal, request: Request, key=Depends(credential)):
         modern = body.source_kind is not None or body.source_title is not None
         trusted = bool(account and source_matches(account, policy, body.source_kind,
                                                   body.source_package, body.source_title))
+        bank = await session.get(ReceiptBankProfile,key.card_id)
+        if bank:
+            record = await session.get(ReceiptDeviceSources,key.id)
+            if (not record or not card or bank.destination!=digest(re.sub(r'[ -]','',normalize(card.card_number)))
+                    or not banks.matches(json.loads(record.data),bank.bank_id,body,
+                                         int(transaction_at.replace(tzinfo=timezone.utc).timestamp()))):
+                raise HTTPException(422,'Unapproved or expired source')
+            trusted = False
         if (not account or not card or not card.is_active or body.suffix != account.suffix
-                or (modern and not trusted) or (not modern and body.source_package != account.source_package)
+                or (modern and not trusted and not bank) or (not modern and body.source_package != account.source_package)
                 or re.sub(r'[^0-9]', '', normalize(card.card_number))[-4:] != body.suffix):
             raise HTTPException(403, 'این اعلان به حساب متصل مربوط نیست.')
         try:
             fresh = await ingest_signal(session, key, account, body, transaction_at, instant,
-                                        trusted_scope=request.state.receipt_scope if trusted else None)
+                                        trusted_scope=request.state.receipt_scope if trusted else None,
+                                        reviewed=bool(bank))
         except ValueError:
             raise HTTPException(409, 'شناسه رویداد قبلاً با داده دیگری ثبت شده است.')
         # Legacy events remain usable for suggestions, never for live automatic
@@ -455,6 +509,8 @@ async def update_account(card_id: int, body: AccountSettings, request: Request, 
         account = await lock_account(session, card_id)
         if not account:
             raise HTTPException(404)
+        if settings.RECEIPTS_ENABLED and body.mode=='auto':
+            raise HTTPException(422,'Independent bank confirmation unavailable')
         for name, value in body.model_dump().items():
             setattr(account, name, value)
         await reconcile(session, account, now_utc())

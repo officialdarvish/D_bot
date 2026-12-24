@@ -167,3 +167,16 @@ class ReceiptEventProof(Base):
     event_key: Mapped[str] = mapped_column(String(36), primary_key=True)
     signal_id: Mapped[int] = mapped_column(ForeignKey('receipt_lab_signals.id', ondelete='CASCADE'))
     payload_digest: Mapped[str] = mapped_column(String(64))
+
+
+class ReceiptBankProfile(Base):
+    __tablename__ = 'receipt_bank_profile'
+    card_id: Mapped[int] = mapped_column(ForeignKey('receipt_lab_accounts.card_id', ondelete='CASCADE'), primary_key=True)
+    bank_id: Mapped[str] = mapped_column(String(32))
+    destination: Mapped[str] = mapped_column(String(64))
+
+
+class ReceiptDeviceSources(Base):
+    __tablename__ = 'receipt_device_sources'
+    credential_id: Mapped[int] = mapped_column(ForeignKey('receipt_lab_credentials.id', ondelete='CASCADE'), primary_key=True)
+    data: Mapped[str] = mapped_column(Text, default='[]')

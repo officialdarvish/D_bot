@@ -10,7 +10,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from app.core.config import settings
 from app.database.models import Order
-from .models import ReceiptAccount, ReceiptCase, ReceiptCommand, ReceiptEvent, ReceiptEventProof, ReceiptObservation, ReceiptSignal, ReceiptVerifiedSignal
+from .models import ReceiptBankProfile, ReceiptAccount, ReceiptCase, ReceiptCommand, ReceiptEvent, ReceiptEventProof, ReceiptObservation, ReceiptSignal, ReceiptVerifiedSignal
 from .parse import Extracted
 
 KEEP = timedelta(days=7)
@@ -115,6 +115,7 @@ async def reconcile(session, account: ReceiptAccount, instant: datetime):
     eligible = [(item, order) for item, order in pairs if order.status == 'waiting_receipt'
                 and item.analyzed and not item.replaced and direct_card(order) and has_details(item, order, account)]
     pending_orders = list(await session.scalars(select(Order).where(Order.id.in_(open_orders))))
+    bank_profile = await session.get(ReceiptBankProfile, account.card_id)
     by_order = {}
     owners = {}
     for item, order in eligible:
@@ -122,6 +123,7 @@ async def reconcile(session, account: ReceiptAccount, instant: datetime):
             signal for signal in signals
             if signal.amount == order.amount_irt and signal.suffix == item.suffix
             and abs((signal.transaction_at - item.transaction_at).total_seconds()) <= account.match_seconds
+            and (not bank_profile or (item.reference and signal.reference == item.reference))
             and not (item.reference and signal.reference and item.reference != signal.reference)
         ]
         by_order[order.id] = candidates
@@ -141,7 +143,7 @@ async def reconcile(session, account: ReceiptAccount, instant: datetime):
         elif not item.analyzed:
             set_state(item, 'review' if instant > item.deadline else 'processing',
                       'ocr_timeout' if instant > item.deadline else 'ocr')
-        elif not has_details(item, order, account):
+        elif not has_details(item, order, account) or (bank_profile and not item.reference):
             set_state(item, 'review', 'unreadable_or_conflict')
         else:
             candidates = by_order.get(order.id, [])
@@ -172,7 +174,9 @@ async def reconcile(session, account: ReceiptAccount, instant: datetime):
                 set_state(item, 'simulated', 'test_only')
             elif cmd and cmd.state in {'blocked', 'claimed'}:
                 set_state(item, 'review', 'ambiguous')
-            elif account.mode != 'auto' or account.paused:
+            elif bank_profile and account.ceiling and order.amount_irt > account.ceiling:
+                set_state(item, 'review', 'ceiling')
+            elif bank_profile or account.mode != 'auto' or account.paused:
                 set_state(item, 'suggested', 'match')
             elif order.amount_irt > account.ceiling:
                 set_state(item, 'review', 'ceiling')
@@ -194,17 +198,18 @@ async def consume_simulated_commands(session, account, instant):
             set_state(item, 'simulated', 'test_only')
 
 
-async def ingest_signal(session, credential, account, body, transaction_at, instant, trusted_scope=None):
+async def ingest_signal(session, credential, account, body, transaction_at, instant, trusted_scope=None, reviewed=False):
     # Same amount and occurrence minute for one account cannot be separated
     # reliably across notification IDs without an exact bank reference.
     minute = transaction_at.replace(second=0, microsecond=0)
     fingerprint = hashlib.sha256(f'{body.amount_irt}|{body.suffix}|{minute.isoformat()}'.encode()).hexdigest()
     event_key = str(body.event_id)
     proof_hash = None
-    if trusted_scope:
+    if trusted_scope or reviewed:
         proof_hash = hashlib.sha256(json.dumps([
             body.amount_irt, body.suffix, transaction_at.isoformat(), body.reference,
             body.source_kind, body.source_package, body.source_title, trusted_scope,
+            *([body.signing_cert] if reviewed else []),
         ], ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
     old = await session.get(ReceiptEvent, (credential.id, event_key))
     if old:
@@ -224,14 +229,17 @@ async def ingest_signal(session, credential, account, body, transaction_at, inst
     signal = None
     merged = False
     contradictions = []
-    if trusted_scope and body.reference:
+    if (trusted_scope or reviewed) and body.reference:
         same_ref = list(await session.scalars(select(ReceiptSignal).where(
             ReceiptSignal.card_id == account.card_id,
             ReceiptSignal.reference == body.reference)))
         if len(same_ref) == 1:
             candidate = same_ref[0]
             evidence = await session.get(ReceiptVerifiedSignal, candidate.id)
-            if (evidence and evidence.scope == trusted_scope and not candidate.conflicting
+            # Reviewed notifications may deduplicate only with other unverified
+            # evidence. Never create or promote ReceiptVerifiedSignal here.
+            compatible = (reviewed and not evidence) or (evidence and evidence.scope == trusted_scope)
+            if (compatible and not candidate.conflicting
                     and candidate.amount == body.amount_irt and candidate.suffix == body.suffix
                     and abs((candidate.transaction_at - transaction_at).total_seconds()) <= account.match_seconds):
                 signal, merged = candidate, True
@@ -260,6 +268,8 @@ async def ingest_signal(session, credential, account, body, transaction_at, inst
         # The legacy minute-fingerprint path remains conservative.
         signal.conflicting = True
     if contradictions:
+        if reviewed:
+            account.paused = True
         for conflict in contradictions:
             conflict.conflicting = True
         signal.conflicting = True

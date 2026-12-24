@@ -140,3 +140,43 @@ for (const reason of ['unconfigured','wrong-host','unavailable']) {
     } finally {await act(async()=>root.unmount());}
   });
 }
+
+test('notification phone renders local samples, requires explicit consent and handles offline access',async()=>{
+  const base=path.join(__dirname,'../../android/receipts/src/main/assets');
+  const app=new JSDOM(fs.readFileSync(path.join(base,'index.html'),'utf8'),{
+    runScripts:'outside-only',url:'https://fixture.invalid/'
+  });
+  const w=app.window, doc=w.document;
+  try {
+    let armed=false, calls=[], offline=false;
+    const source={source_kind:'bank_sms',app_package:'sms.example',notification_title:'Fixture Bank',
+      signing_cert:'a'.repeat(64),reported:false,complete:false,id:'sample'};
+    const session={connected:true,role:'device',project:'dbot',profile_id:'device',queued:0,
+      account:{suffix:'4821',bank_id:'saman',bank_en:'Saman',bank_fa:'سامان'}};
+    w.ReceiptNative={call(id,method,args){
+      calls.push([method,JSON.parse(args)]);
+      if(method==='learn')armed=true;
+      if(method==='confirmSource')armed=false;
+      const result=method==='session'?session:method==='sample'?{waiting:armed,sample:armed?source:null}:{sources:[]};
+      w.nativeDone(id,JSON.stringify(offline&&method==='bankSources'?{error:'offline',status:0}:{value:result}));
+    }};
+    const tick=()=>new Promise(resolve=>setImmediate(resolve));
+    const find=name=>Array.from(doc.querySelectorAll('button')).find(b=>b.textContent===name);
+    w.eval(fs.readFileSync(path.join(base,'app.js'),'utf8'));
+    await tick();
+    assert.match(doc.body.textContent,/اتصال پنل برقرار است/);
+    find('English').click();await tick();
+    find('SMS notification').click();await tick();
+    assert.match(doc.body.textContent,/Fixture Bank/);
+    const save=find('Add this exact source');
+    assert.ok(save.disabled);
+    doc.querySelector('input[type="checkbox"]').click();
+    assert.ok(!save.disabled);
+    save.click();await tick();
+    assert.deepEqual(calls.find(c=>c[0]==='confirmSource')[1],{sample_id:'sample',confirmed:true,profile_id:'device'});
+    offline=true;
+    find('Retry and refresh').click();await tick();
+    assert.match(doc.body.textContent,/Panel unavailable/);
+    assert.ok(find('SMS notification').disabled);
+  } finally {w.close();}
+});

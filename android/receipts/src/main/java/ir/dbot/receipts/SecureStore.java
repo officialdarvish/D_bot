@@ -113,6 +113,15 @@ final class SecureStore {
         }
     }
 
+    void updateSources(String id, JSONArray sources) throws Exception {
+        synchronized (LOCK) {
+            JSONObject state=state();
+            JSONObject profile=find(state,id);
+            profile.getJSONObject("account").put("sources",sources);
+            saveState(state);
+        }
+    }
+
     void connect(JSONObject details, String host) throws Exception {
         synchronized (LOCK) {
             JSONObject state = state();
@@ -131,9 +140,10 @@ final class SecureStore {
                 JSONObject existing = previous.optJSONObject("account");
                 if (!device || existing == null || !"device".equals(previous.optString("role"))) continue;
                 if (account.getString("suffix").equals(existing.optString("suffix"))) {
-                    if (!sameHost || !account.optString("card_id").equals(existing.optString("card_id")))
+                    if (BankParser.conflicts(host,details.optString("project","dbot"),account,
+                            previous.optString("host"),previous.optString("project","dbot"),existing))
                         throw new IllegalStateException("A destination suffix already belongs to another project or card");
-                    if (account.optString("source_kind", "bank_notification").equals(existing.optString("source_kind", "bank_notification"))
+                    if (account.has("bank_id") || existing.has("bank_id") || account.optString("source_kind", "bank_notification").equals(existing.optString("source_kind", "bank_notification"))
                         || !account.optString("sms_package").isEmpty() || !existing.optString("sms_package").isEmpty())
                         throw new IllegalStateException("Notification source already connected");
                 }
