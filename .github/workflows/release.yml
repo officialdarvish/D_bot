@@ -79,7 +79,11 @@ jobs:
 
   publish:
     needs: validate
-    if: github.repository == 'officialdarvish/D_bot' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    # Owner requested source-only delivery for this build, including manual retries.
+    if: >-
+      github.repository == 'officialdarvish/D_bot' &&
+      github.event_name != 'pull_request' && github.ref == 'refs/heads/main' &&
+      needs.validate.outputs.tag != 'v1.5.0-build.34'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

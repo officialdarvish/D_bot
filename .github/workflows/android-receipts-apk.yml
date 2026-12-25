@@ -24,9 +24,11 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/wrapper-validation@v4
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-35 build-tools;35.0.0"
       - name: Test and assemble the single universal variant
         run: |
-          sdkmanager "platforms;android-35" "build-tools;35.0.0"
           ./gradlew --no-daemon testReleaseUnitTest assembleRelease
           export ANDROID_BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0"
           apk=build/outputs/apk/release/DApp-release-unsigned.apk
