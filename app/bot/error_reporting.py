@@ -158,7 +158,7 @@ async def report_bot_error(bot: Any, exc: BaseException, context: str = '', even
     """Send admins a Persian, non-technical error report; keep raw details in server logs."""
     from app.services.network_errors import telegram_timeout
     approval = context.startswith('Background admin approval ')
-    delivery_note = 'جزئیات فنی در لاگ سرور ثبت شده است.'
+    delivery_note = 'جزئیات فنی و مسیر اجرای خطا فقط در لاگ سرور و فایل گزارش خطا (در صورت ارسال) قابل مشاهده است.'
     if approval:
         from app.services.error_backup import send_error_log
         # The owner gets one confirmed result. Never include SQL parameters,
