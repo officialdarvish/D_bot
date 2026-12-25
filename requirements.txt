@@ -1,6 +1,8 @@
-aiogram==3.13.1
+aiogram==3.31.0
+aiohttp==3.14.5
 aiohttp-socks==0.12.0
-fastapi==0.115.6
+fastapi==0.168.5
+starlette==1.11.2
 uvicorn[standard]==0.34.0
 SQLAlchemy==2.0.36
 asyncpg==0.30.0
@@ -9,13 +11,12 @@ redis==5.2.1
 pydantic-settings==2.7.1
 httpx==0.27.2
 APScheduler==3.10.4
-python-multipart==0.0.20
-cryptography==44.0.0
+python-multipart==0.0.37
+cryptography==51.0.1
 PyJWT==2.15.1
-orjson==3.10.12
 
 qrcode[pil]==8.0
-Pillow==11.0.0
+Pillow==13.0.0
 
 reportlab==4.2.5
 

@@ -365,17 +365,17 @@ async def send_service_info(
                     link = escape(delivery['url'])
                     if link not in delivery_caption:
                         delivery_caption = type(delivery_caption)(delivery_caption + f'\n<code>{link}</code>')
-                await send_config_text(bot, chat_id, delivery_caption, reply_markup=markup)
+                sent = await send_config_text(bot, chat_id, delivery_caption, reply_markup=markup)
                 continue
             try:
-                await send_config_photo(bot, chat_id, FSInputFile(qr_path), delivery_caption, reply_markup=markup)
+                sent = await send_config_photo(bot, chat_id, FSInputFile(qr_path), delivery_caption, reply_markup=markup)
             finally:
                 try:
                     os.unlink(qr_path)
                 except OSError:
                     pass
     else:
-        await send_config_text(bot, chat_id, caption, reply_markup=markup)
+        sent = await send_config_text(bot, chat_id, caption, reply_markup=markup)
         if (server_type or '').lower() in {'mikrotik','nx'} and service_id:
             try:
                 from app.bot.profile_delivery import send_openvpn_profile_document
@@ -387,3 +387,5 @@ async def send_service_info(
                 )
             except Exception:
                 pass
+    # Report the last Telegram acknowledgement. A Happ warning is not delivery.
+    return False if happ_delivery_failed else sent

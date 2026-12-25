@@ -172,6 +172,7 @@ async def report_bot_error(bot: Any, exc: BaseException, context: str = '', even
         logger.error('%s', detail, extra={'explicit_error_backup': True})
         status = await send_error_log(detail, bot=bot)
         delivery_note = {
+            'queued': 'ارسال فایل تأیید نشد. خلاصهٔ خطا تا ۲۴ ساعت در صف تلاش مجدد است.',
             'sent': 'فایل گزارش فنی به مقصد لاگ خطا ارسال شد.',
             'off': 'ارسال فایل لاگ در تنظیمات بکاپ غیرفعال است.',
             'unconfigured': 'مقصد یا ربات ارسال لاگ تنظیم نشده است. تنظیمات بکاپ را بررسی کنید.',

@@ -106,11 +106,12 @@ class FreshCallbackOnlyMiddleware(BaseMiddleware):
         'restart:start',
         'report:home',  # Legacy persistent reports also open a fresh, gated menu.
         'rcmsg:', 'rcresolve:',  # Opaque case links are re-authorized by the receipt router.
-        'rjoin:', 'paygwallet:review:', 'order:approve:', 'order:reject:', 'pending_receipts:',
+        'receipt_exit:', 'pgadmin:confirm_reject:',
+        'rjoin:', 'paygwallet:review:', 'order:approve:', 'order:reject:', 'pending_receipts:', 'work:', 'receipt_archive:', 'receipt_restore:',
         'wallet_topup:approve:', 'wallet_topup:reject:',
         'resadmin:access_approve:', 'resadmin:access_reject:', 'resadmin:access_payg:', 'resadmin:aw',
         'resadmin:req_approve:', 'resadmin:req_reject:', 'resadmin:req:',
-        'pgadmin:approve:', 'pgadmin:reject:', 'pgadmin:deliver:', 'pgadmin:cancelreview:',
+        'pgadmin:approve:', 'pgadmin:reject:', 'pgadmin:deliver:', 'pgadmin:cancelreview:', 'pgadmin:order:', 'pgadmin:probe:',
         # Renewal reminders are proactive bot messages, not the user's current UI page.
         'svc:renew_menu:', 'reseller:renew:',
         # Private-message conversation controls are attached to proactive messages
@@ -165,6 +166,8 @@ async def create_tables():
         if conn.dialect.name == 'postgresql':
             await conn.exec_driver_sql('SELECT pg_advisory_xact_lock(314158279)')
         await conn.run_sync(Base.metadata.create_all)
+        from app.database.order_upgrade import ensure_order_columns
+        await ensure_order_columns(conn)
         from app.database.discount_scope import ensure_discount_scope_columns
         await ensure_discount_scope_columns(conn)
         from app.database.service_visibility import ensure_service_visibility_column
@@ -429,11 +432,23 @@ async def main():
     from app.services.pasarguard_panel_meter import sync_volume_panels
     from app.services.panel_wallet_recharge import process_panel_recharges
     scheduler.add_job(sync_volume_panels, 'interval', minutes=1, args=[bot], id='panel_volume_sync', replace_existing=True, next_run_time=None)
+    from app.services.order_work import recover_orders, expire_card_drafts
+    scheduler.add_job(expire_card_drafts, 'interval', minutes=5, id='expire_card_drafts', replace_existing=True, max_instances=1)
+    scheduler.add_job(recover_orders, 'interval', seconds=20, args=[bot], id='recover_orders', replace_existing=True, max_instances=1)
     scheduler.add_job(process_panel_recharges, 'interval', minutes=1, args=[bot], id='panel_recharge_recovery', replace_existing=True)
     scheduler.add_job(reconcile_payg_jobs, 'interval', minutes=1, args=[scheduler], id='payg_job_gate', replace_existing=True)
     await reconcile_payg_jobs(scheduler)
     from app.services.installation_counter import heartbeat
     scheduler.add_job(heartbeat, 'interval', minutes=5, id='anonymous_installation_heartbeat', replace_existing=True, next_run_time=datetime.now(scheduler.timezone))
+    from app.services.error_backup import retry_errors
+    scheduler.add_job(retry_errors, 'interval', minutes=1, args=[bot], id='retry_errors', max_instances=1)
+
+    async def signal_ready():
+        from app.services.web_update import local_manifest
+        await redis.set('dbot:bot:ready', str(local_manifest()['build']), ex=90)
+
+    scheduler.add_job(signal_ready, 'interval', seconds=20, id='bot_ready', max_instances=1,
+                      next_run_time=datetime.now(scheduler.timezone))
     scheduler.start()
     secondary_stop = asyncio.Event()
     secondary_task = asyncio.create_task(backup_bot_supervisor(secondary_stop))

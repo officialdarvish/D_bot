@@ -4,7 +4,7 @@ ARG XRAY_IMAGE=ghcr.io/xtls/xray-core:26.9.9@sha256:45338c4df61fda061c47ce62aafd
 ARG XRAY_SOURCE=image
 FROM ${XRAY_IMAGE} AS xray-image
 
-FROM node:20-bookworm-slim AS frontend-build
+FROM node:24-bookworm-slim AS frontend-build
 WORKDIR /frontend
 ARG NODE_BUILD_MAX_OLD_SPACE_SIZE=768
 ENV NODE_OPTIONS="--max-old-space-size=${NODE_BUILD_MAX_OLD_SPACE_SIZE}"

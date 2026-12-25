@@ -153,8 +153,8 @@ def test_card_receipt_approval_provisions_and_returns_native_service(native,monk
  assert create.await_count==0
  assert c.post(f'/api/miniapp/checkout/orders/{oid}/receipt',headers=H,files={'file':('a.png',image_bytes(),'image/png')}).status_code==200
  # This is the existing owner approval's provisioning path, not a customer action.
- asyncio.run(buy.process_approved_order_background(oid,bot))
- asyncio.run(buy.process_approved_order_background(oid,bot))
+ asyncio.run(buy.process_approved_order_background(oid,bot,admin_chat_id=99))
+ asyncio.run(buy.process_approved_order_background(oid,bot,admin_chat_id=99))
  result=c.get(f'/api/miniapp/checkout/orders/{oid}',headers=H).json()
  assert result['status']=='paid' and result['service']['username']=='native_customer'
  assert create.await_count==1

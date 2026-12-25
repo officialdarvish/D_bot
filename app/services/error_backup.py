@@ -1,6 +1,8 @@
 """Forward redacted runtime ERROR logs to the configured Telegram destination."""
 import asyncio
 import contextvars
+from datetime import datetime, timedelta
+import secrets
 import hashlib
 import logging
 from pathlib import Path
@@ -78,7 +80,7 @@ async def _deliver(text, bot, test_backup):
     caption = '🧪 D BOT · Error log delivery test' if test_backup else _CAPTION
     payload = redact(text.replace(bot_token, '[REDACTED]')).encode('utf-8')
     # A panel test must also work when direct Telegram access is unavailable.
-    if test_backup and values.get('telegram_connection_mode', 'direct') != 'direct':
+    if (test_backup or not isinstance(bot, Bot)) and values.get('telegram_connection_mode', 'direct') != 'direct':
         from app.services.telegram_connection import prepare_runtime_connection, build_telegram_session
         runtime = await prepare_runtime_connection(test_mode=True)
         try:
@@ -114,15 +116,26 @@ async def _send_with_retry(bot, bot_token, target, destination, payload, caption
 async def send_error_log(text, *, bot=None, test_backup=False):
     """Return a safe delivery status. Never echo the Telegram body or credentials."""
     token = _delivering.set(True)
+    ticket = None
     try:
+        if not test_backup:
+            try:
+                ticket = await asyncio.wait_for(_enqueue(text), timeout=1.5)
+            except Exception as exc:
+                logger.warning('No persistent diagnostic queue (%s)', type(exc).__name__)
         try:
             status = await asyncio.wait_for(_deliver(text, bot, test_backup), timeout=25)
         except Exception as exc:
             logger.warning('Error log delivery failed (%s)', type(exc).__name__)
-            return 'failed'
+            status = 'failed'
+        if ticket and status != 'failed':
+            try:
+                await _forget(ticket)
+            except Exception as exc:
+                logger.warning('Diagnostic acknowledgement delayed (%s)',type(exc).__name__)
         if status in {'failed', 'unconfigured'}:
             logger.warning('Error log delivery status: %s', status)
-        return status
+        return 'queued' if status == 'failed' and ticket else status
     finally:
         _delivering.reset(token)
 
@@ -177,3 +190,64 @@ def install_error_backup(bot=None):
         root.addHandler(handler)
     if bot is not None:
         handler.bot = bot
+
+
+def _safe_summary(text, ticket):
+    order = re.search(r'\border_id=(\d{1,18})\b', text)
+    stage = re.search(r'\bstage=(buyer_delivery|admin_menu|record_delivery)\b', text)
+    return (f'D BOT incident {ticket} UTC {datetime.utcnow().isoformat()}'
+            + (f' order_id={order[1]}' if order else '')
+            + (f' stage={stage[1]}' if stage else '')
+            + '\nDelivery delayed. Check the server log for this timestamp.')
+
+
+async def _enqueue(text, factory=None):
+    from app.database.session import SessionLocal
+    from app.database.models.core import ErrorRetry
+    from sqlalchemy import select
+    ticket = secrets.token_hex(12)
+    now = datetime.utcnow()
+    from app.database.models import Setting
+    async with (factory or SessionLocal).begin() as s:
+        if await s.scalar(select(Setting.value).where(Setting.key=='error_log_mode')) == 'off':
+            return None
+        if await s.scalar(select(ErrorRetry.id).offset(999).limit(1)):
+            logger.warning('Diagnostic retry capacity reached')
+            return None
+        s.add(ErrorRetry(id=ticket, summary=_safe_summary(text, ticket),
+                         due=now+timedelta(minutes=2), expires=now+timedelta(days=1)))
+    return ticket
+
+
+async def _forget(ticket, factory=None):
+    from sqlalchemy import delete
+    from app.database.session import SessionLocal
+    from app.database.models.core import ErrorRetry
+    async with (factory or SessionLocal).begin() as s:
+        await s.execute(delete(ErrorRetry).where(ErrorRetry.id==ticket))
+
+
+async def retry_errors(bot, factory=None):
+    from sqlalchemy import delete, select
+    from app.database.session import SessionLocal
+    from app.database.models.core import ErrorRetry
+    factory = factory or SessionLocal
+    token = _delivering.set(True)
+    try:
+        now = datetime.utcnow()
+        async with factory.begin() as s:
+            await s.execute(delete(ErrorRetry).where(ErrorRetry.expires<=now))
+            batch = list(await s.scalars(select(ErrorRetry).where(ErrorRetry.due<=now)
+                                       .order_by(ErrorRetry.due).limit(5).with_for_update(skip_locked=True)))
+            for row in batch:
+                row.attempts += 1
+                row.due = now + timedelta(minutes=min(60, 2**min(6,row.attempts)))
+        for row in batch:
+            try:
+                status = await asyncio.wait_for(_deliver(row.summary,bot,False),timeout=15)
+                if status in ('sent','off','unconfigured'):
+                    await _forget(row.id, factory)
+            except Exception as exc:
+                logger.warning('Diagnostic retry delayed (%s)', type(exc).__name__)
+    finally:
+        _delivering.reset(token)

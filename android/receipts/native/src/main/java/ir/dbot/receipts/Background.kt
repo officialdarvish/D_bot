@@ -130,7 +130,8 @@ internal fun outcome(reply:Json?,error:Failure?):Outcome=when {
 
 class UploadJob:NetworkJob() {
     companion object {
-        private val serial=Mutex()
+        private val locks=java.util.concurrent.ConcurrentHashMap<String,Mutex>()
+        private fun lock(id:String)=locks.computeIfAbsent(id){Mutex()}
         private val scope=CoroutineScope(SupervisorJob()+Dispatchers.IO)
         @Synchronized fun schedule(ctx:Context) {
             val scheduler=ctx.jobs()
@@ -141,12 +142,12 @@ class UploadJob:NetworkJob() {
         }
         fun send(ctx:Context,id:String) {
             runCatching{schedule(ctx)}
-            scope.launch { runCatching { serial.withLock { flush(Vault(ctx),id) } } }
+            scope.launch { runCatching { lock(id).withLock { flush(Vault(ctx),id) } } }
         }
         private suspend fun flush(v:Vault,id:String):Boolean {
             val p=v.get(id)
             if(p.str("role")!="device")return false
-            for(event in p.rows("_queue")) {
+            for(event in p.rows("_queue").take(8)) {
                 currentCoroutineContext().ensureActive()
                 if(v.get(id).str("token")!=p.str("token"))return true
                 val state=try {outcome(p.call("/signals","POST",event),null)}
@@ -161,13 +162,19 @@ class UploadJob:NetworkJob() {
             return v.get(id).rows("_queue").isNotEmpty()
         }
     }
-    override suspend fun runWork(id:Int):Boolean=serial.withLock {
-        val v=Vault(this)
-        var retry=false
-        for(p in v.profiles().filter{it.str("role")=="device" && it.rows("_queue").isNotEmpty()}) {
-            currentCoroutineContext().ensureActive()
-            if(runCatching{flush(v,p.uid)}.getOrDefault(true)) retry=true
-        }
-        retry
+    override suspend fun runWork(id:Int):Boolean=supervisorScope {
+        val v=Vault(this@UploadJob)
+        val active=v.profiles().filter{it.str("role")=="device" && it.rows("_queue").isNotEmpty()}
+        active.map { p ->
+            async {
+                try {
+                    lock(p.uid).withLock { flush(v,p.uid) }
+                } catch(e:CancellationException) {
+                    throw e
+                } catch(_:Exception) {
+                    true
+                }
+            }
+        }.awaitAll().any{it}
     }
 }

@@ -29,7 +29,8 @@ async def archive_receipt(session,kind,ident,actor):
     item=await session.scalar(select(model).where(model.id==ident).with_for_update())
     if not item or item.status not in statuses:
         raise ValueError('رسید دیگر در انتظار بررسی نیست؛ فهرست را بروزرسانی کنید.')
-    if item.status in ('processing','delivery_pending'):
+    from app.services.order_work import needs_review
+    if item.status in ('processing','delivery_pending','review_required') or (kind=='order' and needs_review(item)):
         raise ValueError('این درخواست در حال پردازش یا ارسال سرویس است؛ پس از پایان عملیات دوباره بررسی کنید.')
     values={'key':f'{PREFIX}{kind}:{ident}','value':json.dumps({
         'kind':kind,'request_id':ident,'user_id':item.user_id,'status':item.status,

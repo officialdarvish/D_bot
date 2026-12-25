@@ -4,7 +4,7 @@ Amounts are integer currency minor units. Pending orders retain encrypted
 connection credentials so changing admin settings never misroutes old webhooks.
 """
 import hashlib,hmac,json,re,time
-from datetime import datetime
+from datetime import datetime, timedelta
 from urllib.parse import urlsplit
 import httpx
 from sqlalchemy import select
@@ -101,7 +101,7 @@ async def receive_event(session,raw,timestamp,signature,event_id):
     external=str(data.get('external_order_id',''))
     if not re.fullmatch(r'dbot:[1-9][0-9]{0,17}',external):raise ValueError('Invalid external order ID')
     if not re.fullmatch(r'[A-Za-z0-9_-]{1,72}',event_id or '') or data.get('event_id')!=event_id:raise ValueError('Invalid Bridge event ID')
-    order=await session.get(Order,int(external[5:]),with_for_update=True)
+    order=await session.get(Order,int(external[5:]))
     if not order or not (order.pricing_meta or {}).get('bridge_connection'):raise ValueError('Bridge order not found')
     connection=order_connection(order);verify_signature(connection,raw,timestamp,signature)
     seen='bridge_event:'+event_id
@@ -109,13 +109,22 @@ async def receive_event(session,raw,timestamp,signature,event_id):
     meta=order.pricing_meta or {}
     if str(data.get('order_id',''))!=str(meta.get('bridge_invoice_id','')):raise ValueError('Bridge invoice ID mismatch')
     user=await session.get(User,order.user_id)
+    await session.commit()
     remote=await request(connection,'GET','/orders/'+meta['bridge_invoice_id'])
+    order=await session.get(Order,int(external[5:]),with_for_update=True,populate_existing=True)
+    if not order or (order.pricing_meta or {}).get('bridge_invoice_id')!=meta['bridge_invoice_id']:
+        raise ValueError('Bridge order changed')
+    if await session.get(Setting,seen):return {'ok':True,'duplicate':True}
+    meta=order.pricing_meta
     validate_invoice(order,user,remote)
     if str(remote.get('id',''))!=meta['bridge_invoice_id'] or data.get('amount_minor')!=remote['amount_minor'] or data.get('currency')!=remote['currency']:raise ValueError('Bridge amount mismatch')
     event=data.get('event')
     if event=='order.approved':
         if remote['status'] not in {'fulfillment_pending','fulfilled','delivery_failed'}:raise ValueError('Bridge has not verified this payment')
-        if order.status=='waiting_bridge':
+        if order.status in ('cancelled','rejected'):
+            order.status='failed'
+            order.pricing_meta={**meta,'bridge_late_payment':True,'work_stage':'review'}
+        elif order.status=='waiting_bridge':
             order.status='miniapp_queued'
             order.pricing_meta={**meta,'miniapp_submitted_at':datetime.utcnow().isoformat()}
     elif event=='order.rejected':
@@ -130,13 +139,58 @@ async def receive_event(session,raw,timestamp,signature,event_id):
     return {'ok':True}
 
 
+async def check_invoice(session, order):
+    """Only close a known invoice on a verified terminal unpaid state."""
+    data = order.pricing_meta or {}
+    invoice = data.get('bridge_invoice_id')
+    if not invoice or order.status != 'waiting_bridge':
+        return order
+    connection = order_connection(order)
+    oid = order.id
+    await session.commit()
+    remote = await request(connection, 'GET', '/orders/'+invoice)
+    current = await session.get(Order, oid, with_for_update=True, populate_existing=True)
+    if not current or current.pricing_meta.get('bridge_invoice_id') != invoice or str(remote.get('id')) != invoice:
+        raise ValueError('Bridge invoice changed')
+    validate_invoice(current, await session.get(User, current.user_id), remote)
+    if current.status == 'waiting_bridge' and remote.get('status') in ('expired','rejected'):
+        from app.services.discount_service import release_order_discount_usage
+        current.status = 'rejected' if remote['status']=='rejected' else 'cancelled'
+        await release_order_discount_usage(session, current, current.status)
+        await session.commit()
+    return current
+
+
 async def report_deliveries(session):
-    rows=(await session.execute(select(Order).where(Order.status=='paid',Order.pricing_meta['miniapp_method'].as_string()=='bridge',Order.pricing_meta['buyer_delivery_done'].as_boolean().is_(True),Order.pricing_meta['bridge_delivery_reported'].as_boolean().is_not(True)).order_by(Order.id).limit(100))).scalars().all()
-    for order in rows:
-        meta=order.pricing_meta or {}
-        if meta.get('bridge_delivery_reported') or not meta.get('buyer_delivery_done') or not meta.get('bridge_invoice_id'):continue
+    meta = Order.pricing_meta
+    now = datetime.utcnow()
+    ids = list(await session.scalars(select(Order.id).where(
+        Order.status=='paid', meta['miniapp_method'].as_string()=='bridge',
+        meta['buyer_delivery_done'].as_boolean().is_(True),
+        meta['bridge_delivery_reported'].as_boolean().is_not(True),
+        meta['bridge_review'].as_boolean().is_not(True),
+        meta['bridge_due'].as_string().is_(None) | (meta['bridge_due'].as_string() <= now.isoformat())
+    ).order_by(meta['bridge_due'].as_string().asc().nulls_first(), Order.id).limit(100)))
+    for oid in ids:
+        order=await session.get(Order,oid,with_for_update=True,populate_existing=True)
+        if not order or order.status!='paid':
+            continue
+        data=order.pricing_meta or {}
+        if (data.get('bridge_delivery_reported') or not data.get('buyer_delivery_done')
+                or data.get('bridge_review') or data.get('bridge_due','')>now.isoformat()):
+            await session.commit()
+            continue
+        attempts=int(data.get('bridge_attempts',0))+1
+        due=datetime.utcnow()+timedelta(seconds=min(3600,30*2**min(7,attempts)))
+        order.pricing_meta={**data,'bridge_attempts':attempts,'bridge_due':due.isoformat()}
+        await session.commit()
         try:
-            await request(order_connection(order),'POST',f'/orders/{meta["bridge_invoice_id"]}/delivery',json={'status':'fulfilled','message':'D BOT delivered the service to the buyer'})
-            order.pricing_meta={**meta,'bridge_delivery_reported':True};await session.commit()
-        except Exception:
-            import logging;logging.getLogger(__name__).warning('Bridge delivery report pending for order %s',order.id)
+            await request(order_connection(order),'POST',f'/orders/{data["bridge_invoice_id"]}/delivery',
+                          json={'status':'fulfilled','message':'D BOT delivered the service to the buyer'})
+            result={'bridge_delivery_reported':True,'bridge_review':False}
+        except Exception as exc:
+            result={'bridge_error':type(exc).__name__,'bridge_review':attempts>=8}
+        order=await session.get(Order,oid,with_for_update=True,populate_existing=True)
+        if order and order.pricing_meta.get('bridge_attempts')==attempts:
+            order.pricing_meta={**order.pricing_meta,**result}
+        await session.commit()

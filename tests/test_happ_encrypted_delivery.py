@@ -113,7 +113,11 @@ class HappDeliveryTest(unittest.IsolatedAsyncioTestCase):
         crypto = (ROOT / 'app/api/main.py').read_text()
         self.assertIn('allow_happ: bool = False', presenter)
         self.assertIn('allow_happ=True', buy)
-        self.assertIn('allow_happ=True', crypto)
+        self.assertIn("verified_gateway='nowpayments'", crypto)
+        self.assertNotIn('await _build_service(', crypto)
+        recovery = (ROOT / 'app/services/order_work.py').read_text()
+        self.assertIn('await process_approved_order_background(', recovery)
+        self.assertIn('allow_happ=True', recovery)
 
     def test_convert_keyboard_only_shows_destination_categories(self):
         source = (ROOT / 'app/bot/handlers/public/convert.py').read_text()

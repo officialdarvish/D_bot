@@ -41,6 +41,7 @@ class Settings(BaseSettings):
     RECEIPTS_TEST_CUSTOMER_IDS: str = ''
     NOWPAYMENTS_API_KEY: str = ''
     NOWPAYMENTS_IPN_SECRET: str = ''
+    CARD_DRAFT_TTL_HOURS: int = 0
     NOWPAYMENTS_ENABLED: bool = False
     NOWPAYMENTS_PAY_CURRENCY: str = 'trx'
     NOWPAYMENTS_PRICE_CURRENCY: str = 'usd'

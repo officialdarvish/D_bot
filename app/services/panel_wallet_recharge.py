@@ -1,6 +1,7 @@
 """Post-commit recharge notification and credit-owned panel recovery."""
 import logging
-from sqlalchemy import select
+from datetime import datetime, timedelta
+from sqlalchemy import or_,select
 from app.database.models import MiniAppOperation,PasarGuardPanelOrder,PasarGuardPanelMeter,Order,User,Server
 def SessionLocal():
     from app.database.session import SessionLocal as factory
@@ -18,7 +19,14 @@ async def enqueue_panel_recharge(session,order):
 
 async def process_panel_recharges(bot=None,*,order_id=None):
     async with SessionLocal() as s:
-        rows=(await s.execute(select(MiniAppOperation.id,MiniAppOperation.payload).where(MiniAppOperation.kind=='panel_recharge_notice',MiniAppOperation.status=='queued').order_by(MiniAppOperation.id).limit(100))).all()
+        query=select(MiniAppOperation.id,MiniAppOperation.payload).where(
+            MiniAppOperation.kind=='panel_recharge_notice',MiniAppOperation.status=='queued')
+        if order_id is not None:
+            query=query.where(MiniAppOperation.payload['order_id'].as_integer()==order_id)
+        else:
+            due=MiniAppOperation.result['retry_due'].as_string()
+            query=query.where(or_(due.is_(None),due<=datetime.utcnow().isoformat()))
+        rows=(await s.execute(query.order_by(MiniAppOperation.result['last_attempt'].as_string().asc().nulls_first(), MiniAppOperation.id).limit(100))).all()
     for oid,payload in rows:
         if order_id is not None and payload.get('order_id')!=order_id:continue
         try:await complete_recharge(oid,bot)
@@ -34,7 +42,11 @@ async def complete_recharge(oid,bot):
         op=await s.get(MiniAppOperation,oid,with_for_update=True)
         if not op or op.status!='queued':return
         receipt=await s.get(Order,op.payload['order_id']);user=await s.get(User,op.user_id)
-        if not receipt or receipt.status!='paid' or not user:return
+        if not receipt or receipt.status!='paid' or not user:
+            op.status='review'
+            op.result={'reason':'missing_reference'}
+            await s.commit()
+            return
         state=dict(op.result or {});finance=await profile(s,f'panels:{user.id}')
         panels=(await s.execute(select(PasarGuardPanelOrder,PasarGuardPanelMeter).join(PasarGuardPanelMeter,PasarGuardPanelMeter.order_id==PasarGuardPanelOrder.id).where(PasarGuardPanelOrder.user_id==user.id,PasarGuardPanelOrder.status.in_(['approved','delivery_pending'])))).all()
         errors=[];api=PanelMeterAPI()
@@ -65,8 +77,18 @@ async def complete_recharge(oid,bot):
             text=(f'✅ اعتبار حجمی پنل نمایندگی شما افزایش یافت.\n💳 مبلغ پرداخت: {receipt.amount_irt:,} تومان\n💾 حجم قابل ساخت: {int(finance.get("available_bytes",0))/1024**3:.3f} گیگابایت' if volume else f'✅ کیف پول پنل نمایندگی شما شارژ شد.\n💳 مبلغ شارژ: {receipt.amount_irt:,} تومان\n💰 موجودی فعلی: {int(user.wallet_balance or 0):,} تومان')
             if errors:text+='\n⏳ فعال‌سازی خودکار پنل در حال پیگیری است.'
             elif finance.get('billing_mode','payg')=='payg' and any(m.suspended for _,m in panels) and not finance.get('transition'):text+='\n🟢 سرویس‌هایی که به‌علت اتمام اعتبار متوقف شده بودند، فعال شدند.'
-            await bot.send_message(user.telegram_id,text,reply_markup=topup_keyboard(op.payload['panel_id']),parse_mode=None)
-            state['notified']=True
+            try:
+                await bot.send_message(user.telegram_id,text,reply_markup=topup_keyboard(op.payload['panel_id']),parse_mode=None)
+                state['notified']=True
+            except Exception as exc:
+                errors.append('notice: '+type(exc).__name__)
+        state['last_attempt']=datetime.utcnow().isoformat()
+        state['attempts']=int(state.get('attempts',0))+1
+        if errors and state['attempts']>=3:
+            delay=min(60,2**min(6,state['attempts']-3))
+            state['retry_due']=(datetime.utcnow()+timedelta(minutes=delay)).isoformat()
+        else:
+            state.pop('retry_due',None)
         state['recovery_errors']=errors;op.result=state
         if state.get('notified') and not errors:op.status='done'
         await s.commit()

@@ -1443,6 +1443,12 @@ async def renew_pay(callback: CallbackQuery, state: FSMContext):
             return
         discount_obj = None
         final_amount = int(price_quote.amount_irt)
+        if method == 'wallet' or discount_code or final_amount == 0:
+            user = await session.get(User, user.id, with_for_update=True, populate_existing=True)
+            svc = await session.get(ClientService, sid, with_for_update=True, populate_existing=True)
+            if not user or user.is_blocked or not svc or svc.user_id != user.id or svc.server_id != server.id:
+                await _deny_not_owned(callback)
+                return
         if discount_code:
             final_amount, discount_error, discount_obj = await apply_discount_amount(
                 session,
@@ -1470,50 +1476,7 @@ async def renew_pay(callback: CallbackQuery, state: FSMContext):
 
         # A 100% or fixed full discount renews immediately; asking for a zero-value
         # card receipt would be confusing and unnecessary.
-        if final_amount <= 0:
-            try:
-                renewed_username = svc.client_username or svc.xui_email
-                await send_building_notice(callback, service_building_text(renewed_username, plan.title, plan.volume_gb, plan.duration_days))
-                order_discount = await _apply_service_renewal(
-                    session,
-                    svc,
-                    user,
-                    plan,
-                    server,
-                    amount_irt=0,
-                    payment_method='discount_renew' + payment_suffix,
-                    pricing_meta=pricing_meta,
-                )
-                await mark_discount_used(session, discount_obj, user.id, order_discount_usage_source(order_discount.id))
-                await session.commit()
-            except Exception as exc:
-                await session.rollback()
-                await handle_user_facing_error(
-                    callback,
-                    exc,
-                    context='User service renewal with full discount failed',
-                    reply_markup=InlineKeyboardMarkup(inline_keyboard=[[back_button(f'svc:renew_plan:{sid}:{pid}')]]),
-                )
-                return
-            await notify_paid_order(callback.message.bot, order_discount.id, event='✅ تمدید با کد تخفیف کامل')
-            await state.clear()
-            await edit_or_answer(
-                callback,
-                renewal_confirmation_text(
-                    username=renewed_username,
-                    plan_title=plan.title,
-                    volume_gb=plan.volume_gb,
-                    duration_days=plan.duration_days,
-                    expires_at=svc.expires_at,
-                    server_type=server.server_type,
-                    amount_irt=0,
-                ),
-                reply_markup=renewal_keyboard(),
-            )
-            await callback.answer('✅ کد تخفیف اعمال شد و سرویس تمدید شد')
-            return
-
-        if method == 'card':
+        if method == 'card' and final_amount > 0:
             from app.services.payment_cards import public_payment_card
             card = await public_payment_card(session, server)
             if not card:
@@ -1536,6 +1499,8 @@ async def renew_pay(callback: CallbackQuery, state: FSMContext):
                 receipt_reviewer_telegram_id=(int(getattr(card, 'reviewer_telegram_id', 0) or 0) or None),
                 pricing_meta=pricing_meta,
             )
+            from app.services.order_work import set_card_deadline
+            set_card_deadline(order)
             session.add(order)
             await session.flush()
             if discount_code:
@@ -1585,7 +1550,7 @@ async def renew_pay(callback: CallbackQuery, state: FSMContext):
             await callback.answer()
             return
 
-        if method != 'wallet':
+        if method != 'wallet' and final_amount > 0:
             await callback.answer('روش پرداخت نامعتبر است.', show_alert=True)
             return
 
@@ -1606,48 +1571,18 @@ async def renew_pay(callback: CallbackQuery, state: FSMContext):
             )
             return
 
-        try:
-            renewed_username = svc.client_username or svc.xui_email
-            await send_building_notice(callback, service_building_text(renewed_username, plan.title, plan.volume_gb, plan.duration_days))
-            renewed_order = await _apply_service_renewal(
-                session,
-                svc,
-                user,
-                plan,
-                server,
-                amount_irt=final_amount,
-                payment_method='wallet_renew' + payment_suffix,
-                pricing_meta=pricing_meta,
-            )
-            setattr(user, wallet_type, balance - final_amount)
-            await mark_discount_used(session, discount_obj, user.id, order_discount_usage_source(renewed_order.id))
-            await session.commit()
-        except Exception as exc:
-            await session.rollback()
-            await handle_user_facing_error(
-                callback,
-                exc,
-                context='User service renewal with wallet failed',
-                reply_markup=InlineKeyboardMarkup(inline_keyboard=[[back_button(f'svc:renew_plan:{sid}:{pid}')]]),
-            )
+        from app.services.order_work import reserve_checkout
+        from app.bot.handlers.public.buy import process_approved_order_background
+        method = 'wallet_renew' if final_amount else 'discount_renew'
+        oid = await reserve_checkout(session, callback, user, plan, final_amount,
+                                     method + payment_suffix, pricing_meta, discount_obj, svc)
+        if not oid:
+            await callback.answer('درخواست تکراری یا تمدید در حال بررسی است.', show_alert=True)
             return
-
-    await notify_paid_order(callback.message.bot, renewed_order.id, event='✅ تمدید سرویس با کیف پول')
     await state.clear()
-    await edit_or_answer(
-        callback,
-        renewal_confirmation_text(
-            username=renewed_username,
-            plan_title=plan.title,
-            volume_gb=plan.volume_gb,
-            duration_days=plan.duration_days,
-            expires_at=svc.expires_at,
-            server_type=server.server_type,
-            amount_irt=final_amount,
-        ),
-        reply_markup=renewal_keyboard(),
-    )
-    await callback.answer('✅ سرویس با کیف پول تمدید شد')
+    from app.bot.handlers.public.buy import safe_callback_answer
+    await safe_callback_answer(callback, 'درخواست تمدید ثبت شد.')
+    await process_approved_order_background(oid, callback.message.bot, admin_chat_id=next(iter(settings.admin_ids), None))
 
 
 @router.callback_query(F.data.startswith('svc:nx-sub:'))

@@ -15,7 +15,7 @@
     "clsx": "^2.1.1",
     "framer-motion": "^11.3.8",
     "lucide-react": "^0.468.0",
-    "next": "16.2.9",
+    "next": "16.5.3",
     "react": "18.3.1",
     "react-dom": "18.3.1",
     "recharts": "^2.13.3",
@@ -27,9 +27,9 @@
     "@types/react-dom": "^18.3.5",
     "autoprefixer": "^10.4.20",
     "eslint": "9.39.2",
-    "eslint-config-next": "16.2.9",
-    "jsdom": "26.1.0",
-    "postcss": "8.5.16",
+    "eslint-config-next": "16.5.3",
+    "jsdom": "31.3.0",
+    "postcss": "8.5.35",
     "tailwindcss": "^3.4.17",
     "typescript": "^5.7.2"
   }

@@ -764,6 +764,11 @@
     "kind": "button",
     "group": "checkout"
   },
+  "checkout.button.check_bridge": {
+    "text": "بررسی وضعیت همین فاکتور",
+    "kind": "button",
+    "group": "checkout"
+  },
   "checkout.button.311d9cf137": {
     "text": "دریافت مجدد فاکتور همین سفارش",
     "kind": "button",

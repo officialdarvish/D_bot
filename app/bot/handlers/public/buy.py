@@ -30,7 +30,9 @@ from app.bot.utils import send_single_message, edit_or_answer, ui_message, ui_ca
 from app.bot.error_reporting import handle_user_facing_error, report_bot_error
 from app.bot.service_presenter import send_service_info as send_service_card
 from app.bot.renewal_delivery import send_renewal_confirmation
-from app.services.referral_service import apply_purchase_commission
+from app.services.referral_service import apply_purchase_commission, notify_commissions
+from app.services.order_work import queued, needs_review, reserve_checkout, delivery_evidence
+from app.core.security import encrypt_text
 from app.services.renewal_scope import renewal_plan_allowed
 from app.services.discount_service import apply_discount_amount, mark_discount_used, order_discount_usage_source, release_order_discount_usage
 from app.services.plan_order import saved_category_order, saved_plan_order, sort_by_saved_order, sort_categories_by_saved_order
@@ -1250,12 +1252,19 @@ async def buy_payment(callback: CallbackQuery, state: FSMContext):
         final_amount = int(quote.amount_irt)
         discount_code = data.get('discount_code')
         discount_obj = None
+        if callback.data == 'pay:wallet' or discount_code or final_amount == 0:
+            user = await session.get(User, user.id, with_for_update=True, populate_existing=True)
+            if not user or user.is_blocked or user.telegram_id != callback.from_user.id:
+                await safe_callback_answer(callback, 'حساب کاربری در دسترس نیست.', show_alert=True)
+                return
         if discount_code:
             final_amount, err, discount_obj = await apply_discount_amount(session, discount_code, quote.amount_irt, user.id, 'buy', server.id if server else None, plan_id=plan.id)
             if err:
                 await ui_callback_message(callback, '❌ ' + err, reply_markup=InlineKeyboardMarkup(inline_keyboard=[[back_button('pay:discount')]])); await safe_callback_answer(callback); return
         if callback.data == 'pay:crypto' and final_amount > 0:
             order = Order(user_id=user.id, plan_id=plan.id, amount_irt=final_amount, payment_method=f'crypto:{data["username"]}' + (f':discount:{discount_code}' if discount_code else ''), status='waiting_crypto', pricing_meta=_order_pricing_meta(data, plan, final_amount, discount_code))
+            if server.server_type == 'mikrotik' and data.get('password'):
+                order.pricing_meta = {**order.pricing_meta, 'miniapp_password': encrypt_text(data['password'])}
             session.add(order)
             await session.flush()
             try:
@@ -1283,32 +1292,30 @@ async def buy_payment(callback: CallbackQuery, state: FSMContext):
             await safe_callback_answer(callback); return
 
         if callback.data == 'pay:wallet' or final_amount == 0:
-            # The balance may have changed during the panel and pricing calls.
-            user = await session.get(User, user.id, with_for_update=True, populate_existing=True)
-            if user is None or user.telegram_id != callback.from_user.id:
+            if user.wallet_balance < final_amount:
                 await session.rollback()
-                await safe_callback_answer(callback, 'حساب کاربری در دسترس نیست.', show_alert=True)
+                await ui_callback_message(callback, 'موجودی کیف پول اصلی کافی نیست. لطفاً کیف پول را شارژ کنید و دوباره تلاش کنید.', reply_markup=InlineKeyboardMarkup(inline_keyboard=[[back_button('pay:back_methods')]]))
+                await safe_callback_answer(callback)
                 return
-            field=wallet_field(server.server_type); balance=getattr(user, field, 0) or 0
-            if balance < final_amount:
+            if not server or not server.is_active or not plan or plan.server_id != server.id:
                 await session.rollback()
-                await ui_callback_message(callback, 'موجودی کیف پول اصلی کافی نیست. لطفاً کیف پول را شارژ کنید و دوباره تلاش کنید.', reply_markup=InlineKeyboardMarkup(inline_keyboard=[[back_button('pay:back_methods')]])); await safe_callback_answer(callback); return
-            setattr(user, field, balance - final_amount)
-            await send_buyer_notice(callback.message.bot, callback.from_user.id, service_building_text(data['username'], plan.title, plan.volume_gb, plan.duration_days))
-            try:
-                service, sub_link = await build_service(session, user, server, plan, data['username'], password=(data.get('password') if server.server_type == 'mikrotik' else None))
-            except Exception as e:
-                await session.rollback(); await handle_user_facing_error(callback, e, context='Public buy wallet service creation failed', reply_markup=back_main_inline()); await state.clear(); await safe_callback_answer(callback); return
-            
-            paid_order = Order(user_id=user.id, plan_id=plan.id, service_id=service.id, amount_irt=final_amount, payment_method=('wallet' + (f':discount:{discount_code}' if discount_code else '')), status='paid', pricing_meta=_order_pricing_meta(data, plan, final_amount, discount_code))
-            session.add(paid_order)
-            await session.flush()
-            paid_order_id = paid_order.id
-            await mark_discount_used(session, discount_obj, user.id, order_discount_usage_source(paid_order_id, 'buy'))
-            commission_amount = await apply_purchase_commission(session, user, int(final_amount or 0), callback.message.bot, server.server_type)
-            await session.commit(); await state.clear(); await safe_callback_answer(callback)
-            await notify_paid_order(callback.message.bot, paid_order_id, event='✅ خرید کانفیگ با کیف پول')
-            await send_service_info(callback.message.bot, callback.from_user.id, service.client_username, plan, sub_link, service.id, server.server_type, (service.xui_uuid if server.server_type == 'mikrotik' else None), server)
+                await handle_user_facing_error(callback, RuntimeError('Invalid plan server'),
+                    context='Wallet checkout server mismatch',reply_markup=back_main_inline())
+                await state.clear()
+                await safe_callback_answer(callback)
+                return
+            meta = {**_order_pricing_meta(data, plan, final_amount, discount_code), 'miniapp_username': username}
+            if server.server_type == 'mikrotik' and data.get('password'):
+                meta['miniapp_password'] = encrypt_text(data['password'])
+            oid = await reserve_checkout(session, callback, user, plan, final_amount,
+                'wallet' + (f':discount:{discount_code}' if discount_code else ''), meta, discount_obj)
+            if not oid:
+                await safe_callback_answer(callback, 'این درخواست قبلاً ثبت شده است.', show_alert=True)
+                return
+            await state.clear()
+            await safe_callback_answer(callback)
+            await process_approved_order_background(oid, callback.message.bot,
+                admin_chat_id=next(iter(settings.admin_ids), None))
             return
         from app.services.payment_cards import public_payment_card
         card=await public_payment_card(session,server)
@@ -1323,9 +1330,12 @@ async def buy_payment(callback: CallbackQuery, state: FSMContext):
             status='waiting_receipt',
             payment_card_id=card.id,
             receipt_reviewer_telegram_id=_positive_telegram_id(getattr(card, 'reviewer_telegram_id', None)),
-            external_invoice_url=(('mtpass:' + data.get('password', '')) if server.server_type == 'mikrotik' and data.get('password') else None),
             pricing_meta=_order_pricing_meta(data, plan, final_amount, discount_code),
         )
+        if server.server_type == 'mikrotik' and data.get('password'):
+            order.pricing_meta = {**order.pricing_meta, 'miniapp_password': encrypt_text(data['password'])}
+        from app.services.order_work import set_card_deadline
+        set_card_deadline(order)
         session.add(order)
         await session.flush()
         await mark_discount_used(session, discount_obj, user.id, order_discount_usage_source(order.id, 'buy'))
@@ -1406,6 +1416,9 @@ async def buy_receipt(message: Message, state: FSMContext):
                     await remember(SessionLocal, message.bot, order, int(aid), posted)
             except Exception:
                 pass
+    if not delivered:
+        from app.services.order_work import flag_review_notice
+        await flag_review_notice(SessionLocal, order.id)
     await state.clear(); await ui_message(message, RECEIPT_RECEIVED_TEXT, reply_markup=receipt_received_keyboard())
 
 async def process_approved_order_background(
@@ -1434,6 +1447,9 @@ async def process_approved_order_background(
     paid_committed = False
     buyer_notified = False
     delivery_recorded = False
+    invoking = False
+    review = False
+    attempt = secrets.token_hex(8)
 
     try:
         async with SessionLocal() as session:
@@ -1447,21 +1463,29 @@ async def process_approved_order_background(
                     await edit_admin_receipt_keyboard(bot, admin_receipt_chat_id, admin_receipt_message_id, approved_only_keyboard('✅ رسید تایید شد.', order_id=order_id))
                     await send_admin_notice(bot, admin_chat_id, f'✅ سفارش #{order_id} قبلاً پرداخت‌شده ثبت شده است.')
                     return
-                if order.status in {'rejected', 'cancelled'} or (order.pricing_meta or {}).get('sanaei_node_review'):
-                    return
-                if order.status != 'processing':
-                    # The callback handler normally sets this before scheduling the task.
-                    # Keeping this fallback makes direct/retry calls safe too.
+                meta = dict(order.pricing_meta or {})
+                # Legacy internal callers supply an already authorized receipt.
+                if (order.status == 'waiting_receipt' and order.receipt_file_id
+                        and admin_chat_id and can_review_order(admin_chat_id, order)
+                        and not order.payment_method.startswith('wallet_topup:')):
+                    from app.receipts.matching import reserve_manual_reference
+                    if not await reserve_manual_reference(session, order):
+                        return
                     order.status = 'processing'
-                    await session.flush()
+                if order.status != 'processing' or needs_review(order) or meta.get('work_stage') == 'invoking':
+                    return
+                # Commit a durable claim before doing any external mutation.
+                order.pricing_meta = {**meta, 'work_stage': 'invoking', 'work_token': attempt,
+                                      'work_at': datetime.utcnow().isoformat()}
+                await session.commit()
 
                 user = await session.get(User, order.user_id)
                 plan = await session.get(Plan, order.plan_id) if order.plan_id else None
-                if not user or not plan:
+                if not user or user.is_blocked or not plan:
                     raise RuntimeError(f'Order #{order_id} is missing user or plan')
 
                 service = None
-                if (order.payment_method or '').startswith('renew:'):
+                if (order.payment_method or '').startswith(('renew:', 'wallet_renew', 'discount_renew')):
                     service = await session.get(ClientService, order.service_id, with_for_update=True) if order.service_id else None
                     if not service or service.user_id != order.user_id:
                         raise RuntimeError(f'Order #{order_id} renewal target missing or transferred')
@@ -1469,7 +1493,7 @@ async def process_approved_order_background(
                 else:
                     server = await session.get(Server, plan.server_id) if plan else None
 
-                if not server:
+                if not server or not server.is_active:
                     raise RuntimeError(f'Order #{order_id} is missing server')
                 if service and not ((order.pricing_meta or {}).get('miniapp_renewal') == service.id and service.server_id == plan.server_id) and not await renewal_plan_allowed(session, service, plan, persist_fallback=True):
                     raise RuntimeError(
@@ -1498,11 +1522,12 @@ async def process_approved_order_background(
                 if server and server.server_type == 'mikrotik' and (order.external_invoice_url or '').startswith('mtpass:'):
                     pending_password = (order.external_invoice_url or '')[7:]
 
-                is_renewal_order = bool(order.payment_method and order.payment_method.startswith('renew:') and order.service_id)
+                is_renewal_order = bool(service and order.service_id)
 
                 if is_renewal_order:
                     building_username = service.client_username or service.xui_email or username
                     if not order.checkout_key:await send_buyer_notice(bot, buyer_chat_id, service_building_text(building_username, plan.title, plan.volume_gb, plan.duration_days, action='تمدید'))
+                    invoking = True
                     if server.server_type == 'xui':
                         renew_result = await XuiService().renew_client_on_plan(server, plan, service.xui_email, current_inbound_ids=list(service.inbound_ids or []))
                         renewed_inbound_ids = list((renew_result or {}).get('inbound_ids') or [])
@@ -1538,6 +1563,7 @@ async def process_approved_order_background(
                     sub_link = service.sub_link
                 else:
                     if not order.checkout_key:await send_buyer_notice(bot, buyer_chat_id, service_building_text(username, plan.title, plan.volume_gb, plan.duration_days))
+                    invoking = True
                     service, sub_link = await build_service(session, user, server, plan, username, password=(pending_password or None))
 
                 service_username = service.client_username or service.xui_email
@@ -1545,7 +1571,12 @@ async def process_approved_order_background(
                 service_id = service.id
                 service_password = service.xui_uuid if (server.server_type == 'mikrotik') else None
                 service_expires_at = service.expires_at
-                if order.checkout_key and (order.pricing_meta or {}).get('miniapp_password'):
+                order = await session.get(Order, order_id, with_for_update=True, populate_existing=True)
+                if (order.pricing_meta or {}).get('work_token') != attempt or order.status != 'processing':
+                    raise RuntimeError('Order claim changed')
+                if (order.external_invoice_url or '').startswith('mtpass:'):
+                    order.external_invoice_url = None
+                if (order.pricing_meta or {}).get('miniapp_password'):
                     saved_meta=dict(order.pricing_meta);saved_meta.pop('miniapp_password',None);order.pricing_meta=saved_meta
                 order.status = 'paid'
                 if settings.receipts_enabled:
@@ -1553,11 +1584,19 @@ async def process_approved_order_background(
                     await mark_confirmed(session, order)
                 completed_meta = dict(order.pricing_meta or {})
                 completed_meta.pop('receipt_last_failure', None)
+                completed_meta.update(work_stage='done', delivery_pending=True, delivery_at=datetime.utcnow().isoformat())
                 order.pricing_meta = completed_meta
                 order.service_id = service.id
-                commission_amount = await apply_purchase_commission(session, user, int(order.amount_irt or 0), bot, server.server_type)
+                if not (is_renewal_order and completed_meta.get('wallet_reserved')):
+                    try:
+                        async with session.begin_nested():
+                            commission_amount = await apply_purchase_commission(session, user, int(order.amount_irt or 0), bot, server.server_type, order_id=order.id)
+                    except Exception:
+                        session.info.pop('referral_notices', None)
+                        order.pricing_meta = {**completed_meta, 'commission_pending': True}
                 await session.commit()
                 paid_committed = True
+                await notify_commissions(session, bot)
             except Exception:
                 await session.rollback()
                 raise
@@ -1567,7 +1606,7 @@ async def process_approved_order_background(
             await notify_paid_order(bot,order_id,event='✅ خرید/تمدید انجام شد')
 
         if is_renewal_order and not order.checkout_key:
-            await send_renewal_confirmation(
+            delivered_message = await send_renewal_confirmation(
                 bot,
                 buyer_chat_id,
                 username=service_username,
@@ -1579,7 +1618,7 @@ async def process_approved_order_background(
                 amount_irt=order_amount_irt,
             )
         else:
-            await send_service_card(
+            delivered_message = await send_service_card(
                 bot,
                 buyer_chat_id,
                 service_username,
@@ -1596,10 +1635,11 @@ async def process_approved_order_background(
                 l2tp_ipsec_secret=server_meta_value.get('l2tp_ipsec_secret'),
             )
 
+        evidence = delivery_evidence(delivered_message)
         buyer_notified = True
         async with SessionLocal() as delivered_session:
             delivered_order=await delivered_session.get(Order,order_id,with_for_update=True)
-            delivered_order.pricing_meta={**(delivered_order.pricing_meta or {}),'buyer_delivery_done':True}
+            delivered_order.pricing_meta={**(delivered_order.pricing_meta or {}), **evidence}
             await delivered_session.commit()
             delivery_recorded = True
 
@@ -1621,10 +1661,12 @@ async def process_approved_order_background(
                     order = await session.get(Order, order_id, with_for_update=True)
                     if order and order.status == 'paid':
                         order_is_paid = True
-                    elif order:
+                    elif order and order.status == 'processing' and (order.pricing_meta or {}).get('work_token') == attempt:
                         from app.services.receipt_status import receipt_failure_reason
                         order.status = 'failed'
                         meta = dict(order.pricing_meta or {})
+                        review = (invoking and not str(exc).startswith('Required inbound memberships are missing:')) or not order.receipt_file_id
+                        meta.update(work_stage='review' if review else 'failed', work_at=datetime.utcnow().isoformat())
                         meta['receipt_last_failure'] = {'reason': receipt_failure_reason(exc), 'at': datetime.utcnow().isoformat()}
                         if isinstance(exc, SanaeiNodeApplyUnconfirmed):
                             meta['sanaei_node_review'] = {'operation': exc.operation, 'nodes': list(exc.nodes), 'nonce': secrets.token_urlsafe(9)}
@@ -1653,6 +1695,15 @@ async def process_approved_order_background(
             await send_admin_notice(bot, admin_chat_id, f'⚠️ سفارش #{order_id} نیازمند بررسی دستی سنایی است.\n{exc.review_message}\nتلاش مجدد عادی غیرفعال است.', reply_markup=sanaei_review_keyboard(order_id))
             if buyer_chat_id and not (order and order.checkout_key):
                 await send_buyer_notice(bot, buyer_chat_id, '✅ رسید شما ثبت شده است.\n' + exc.user_message)
+            return
+        if review:
+            from app.receipts.telegram_sync import keyboard
+            kb = keyboard('attention', order_id)
+            await edit_admin_receipt_keyboard(bot, admin_receipt_chat_id, admin_receipt_message_id, kb)
+            await report_bot_error(bot, exc, context=f'Background admin approval reconciliation required order_id={order_id}')
+            await send_admin_notice(bot, admin_chat_id, f'⚠️ سفارش #{order_id} نیازمند بررسی نتیجه در پنل است. ساخت یا تمدید دوباره مسدود شد.', reply_markup=kb)
+            if buyer_chat_id:
+                await send_buyer_notice(bot, buyer_chat_id, f'سفارش #{order_id} در دست بررسی است. دوباره پرداخت نکنید.')
             return
         await edit_admin_receipt_keyboard(bot, admin_receipt_chat_id, admin_receipt_message_id, failed_retry_keyboard(order_id, is_renewal=is_renewal_order))
         await report_bot_error(bot, exc, context=f'Background admin approval service provisioning failed order_id={order_id}')
@@ -1711,7 +1762,10 @@ async def approve_order_cb(callback: CallbackQuery):
             await safe_callback_answer(callback, 'شما مسئول تایید این سفارش نیستید.', show_alert=True)
             return
 
-        if order.status == 'waiting_receipt' and not order.receipt_file_id:
+        if (needs_review(order) and not (order.pricing_meta or {}).get('sanaei_node_review')) or order.payment_method.startswith('wallet_topup:'):
+            await safe_callback_answer(callback, 'ابتدا وضعیت سفارش را در صندوق بررسی کنید.', show_alert=True)
+            return
+        if order.status in ('waiting_receipt', 'failed') and not order.receipt_file_id and not (order.pricing_meta or {}).get('sanaei_node_review'):
             await safe_callback_answer(callback, 'هنوز رسیدی برای این سفارش ارسال نشده است.', show_alert=True)
             return
 
@@ -1751,6 +1805,8 @@ async def approve_order_cb(callback: CallbackQuery):
             return
         order.status = 'processing'
         meta = dict(order.pricing_meta or {})
+        meta = queued(meta, work_actor=admin_chat_id, receipt_chat=admin_receipt_chat_id,
+                      receipt_message=admin_receipt_message_id)
         meta['receipt_processing_started_at'] = datetime.utcnow().isoformat()
         if explicitly_checked:
             meta.pop('sanaei_node_review', None)
@@ -1787,8 +1843,8 @@ async def reject_order_cb(callback: CallbackQuery, state: FSMContext):
         if not can_review_order(callback.from_user.id, order):
             await safe_callback_answer(callback, 'شما مسئول بررسی این سفارش نیستید.', show_alert=True)
             return
-        if (order.pricing_meta or {}).get('sanaei_node_review'):
-            await safe_callback_answer(callback, 'ابتدا نتیجه عملیات روی نودها را بررسی کنید.', show_alert=True)
+        if needs_review(order) or not order.receipt_file_id or order.payment_method.startswith('wallet_topup:'):
+            await safe_callback_answer(callback, 'ابتدا وضعیت سفارش را در صندوق بررسی کنید.', show_alert=True)
             return
         if order.status == 'paid':
             await mark_message_status(callback, '✅ این رسید قبلاً تایید شده است.')
@@ -1840,9 +1896,9 @@ async def reject_order_reason(message: Message, state: FSMContext):
             await state.clear()
             await message.answer('❌ شما مسئول بررسی این سفارش نیستید.')
             return
-        if (order.pricing_meta or {}).get('sanaei_node_review'):
+        if needs_review(order) or not order.receipt_file_id or order.payment_method.startswith('wallet_topup:'):
             await state.clear()
-            await message.answer('ابتدا نتیجه عملیات روی نودها را بررسی کنید.')
+            await message.answer('ابتدا وضعیت سفارش را در صندوق بررسی کنید.')
             return
         if order.status == 'paid':
             await state.clear()

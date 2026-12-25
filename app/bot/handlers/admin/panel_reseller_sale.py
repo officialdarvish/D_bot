@@ -180,7 +180,8 @@ async def panel_sale_order_detail(callback: CallbackQuery):
     if order.status == 'delivery_pending':
         options = [('📨 ارسال دوباره مشخصات', f'pgadmin:deliver:{oid}')]
     if order.status == 'review_required':
-        options = [('⚠️ ابطال پس از بررسی دستی پنل', f'pgadmin:cancelreview:{oid}')]
+        options = [('🔎 استعلام حساب و نقش', f'pgadmin:probe:{oid}'),
+                   ('⚠️ ابطال پس از بررسی دستی پنل', f'pgadmin:cancelreview:{oid}')]
     await edit_or_answer(callback,
         f'سفارش پنل #{oid}\nکاربر: {user.full_name if user else "-"}\n'
         f'Telegram ID: {user.telegram_id if user else "-"}\nنام کاربری: {order.username}\n'
@@ -237,10 +238,14 @@ async def panel_sale_approve(callback: CallbackQuery):
         server = await session.get(Server, order.server_id)
         if not server or not server.is_active or server.server_type != 'pasarguard' or (server.meta or {}).get('scope') not in {'reseller','all'}:
             await callback.answer('پنل در دسترس نیست.', show_alert=True); return
-        order.status = 'processing'
-        await session.commit()
         username, password = order.username, decrypt_text(order.password_encrypted)
-    await callback.answer('در حال ساخت اکانت محدود در PasarGuard...')
+        order.status = 'processing'
+        order.reviewed_at = datetime.utcnow()
+        await session.commit()
+    try:
+        await callback.answer('در حال ساخت اکانت محدود در PasarGuard...')
+    except Exception as exc:
+        logger.warning('Panel acknowledgement failed order=%s (%s)', oid, type(exc).__name__)
     try:
         result = await PanelResellerProvisioner().create_account(server, username, password, max_users=int(order.payg_max_users or 0))
     except Exception:
@@ -340,6 +345,8 @@ async def confirm_panel_rejection(callback: CallbackQuery, state: FSMContext):
     oid = data['rejection_id']
     await state.clear()
     await dismiss(callback)
+    if data.get('close_review'):
+        return await _close_review(callback,oid)
     async with SessionLocal() as session:
         order = await session.get(PasarGuardPanelOrder, oid, with_for_update=True)
         if not order or order.status != 'pending':
@@ -359,15 +366,25 @@ async def confirm_panel_rejection(callback: CallbackQuery, state: FSMContext):
 
 
 @router.callback_query(F.data.startswith('pgadmin:cancelreview:'))
-async def panel_sale_cancel_failed(callback: CallbackQuery):
+async def panel_sale_cancel_failed(callback: CallbackQuery, state: FSMContext):
+    from app.bot.rejection import PanelReceiptReject, prompt
+    if not _owner(callback): return
+    oid = int(callback.data.rsplit(':',1)[-1])
+    await prompt(callback, state, PanelReceiptReject.confirm, 'panel', oid,
+        f'سفارش #{oid} فقط پس از تطبیق حساب پنل و تعیین تکلیف وجه بسته شود. وضعیت را بررسی کرده‌اید؟',
+        f'pgadmin:order:{oid}', close_review=True)
+    await callback.answer()
+
+
+async def _close_review(callback, oid):
     """Manual terminal state only, never a blind second provisioning attempt."""
     if not _owner(callback): return
-    oid = int(callback.data.rsplit(':', 1)[-1])
     async with SessionLocal() as session:
         order = await session.get(PasarGuardPanelOrder, oid, with_for_update=True)
         if not order or order.status != 'review_required':
             await callback.answer('این سفارش در وضعیت بررسی نیست.', show_alert=True); return
         order.status = 'rejected'
+        order.rejection_reason = 'بستن پس از تأیید بررسی دستی حساب و وجه توسط مدیر'
         from app.database.models import MiniAppOperation
         parent=await session.scalar(select(MiniAppOperation).where(MiniAppOperation.kind=='reseller_join',MiniAppOperation.result['panel_id'].as_integer()==oid))
         if parent and parent.status in {'review','processing'}:
@@ -377,3 +394,47 @@ async def panel_sale_cancel_failed(callback: CallbackQuery):
         order.reviewed_at = datetime.utcnow()
         await session.commit()
     await callback.answer('سفارش برای بررسی دستی بسته شد. حساب احتمالی در PasarGuard را بررسی/حذف کنید.', show_alert=True)
+
+
+@router.callback_query(F.data.startswith('pgadmin:probe:'))
+async def panel_sale_probe(callback: CallbackQuery):
+    from app.services.pasarguard_panel_sales import _verify_reseller_role
+    if not _owner(callback):
+        return
+    oid = int(callback.data.rsplit(':', 1)[-1])
+    async with SessionLocal() as session:
+        order = await session.get(PasarGuardPanelOrder, oid)
+        if not order or order.status != 'review_required':
+            return await callback.answer('این سفارش در وضعیت بررسی نیست.', show_alert=True)
+        server = await session.get(Server, order.server_id)
+        if not server or not server.is_active or server.server_type != 'pasarguard':
+            return await callback.answer('سرور سفارش در دسترس نیست.', show_alert=True)
+    await callback.answer()
+    provider = PanelResellerProvisioner()
+    try:
+        # Never use ensure_safe_role here. It can write to the upstream panel.
+        await provider.require_provisioning_access(server)
+        result = await provider.client._request(server, 'GET', '/api/admins',
+            params={'username': order.username, 'limit': 100})
+        hits = [a for a in result['admins'] if a['username'].casefold() == order.username.casefold()]
+        if len(hits) != 1:
+            summary = 'یک حساب یکتا پیدا نشد. سوابق پنل را دستی بررسی کنید.'
+        else:
+            row = hits[0]
+            role_id = int(row['role']['id'])
+            role = await provider.client._request(server, 'GET', f'/api/admin-role/{role_id}')
+            _verify_reseller_role(role)
+            overrides = row.get('permission_overrides') or {}
+            if (row.get('is_sudo') or row.get('status') != 'active'
+                    or int(role['id']) != role_id or (order.role_id and role_id != order.role_id)
+                    or set(overrides) - {'max_users'}
+                    or int(overrides.get('max_users') or 0) != int(order.payg_max_users or 0)):
+                summary = 'حساب پیدا شد. نقش، محدودیت یا وضعیت آن مطابق سفارش نیست.'
+            elif not order.admin_id or int(row['id']) != order.admin_id:
+                summary = 'نام، نقش و سقف کاربر مطابق است. تعلق حساب به سفارش احراز نشد.'
+            else:
+                summary = 'شناسه، نقش و سقف کاربر مطابق است. تحویل را دستی بررسی کنید.'
+    except Exception:
+        summary = 'استعلام یا بررسی نقش کامل نشد. وضعیت حساب نامشخص است.'
+    await callback.message.bot.send_message(callback.from_user.id,
+        f'🔎 سفارش پنل #{oid} · {summary} هیچ تغییری اعمال نشد.', parse_mode=None)

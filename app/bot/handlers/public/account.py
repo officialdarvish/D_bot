@@ -187,8 +187,14 @@ async def wallet_receipt(message: Message, state: FSMContext):
             pass
     if not notified and data.get('wallet_reviewer_id'):
         for aid in settings.admin_ids:
-            try: await deliver(aid)
-            except Exception: pass
+            try:
+                await deliver(aid)
+                notified = True
+            except Exception:
+                pass
+    if not notified:
+        from app.services.order_work import flag_review_notice
+        await flag_review_notice(SessionLocal, order.id)
     await state.clear(); await ui_message(message, RECEIPT_RECEIVED_TEXT, reply_markup=receipt_received_keyboard())
 
 async def credit_wallet(session,order):
@@ -196,7 +202,8 @@ async def credit_wallet(session,order):
     if (order.status not in ('waiting_receipt','processing') or not order.receipt_file_id
             or not order.payment_method.startswith('wallet_topup:') or order.amount_irt<=0):
         raise ValueError('Unexpected wallet payment')
-    user=await session.get(User, order.user_id,with_for_update=True)
+    user=await session.get(User, order.user_id,with_for_update=True,populate_existing=True)
+    previous_balance=int(user.wallet_balance or 0)
     t=order.payment_method.split(':')[-1]; field=wallet_field(t)
     setattr(user, field, (getattr(user, field, 0) or 0) + order.amount_irt)
     from app.services.reseller_management import profile,save_profile,GB
@@ -217,6 +224,10 @@ async def credit_wallet(session,order):
     await rearm_wallet_alerts(session,user)
     from app.services.panel_wallet_recharge import enqueue_panel_recharge
     await enqueue_panel_recharge(session,order)
+    if user.wallet_balance != previous_balance:
+        from app.database.models import WalletTransaction
+        session.add(WalletTransaction(user_id=user.id,amount_irt=user.wallet_balance-previous_balance,
+            tx_type='credit', description=f'Wallet top-up #{order.id}'))
     order.status='paid'
     if settings.RECEIPTS_ENABLED:
         from app.receipts.matching import mark_confirmed

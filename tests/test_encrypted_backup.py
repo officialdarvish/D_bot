@@ -115,6 +115,8 @@ def backup_client(tmp_path, monkeypatch, key_store):
             session.add_all([User(id=1, telegram_id=123, full_name='Private Customer', wallet_balance=500), Server(id=1, name='Private Panel', server_type='xui', panel_url='https://private.example', username='owner', password_encrypted=encrypt_text('panel-secret'))])
             await session.commit()
     asyncio.run(seed())
+    from app.services import telegram_connection
+    monkeypatch.setattr(telegram_connection, 'SessionLocal', sessions)
     monkeypatch.setattr(web, 'SessionLocal', sessions)
     app = FastAPI()
     app.include_router(web.router)

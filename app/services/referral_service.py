@@ -156,7 +156,7 @@ async def notify_referrer_about_new_subset(session, bot, invited_user: User) -> 
         pass
 
 
-async def apply_purchase_commission(session, buyer: User, amount_irt: int, bot=None, server_type: str | None = 'xui') -> int:
+async def apply_purchase_commission(session, buyer: User, amount_irt: int, bot=None, server_type: str | None = 'xui', *, order_id: int | None = None) -> int:
     if not buyer or not buyer.referred_by_user_id:
         return 0
     if not _enabled(await get_setting_value('referral_commission_enabled', '0')):
@@ -167,8 +167,12 @@ async def apply_purchase_commission(session, buyer: User, amount_irt: int, bot=N
         percent = 0
     if percent <= 0 or amount_irt <= 0:
         return 0
-    referrer = await session.get(User, buyer.referred_by_user_id)
+    referrer = await session.get(User, buyer.referred_by_user_id, with_for_update=True, populate_existing=True)
     if not referrer or referrer.id == buyer.id:
+        return 0
+
+    if order_id is not None and await session.scalar(select(WalletTransaction.id).where(
+            WalletTransaction.commission_order_id == order_id)):
         return 0
 
     # شرط امنیتی/تجاری: معرف باید حداقل یک خرید موفق از ربات داشته باشد.
@@ -181,16 +185,23 @@ async def apply_purchase_commission(session, buyer: User, amount_irt: int, bot=N
     field = _wallet_field_for(server_type)
     referrer.wallet_balance = int(referrer.wallet_balance or 0) + commission
     setattr(referrer, field, int(getattr(referrer, field, 0) or 0) + commission)
-    session.add(WalletTransaction(user_id=referrer.id, amount_irt=commission, tx_type='referral_commission', description=f'پورسانت خرید کاربر {buyer.telegram_id}'))
+    session.add(WalletTransaction(user_id=referrer.id, commission_order_id=order_id, amount_irt=commission, tx_type='referral_commission', description=f'پورسانت خرید کاربر {buyer.telegram_id}'))
 
     if bot:
+        session.info.setdefault('referral_notices', []).append((
+            referrer.telegram_id, int(referrer.wallet_balance or 0), buyer.full_name or buyer.username
+            or str(buyer.telegram_id), amount_irt, percent, commission))
+    return commission
+
+
+async def notify_commissions(session, bot):
+    """Call only after a successful commit. Never hold a wallet lock over Telegram."""
+    for recipient, balance, buyer_name, amount_irt, percent, commission in session.info.pop('referral_notices', []):
         try:
             wallet_title = 'اصلی'
-            balance = int(getattr(referrer, field, 0) or 0)
-            buyer_name = buyer.full_name or buyer.username or str(buyer.telegram_id)
             kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='💎 مشاهده کیف پول', callback_data='menu:account')]])
             await bot.send_message(
-                int(referrer.telegram_id),
+                int(recipient),
                 '🎉 تبریک! یکی از زیرمجموعه‌های شما خرید انجام داد.\n'
                 '━━━━━━━━━━━━━━━━\n\n'
                 f'👤 زیرمجموعه: {buyer_name}\n'
@@ -200,10 +211,9 @@ async def apply_purchase_commission(session, buyer: User, amount_irt: int, bot=N
                 reply_markup=kb,
             )
             await bot.send_message(
-                int(referrer.telegram_id),
+                int(recipient),
                 f'💎 موجودی کیف پول {wallet_title}: {balance:,} تومان',
                 reply_markup=kb,
             )
         except Exception:
             pass
-    return commission

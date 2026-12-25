@@ -1,4 +1,12 @@
-# DApp 0.3.2 • Build 34
+> **Current DApp** — use [native](native/README.md) for all new builds. The Java/WebView instructions below are historical.
+>
+> | Source | Application ID | versionName | versionCode | Signing check |
+> | --- | --- | --- | --- | --- |
+> | Native B37 | ir.dbot.receipts | 0.3.2 | 29 | [Pinned public SHA-256](native/signing-certificate.sha256) |
+> | Native B34 | ir.dbot.receipts | 0.3.2 | 28 | Same certificate |
+> | Legacy manifest | ir.dbot.receipts | 0.3.2 | 25 | Historical only |
+
+# DApp 0.3.2 • Build 37
 
 مسیر اصلی ساخت از این بیلد [native](native/README.md) است. نسخهٔ کامل Kotlin و Compose، رابط قدیمی و دارایی‌های وب را بسته‌بندی نمی‌کند. تا پیش از اثبات برابری عملکرد روی دستگاه و پنل واقعی، سورس قبلی به‌عنوان مرجع مهاجرت باقی می‌ماند. فرمان‌های قدیمی این صفحه مربوط به همان نسخه‌اند.
 

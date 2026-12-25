@@ -27,12 +27,12 @@ def test_receipt_details_include_identity_item_amount_and_utc_date():
 
 def test_payment_notifications_cover_all_paid_paths_and_only_after_commit():
     cases = {
-        'app/bot/handlers/public/buy.py': ['await notify_paid_order(callback.message.bot, paid_order_id',
+        'app/bot/handlers/public/buy.py': ['await notify_paid_order(bot,order_id',
                                                 'await send_admin_notice(bot, admin_chat_id, admin_text)'],
-        'app/bot/handlers/public/my_services.py': ['await notify_paid_order(callback.message.bot, renewed_order.id',
-                                                       'await notify_paid_order(callback.message.bot, order_discount.id'],
+        'app/bot/handlers/public/my_services.py': ['await reserve_checkout(', 'await process_approved_order_background('],
         'app/bot/handlers/public/account.py': ["await notify_paid_order(callback.message.bot, oid"],
-        'app/api/main.py': ['await notify_paid_order(bot, order.id'],
+        'app/api/main.py': ["verified_gateway='nowpayments'"],
+        'app/services/order_work.py': ['await process_approved_order_background('],
         'app/bot/handlers/admin/resellers.py': ['await notify_receipt_review(callback.message.bot, summary'],
         'app/bot/handlers/admin/panel_reseller_sale.py': ['await notify_receipt_review(callback.message.bot, summary'],
     }

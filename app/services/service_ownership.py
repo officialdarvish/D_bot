@@ -1,7 +1,7 @@
 """Transfer an owner's personal configuration without changing upstream or billing data."""
 from __future__ import annotations
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 import json
 import uuid
 from sqlalchemy import select, update
@@ -33,7 +33,10 @@ async def eligible_service(session, service_id: int, actor_telegram_id: int, *, 
     # Pending actions may still carry the old owner or change/delete this config.
     deletion = await session.scalar(select(ServiceDeletionTask.id).where(ServiceDeletionTask.source_service_id == service_id, ServiceDeletionTask.status != 'completed').limit(1))
     conversion = await session.scalar(select(ServiceConversion.id).where(ServiceConversion.source_service_id == service_id, ServiceConversion.status != 'completed').limit(1))
-    order = await session.scalar(select(Order.id).where(Order.service_id == service_id, Order.status.in_(['pending','processing','waiting_receipt','waiting_payment','paid_pending_delivery'])).limit(1))
+    order = await session.scalar(select(Order.id).where(Order.service_id == service_id, (Order.status.in_(['pending','processing','waiting_receipt','waiting_payment','paid_pending_delivery','miniapp_queued','waiting_bridge'])
+        | ((Order.status=='paid') & (Order.pricing_meta['delivery_pending'].as_boolean().is_(True)
+           | (Order.pricing_meta['delivery_at'].as_string() > (datetime.utcnow()-timedelta(seconds=60)).isoformat())))
+        | ((Order.status=='failed') & (Order.pricing_meta['work_stage'].as_string()=='review')))).limit(1))
     native_operation=await session.scalar(select(MiniAppOperation.id).where(MiniAppOperation.status.in_(['queued','processing','review']),MiniAppOperation.payload['service_id'].as_integer()==service_id).limit(1))
     if deletion or conversion or order or native_operation:
         raise OwnershipTransferError('برای این سرویس عملیات حذف، تبدیل یا پرداخت در انتظار انجام وجود دارد؛ ابتدا آن را تعیین تکلیف کنید.')

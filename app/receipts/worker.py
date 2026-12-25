@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from time import monotonic
 from datetime import datetime
 
 from sqlalchemy import and_, delete, or_, select
@@ -64,8 +65,10 @@ async def tick():
         pending = (await session.execute(select(ReceiptObservation.order_id, ReceiptObservation.card_id, Order.receipt_file_id)
                    .join(Order, Order.id == ReceiptObservation.order_id)
                    .where(ReceiptObservation.analyzed.is_(False), ReceiptObservation.deadline >= instant,
-                          Order.status == 'waiting_receipt')
-                   .order_by(ReceiptObservation.submitted_at.desc()).limit(6))).all()
+                          Order.status == 'waiting_receipt',
+                          or_(Order.pricing_meta['ocr_due'].as_string().is_(None),
+                              Order.pricing_meta['ocr_due'].as_string() <= instant.isoformat()))
+                   .order_by(ReceiptObservation.deadline, ReceiptObservation.order_id).limit(6))).all()
         accounts = list(await session.scalars(select(ReceiptAccount.card_id)))
 
     for index, (order_id, card_id, file_id) in enumerate(pending):
@@ -77,6 +80,15 @@ async def tick():
             extracted = Extracted(None, None, None, None)
         except Exception as exc:
             # Telegram failures can contain authenticated file URLs. Log only the class.
+            from datetime import timedelta
+            async with SessionLocal.begin() as s:
+                order = await s.get(Order, order_id, with_for_update=True)
+                if order and order.receipt_file_id == file_id and order.status == 'waiting_receipt':
+                    meta = order.pricing_meta or {}
+                    tries = int(meta.get('ocr_attempts', 0)) + 1
+                    delay = min(180, 10 * 2**min(tries,5))
+                    order.pricing_meta = {**meta, 'ocr_due': (instant+timedelta(seconds=delay)).isoformat(),
+                                          'ocr_attempts':tries}
             log.info('Receipt OCR deferred for order %d (%s)', order_id, type(exc).__name__)
             continue
         async with SessionLocal.begin() as session:
@@ -88,8 +100,12 @@ async def tick():
                     if target:
                         record_extraction(item, extracted.for_card(target.card_number))
 
+    # Keep a fresh signed check before each sensitive operation; measure without caching grants.
+    check_time = 0.0
     for card_id in accounts:
+        started = monotonic()
         scope = scope_for(await license_status()) if settings.RECEIPTS_ENABLED else None
+        check_time += monotonic()-started
         if settings.RECEIPTS_ENABLED and not scope:
             return
         async with SessionLocal.begin() as session:
@@ -100,6 +116,10 @@ async def tick():
                     await enqueue_live(session, account, scope)
                 else:
                     await consume_simulated_commands(session, account, now_utc())
+
+    if check_time > 5:
+        log.warning('Receipt licence checks delayed %d accounts by %.1fs',len(accounts),check_time)
+
 
 async def run():
     while True:

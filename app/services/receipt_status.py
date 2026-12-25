@@ -5,7 +5,7 @@ PANEL_RECEIPT_OPEN_STATUSES = ('pending', 'processing', 'review_required', 'deli
 
 def receipt_status_label(status: str) -> str:
     return {
-        'waiting_receipt': '🧾 در انتظار بررسی', 'pending': '🧾 در انتظار بررسی',
+        'paid': '✅ پرداخت شده', 'waiting_receipt': '🧾 در انتظار بررسی', 'pending': '🧾 در انتظار بررسی',
         'failed': '⚠️ خطای ساخت / تمدید', 'processing': '⏳ در حال پردازش',
         'review_required': '⚠️ نیازمند بررسی پنل', 'delivery_pending': '📨 در انتظار ارسال مشخصات',
     }.get(status, 'نیازمند بررسی')

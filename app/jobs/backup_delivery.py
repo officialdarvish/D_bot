@@ -114,7 +114,7 @@ async def deliver_scheduled_backup() -> None:
         logger.exception('Scheduled backup crashed')
         await _save_settings_map({
             'backup_last_backup_status': 'error',
-            'backup_last_backup_message': f'Scheduled backup failed: {exc}',
+            'backup_last_backup_message': f'Scheduled backup failed ({type(exc).__name__})',
             'backup_last_backup_at': attempted_at,
         })
     finally:

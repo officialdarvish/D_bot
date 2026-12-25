@@ -131,10 +131,10 @@ async def send_renewal_confirmation(
     expires_at: datetime | None,
     server_type: str = 'xui',
     amount_irt: int | None = None,
-) -> None:
+):
     if not bot or chat_id is None:
         return
-    await bot.send_message(
+    return await bot.send_message(
         chat_id,
         renewal_confirmation_text(
             username=username,

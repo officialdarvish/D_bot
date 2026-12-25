@@ -133,14 +133,18 @@ internal class Vault(context:Context) {
         var queued=false
         change(p) {
             val queue=it.getJSONArray("_queue")
-            if(queue.length()>=500) it.put("_warning","full")
+            if(queue.length()>=500) {
+                it.put("_warning","full").put("_unaccepted",it.optInt("_unaccepted")+1)
+            }
             else { queue.put(event); queued=true }
         }
         return queued
     }
     fun ack(p:Json,id:String,invalid:Boolean)=change(p) { row ->
         row.put("_queue",JSONArray(row.rows("_queue").filterNot{it.str("event_id")==id})).put("_sync","")
-        if(invalid) row.put("_warning","invalid_event")
+        if(invalid) row.put("_warning","invalid_event").put("_invalid",row.optInt("_invalid")+1)
+        else row.put("_lastUpload",System.currentTimeMillis())
+        if(row.str("_warning")=="full" && row.rows("_queue").size<450) row.remove("_warning")
     }
     fun notice(p:Json,reason:String)=change(p){it.put("_sync",reason)}
 }

@@ -320,6 +320,8 @@ class ResellerTopupRequest(Base):
 
 class Order(Base):
     __tablename__ = 'orders'
+    paid_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, index=True)
+    payment_intent: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True, index=True)
     checkout_key: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True, index=True)
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey('users.id'))
@@ -343,8 +345,18 @@ class Order(Base):
     rejected_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
+from sqlalchemy import event, inspect as inspect_model
+
+
+@event.listens_for(Order, 'before_update')
+def stamp_settlement(mapper, connection, order):
+    if order.status == 'paid' and order.paid_at is None and inspect_model(order).attrs.status.history.has_changes():
+        order.paid_at = datetime.utcnow()
+
+
 class WalletTransaction(Base):
     __tablename__ = 'wallet_transactions'
+    commission_order_id: Mapped[int | None] = mapped_column(Integer, nullable=True, unique=True, index=True)
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey('users.id'))
     amount_irt: Mapped[int] = mapped_column(BigInteger)
@@ -439,3 +451,13 @@ class MiniAppOperation(Base):
     result: Mapped[dict] = mapped_column(JSON,default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime,default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime,default=datetime.utcnow)
+
+
+class ErrorRetry(Base):
+    """Bounded diagnostic summaries only. Never persist messages, credentials or tracebacks."""
+    __tablename__ = 'error_delivery_retry'
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    summary: Mapped[str] = mapped_column(String(250))
+    due: Mapped[datetime] = mapped_column(DateTime, index=True)
+    expires: Mapped[datetime] = mapped_column(DateTime, index=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)

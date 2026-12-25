@@ -176,11 +176,34 @@ def _record_login_failure(request: Request, username: str) -> None:
     attempts = max(3, int(settings.ADMIN_MAX_LOGIN_ATTEMPTS or 8))
     if data['count'] >= attempts:
         data['locked_until'] = _now() + timedelta(seconds=max(60, int(settings.ADMIN_LOGIN_LOCK_SECONDS or 900)))
-    logger.warning('Admin login failed ip=%s username=%s count=%s', _client_ip(request), username, data['count'])
+    logger.warning('Admin login failed ip=%s count=%s', _client_ip(request), data['count'])
 
 
 def _record_login_success(request: Request, username: str) -> None:
     _failed_logins.pop(_login_key(request, username), None)
+
+
+async def _shared_login_limit(request, username, action):
+    # All production API workers share the existing Redis deployment.
+    if not settings.DATABASE_URL.startswith('postgresql'):
+        return False
+    from redis.asyncio import Redis
+    key = 'dbot:admin:login:' + hashlib.sha256(_login_key(request,username).encode()).hexdigest()
+    limit = max(3, int(settings.ADMIN_MAX_LOGIN_ATTEMPTS or 8))
+    ttl = max(60, int(settings.ADMIN_LOGIN_LOCK_SECONDS or 900))
+    try:
+        async with Redis.from_url(settings.REDIS_URL, socket_connect_timeout=2, socket_timeout=2) as client:
+            if action=='check':
+                return int(await client.get(key) or 0) >= limit
+            if action=='success':
+                await client.delete(key)
+            else:
+                async with client.pipeline(transaction=True) as batch:
+                    await batch.incr(key).expire(key, ttl).execute()
+    except Exception as exc:
+        logger.warning('Shared login throttle unavailable (%s)',type(exc).__name__)
+        return action=='check'
+    return False
 
 
 def _request_is_same_origin(request: Request) -> bool:
@@ -2229,7 +2252,7 @@ async def do_login(request: Request, username: str = Form(...), password: str = 
         pwd = settings.WEB_ADMIN_PASSWORD or ''
 
     clean_username = (username or '').strip()
-    if _login_blocked(request, clean_username):
+    if _login_blocked(request, clean_username) or await _shared_login_limit(request,clean_username,'check'):
         return RedirectResponse(_with_web_prefix(request, '/login?error=1'), status_code=303)
 
     try:
@@ -2240,9 +2263,11 @@ async def do_login(request: Request, username: str = Form(...), password: str = 
 
     if not ok_login:
         _record_login_failure(request, clean_username)
+        await _shared_login_limit(request,clean_username,'failed')
         return RedirectResponse(_with_web_prefix(request, '/login?error=1'), status_code=303)
 
     _record_login_success(request, clean_username)
+    await _shared_login_limit(request,clean_username,'success')
 
     # Best-effort migration of legacy/plain credentials. A migration problem must
     # never turn a valid login into HTTP 500.
@@ -2486,8 +2511,8 @@ async def _dashboard_payload(days: int = 30) -> dict[str, Any]:
         open_tickets = await s.scalar(select(func.count(Ticket.id)).where(Ticket.status=='open')) or 0
         tickets_today = await s.scalar(select(func.count(Ticket.id)).where(Ticket.status=='open', Ticket.created_at >= today_start)) or 0
         tickets_yesterday = await s.scalar(select(func.count(Ticket.id)).where(Ticket.status=='open', Ticket.created_at >= yesterday_start, Ticket.created_at < today_start)) or 0
-        sales = await s.scalar(select(func.coalesce(func.sum(Order.amount_irt),0)).where(Order.status.in_(paid_statuses), Order.created_at >= current_month_start)) or 0
-        previous_sales = await s.scalar(select(func.coalesce(func.sum(Order.amount_irt),0)).where(Order.status.in_(paid_statuses), Order.created_at >= previous_month_start, Order.created_at < current_month_start)) or 0
+        sales = await s.scalar(select(func.coalesce(func.sum(Order.amount_irt),0)).where(~Order.payment_method.startswith('wallet_topup:'), Order.status.in_(paid_statuses), func.coalesce(Order.paid_at, Order.created_at) >= current_month_start)) or 0
+        previous_sales = await s.scalar(select(func.coalesce(func.sum(Order.amount_irt),0)).where(~Order.payment_method.startswith('wallet_topup:'), Order.status.in_(paid_statuses), func.coalesce(Order.paid_at, Order.created_at) >= previous_month_start, func.coalesce(Order.paid_at, Order.created_at) < current_month_start)) or 0
         today_orders = await s.scalar(select(func.count(Order.id)).where(Order.created_at >= today_start)) or 0
         yesterday_orders = await s.scalar(select(func.count(Order.id)).where(Order.created_at >= yesterday_start, Order.created_at < today_start)) or 0
         wallet_expr = func.coalesce(User.wallet_balance,0)
@@ -2506,7 +2531,7 @@ async def _dashboard_payload(days: int = 30) -> dict[str, Any]:
         today_conversion = round((today_completed / today_orders * 100), 2) if today_orders else 0
         yesterday_conversion = round((yesterday_completed / yesterday_total * 100), 2) if yesterday_total else 0
         start = chart_90_start
-        rows = (await s.execute(select(func.date(Order.created_at), func.coalesce(func.sum(Order.amount_irt),0)).where(Order.status.in_(paid_statuses), Order.created_at >= start).group_by(func.date(Order.created_at)).order_by(func.date(Order.created_at)))).all()
+        rows = (await s.execute(select(func.date(func.coalesce(Order.paid_at, Order.created_at)), func.coalesce(func.sum(Order.amount_irt),0)).where(~Order.payment_method.startswith('wallet_topup:'), Order.status.in_(paid_statuses), func.coalesce(Order.paid_at, Order.created_at) >= start).group_by(func.date(func.coalesce(Order.paid_at, Order.created_at))).order_by(func.date(func.coalesce(Order.paid_at, Order.created_at))))).all()
         user_rows = (await s.execute(select(func.date(User.joined_at), func.count(User.id)).where(User.joined_at >= start).group_by(func.date(User.joined_at)).order_by(func.date(User.joined_at)))).all()
     sales_map = {str(d): int(v or 0) for d, v in rows}
     users_map = {str(d): int(v or 0) for d, v in user_rows}
@@ -2569,8 +2594,8 @@ async def dashboard(request: Request, page: int = 1, page_size: int = 50, _: str
         now=datetime.utcnow(); today_start=now.replace(hour=0, minute=0, second=0, microsecond=0); yesterday_start=today_start-timedelta(days=1)
         current_month_start=now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
         previous_month_start=(current_month_start-timedelta(days=1)).replace(day=1)
-        sales=await s.scalar(select(func.coalesce(func.sum(Order.amount_irt),0)).where(Order.status.in_(paid_statuses), Order.created_at >= current_month_start)) or 0
-        previous_sales=await s.scalar(select(func.coalesce(func.sum(Order.amount_irt),0)).where(Order.status.in_(paid_statuses), Order.created_at >= previous_month_start, Order.created_at < current_month_start)) or 0
+        sales=await s.scalar(select(func.coalesce(func.sum(Order.amount_irt),0)).where(~Order.payment_method.startswith('wallet_topup:'), Order.status.in_(paid_statuses), func.coalesce(Order.paid_at, Order.created_at) >= current_month_start)) or 0
+        previous_sales=await s.scalar(select(func.coalesce(func.sum(Order.amount_irt),0)).where(~Order.payment_method.startswith('wallet_topup:'), Order.status.in_(paid_statuses), func.coalesce(Order.paid_at, Order.created_at) >= previous_month_start, func.coalesce(Order.paid_at, Order.created_at) < current_month_start)) or 0
         today_orders=await s.scalar(select(func.count(Order.id)).where(Order.created_at >= today_start)) or 0
         yesterday_orders=await s.scalar(select(func.count(Order.id)).where(Order.created_at >= yesterday_start, Order.created_at < today_start)) or 0
         wallet_expr = func.coalesce(User.wallet_balance,0)
@@ -4968,7 +4993,10 @@ def _prepare_backup_for_restore(
     for row in prepared.get('orders', []):
         meta = dict(row.get('pricing_meta') or {})
         raw = str(meta.get('miniapp_password') or '')
-        if raw:
+        if str(row.get('external_invoice_url') or '').startswith('mtpass:'):
+            meta['miniapp_password'] = encrypt_text(row.pop('external_invoice_url')[7:])
+            row['pricing_meta'] = meta
+        elif raw:
             plaintext = open_portable_secret(raw, portable_box) if portable_box else open_legacy_secret(raw, source_box, 'pending Mini App service password')
             meta['miniapp_password'] = encrypt_text(plaintext)
             row['pricing_meta'] = meta
@@ -5020,6 +5048,11 @@ async def _export_backup_payload() -> dict[str, Any]:
                     payload=dict(item['payload'])
                     payload['password_encrypted']=seal_portable_secret(decrypt_text(str(payload['password_encrypted'])),portable_box)
                     item['payload']=payload
+                elif section == 'orders' and str(item.get('external_invoice_url') or '').startswith('mtpass:'):
+                    meta = dict(item.get('pricing_meta') or {})
+                    meta['miniapp_password'] = seal_portable_secret(item['external_invoice_url'][7:], portable_box)
+                    item['external_invoice_url'] = None
+                    item['pricing_meta'] = meta
                 elif section == 'orders' and (item.get('pricing_meta') or {}).get('miniapp_password'):
                     meta = dict(item['pricing_meta'])
                     meta['miniapp_password'] = seal_portable_secret(decrypt_text(str(meta['miniapp_password'])), portable_box)
@@ -5286,6 +5319,25 @@ async def _telegram_send_backup(
         result = await _telegram_send_recovery_keys(token, chat_id, destination, document=document)
         if not result.get('ok'):
             return {**result, 'message': 'Recovery key delivery failed; backup was not sent. ' + str(result.get('message') or '')}
+    from app.services.telegram_connection import get_connection_config, prepare_runtime_connection, build_telegram_session
+    try:
+        config = await get_connection_config(include_secrets=True)
+        if config.get('mode', 'direct') != 'direct':
+            from aiogram import Bot
+            from aiogram.types import FSInputFile
+            runtime = await prepare_runtime_connection(config, test_mode=True)
+            try:
+                transport = await build_telegram_session(runtime)
+                try:
+                    sender = Bot(token=token, session=transport)
+                    await sender.send_document(chat_id, FSInputFile(path,filename=filename),caption=caption,request_timeout=90)
+                    return {'ok':True,'admin_ok':True,'message':'Document sent successfully'}
+                finally:
+                    await transport.close()
+            finally:
+                await runtime.close()
+    except Exception as exc:
+        return {'ok':False,'admin_ok':False,'message':f'Backup transport failed ({type(exc).__name__})'}
     base = f'https://api.telegram.org/bot{token}'
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(90.0, connect=20.0)) as client:
@@ -6371,8 +6423,11 @@ def order_json(o, user=None, plan=None):
         'status': o.status, 'receipt_file_id': o.receipt_file_id,
         'payment_card_id': getattr(o, 'payment_card_id', None),
         'receipt_reviewer_telegram_id': getattr(o, 'receipt_reviewer_telegram_id', None),
-        'external_payment_id': o.external_payment_id, 'external_invoice_url': o.external_invoice_url,
-        'pricing_meta': getattr(o, 'pricing_meta', None) or {},
+        'external_payment_id': o.external_payment_id, 'external_invoice_url': None if (o.external_invoice_url or '').startswith('mtpass:') else o.external_invoice_url,
+        'pricing_meta': {k: v for k, v in (getattr(o, 'pricing_meta', None) or {}).items() if k in (
+            'currency', 'price_usd', 'usd_rate_tmn', 'base_amount_irt', 'final_amount_irt',
+            'miniapp_method', 'work_stage', 'delivery_pending', 'buyer_delivery_done', 'commission_pending')},
+        'paid_at': dt_iso(getattr(o, 'paid_at', None)),
         'rejection_reason': getattr(o, 'rejection_reason', None),
         'rejected_by': getattr(o, 'rejected_by', None),
         'rejected_at': dt_iso(getattr(o, 'rejected_at', None)),
@@ -6533,7 +6588,7 @@ async def api_v2_dashboard(start_date: str | None = None, end_date: str | None =
         plan_ids = [o.plan_id for o in recent if o.plan_id]
         users = {u.id: u for u in (await s.execute(select(User).where(User.id.in_(user_ids)))).scalars().all()} if user_ids else {}
         plans = {p.id: p for p in (await s.execute(select(Plan).where(Plan.id.in_(plan_ids)))).scalars().all()} if plan_ids else {}
-        rows = (await s.execute(select(func.date(Order.created_at), func.coalesce(func.sum(Order.amount_irt), 0)).where(Order.status.in_(paid_statuses), Order.created_at >= start_dt, Order.created_at < end_dt).group_by(func.date(Order.created_at)).order_by(func.date(Order.created_at)))).all()
+        rows = (await s.execute(select(func.date(func.coalesce(Order.paid_at, Order.created_at)), func.coalesce(func.sum(Order.amount_irt), 0)).where(~Order.payment_method.startswith('wallet_topup:'), Order.status.in_(paid_statuses), func.coalesce(Order.paid_at, Order.created_at) >= start_dt, func.coalesce(Order.paid_at, Order.created_at) < end_dt).group_by(func.date(func.coalesce(Order.paid_at, Order.created_at))).order_by(func.date(func.coalesce(Order.paid_at, Order.created_at))))).all()
         mapped = {str(d): int(v or 0) for d, v in rows}
         chart_data = []
         for i in range(min(span_days, (now.date() - start_dt.date()).days + 1)):

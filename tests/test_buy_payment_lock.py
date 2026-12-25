@@ -91,12 +91,12 @@ async def test_buy_no_wallet_lock_on_error_or_external_payment(checkout, monkeyp
         assert status == {'card': 'waiting_receipt', 'crypto': 'waiting_crypto'}.get(case)
 
 
-async def test_buy_rolls_back_debit_if_provisioning_fails(checkout, monkeypatch):
+async def test_buy_blocks_debit_for_wrong_plan_server(checkout, monkeypatch):
     sessions, cb, state, locks = checkout
     monkeypatch.setattr(buy, 'get_service_username_error', AsyncMock(return_value=None))
     monkeypatch.setattr(buy, 'handle_user_facing_error', AsyncMock())
-    buy.build_service.side_effect = RuntimeError('panel unavailable')
     await buy.buy_payment(cb, state)
+    buy.build_service.assert_not_awaited()
     assert len(locks) == 1
     buy.handle_user_facing_error.assert_awaited_once()
     state.clear.assert_awaited_once()

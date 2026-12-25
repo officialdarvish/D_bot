@@ -106,8 +106,8 @@ async def deliver_revenue_cycle_summary(bot) -> dict[str, object]:
             anchor = _parse_utc(await _setting_value(session, REVENUE_ORIGINAL_KEY))
         if anchor is None:
             first_sale = await session.scalar(
-                select(func.min(Order.created_at)).where(
-                    Order.status.in_(PAID_STATUSES),
+                select(func.min(func.coalesce(Order.paid_at, Order.created_at))).where(
+                    Order.status.in_(PAID_STATUSES), ~Order.payment_method.startswith('wallet_topup:'),
                     Order.amount_irt > 0,
                 )
             )
@@ -137,10 +137,10 @@ async def deliver_revenue_cycle_summary(bot) -> dict[str, object]:
                     func.count(Order.id),
                     func.coalesce(func.sum(Order.amount_irt), 0),
                 ).where(
-                    Order.status.in_(PAID_STATUSES),
+                    Order.status.in_(PAID_STATUSES), ~Order.payment_method.startswith('wallet_topup:'),
                     Order.amount_irt > 0,
-                    Order.created_at >= start,
-                    Order.created_at < next_end,
+                    func.coalesce(Order.paid_at, Order.created_at) >= start,
+                    func.coalesce(Order.paid_at, Order.created_at) < next_end,
                 )
             )
         ).one()

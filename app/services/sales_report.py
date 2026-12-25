@@ -27,7 +27,7 @@ def _display_text(value: Any) -> str:
 
 async def collect_sales_report(start_dt: datetime, end_dt: datetime) -> dict[str, Any]:
     """Collect completed sales and accounting-friendly summaries for a period."""
-    from sqlalchemy import select
+    from sqlalchemy import select, func
     from app.database.models import Order, Plan, User
     from app.database.session import SessionLocal
 
@@ -36,11 +36,11 @@ async def collect_sales_report(start_dt: datetime, end_dt: datetime) -> dict[str
             await session.execute(
                 select(Order)
                 .where(
-                    Order.status.in_(PAID_STATUSES),
-                    Order.created_at >= start_dt,
-                    Order.created_at < end_dt,
+                    Order.status.in_(PAID_STATUSES), ~Order.payment_method.startswith('wallet_topup:'),
+                    func.coalesce(Order.paid_at, Order.created_at) >= start_dt,
+                    func.coalesce(Order.paid_at, Order.created_at) < end_dt,
                 )
-                .order_by(Order.created_at.asc(), Order.id.asc())
+                .order_by(func.coalesce(Order.paid_at, Order.created_at).asc(), Order.id.asc())
             )
         ).scalars().all()
         user_ids = sorted({int(o.user_id) for o in orders if o.user_id})
@@ -74,7 +74,7 @@ async def collect_sales_report(start_dt: datetime, end_dt: datetime) -> dict[str
             duration_days = 0
 
         payment = str(order.payment_method or '-').strip() or '-'
-        created_at = order.created_at or start_dt
+        created_at = order.paid_at or order.created_at or start_dt
         daily_sales[created_at.date().isoformat()] += amount
 
         bucket = plan_stats.setdefault(plan_title, {

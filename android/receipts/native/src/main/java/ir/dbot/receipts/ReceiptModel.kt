@@ -18,6 +18,7 @@ internal data class Screen(
     val page:Page=Page.HOME,val profiles:List<Profile> = emptyList(),val id:String="",val child:String="",
     val offset:Int=0,val filter:String="",val search:String="",val detail:String="",val payload:Json=Json(),
     val image:Bitmap?=null,val imageError:Boolean=false,val online:Boolean?=null,val queued:Int=0,
+    val nearLimit:Boolean=false,val missed:Int=0,val invalid:Int=0,val lastUpload:Long=0,
     val warning:Boolean=false,val live:Boolean=false,val demo:Boolean=false,val adding:Boolean=false,
     val saved:Boolean=false
 ) {
@@ -195,6 +196,10 @@ internal class ReceiptModel(app:Application):AndroidViewModel(app) {
                 val p=if(id.isEmpty())null else target(rows,id,base.child)
                 val related=rows.filter{it.uid==id || it.str("_parent")==id}
                 val s=base.copy(profiles=profiles,id=id,queued=related.sumOf{it.rows("_queue").size},
+                    nearLimit=related.any{it.rows("_queue").size>=450},
+                    missed=related.sumOf{it.optInt("_unaccepted")},
+                    invalid=related.sumOf{it.optInt("_invalid")},
+                    lastUpload=related.maxOfOrNull{it.optLong("_lastUpload")}?:0L,
                     warning=related.any{it.str("_warning").isNotEmpty() || it.str("_sync").isNotEmpty()},
                     live=p?.optBoolean("live_approval")==true,
                     page=if(p?.str("role")=="device" && base.page!=Page.SETTINGS)Page.BANK else base.page)

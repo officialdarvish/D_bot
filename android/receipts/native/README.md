@@ -1,4 +1,4 @@
-# DApp 0.3.2 • Build 34
+# DApp 0.3.2 • Build 37
 
 © 2026 Darvish Bot Owner / Darvish Style • D BOT. The repository LICENSE and DESIGN_COPYRIGHT.md apply. Gradle Wrapper and AndroidX retain their respective licences.
 
@@ -17,10 +17,10 @@ python3 verify-apk.py build/outputs/apk/release/DApp-release-unsigned.apk
 Sign on the trusted owner host only. Supply DBOT_RELEASE_KEYSTORE, DBOT_RELEASE_ALIAS, DBOT_RELEASE_PASS, optional DBOT_RELEASE_KEY_PASS and DBOT_PREVIOUS_APK using the existing secure environment. Set the previous APK to a verified official lower-code version. Keep keys, passwords and paired device data outside Git and CI. The script checks the previous and output signing certificates against signing-certificate.sha256, checks application ID and version ordering, then verifies alignment and packaged permissions.
 
 ```bash
-bash sign-release.sh "$PWD/DApp-B34.apk"
+bash sign-release.sh "$PWD/DApp-B37.apk"
 ```
 
-The unsigned file cannot be installed. The user distribution consists of one signed APK. The application ID is ir.dbot.receipts, versionCode 28, minimum API 26, target 35. Compose brings AndroidX graphics path native code, packaged for ARM64, ARMv7, x86 and x86_64. The older zero-native-library guard is intentionally confined to the previous implementation.
+The unsigned file cannot be installed. The user distribution consists of one signed APK. The application ID is ir.dbot.receipts, versionCode 29, minimum API 26, target 35. Compose brings AndroidX graphics path native code, packaged for ARM64, ARMv7, x86 and x86_64. The older zero-native-library guard is intentionally confined to the previous implementation.
 
 ## Migration and parity map
 

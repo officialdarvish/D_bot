@@ -33,7 +33,7 @@ _context = ContextVar('dbot_ui_context', default=None)
 _role = ContextVar('dbot_ui_role', default=None)
 _bypass = ContextVar('dbot_ui_internal_transport', default=False)
 _receipt_flow = ContextVar('dbot_receipt_flow', default=False)
-RECEIPT_ACTIONS=('receipt_exit:','pgadmin:confirm_reject:','order:approve:','order:reject:','order:node_review:','wallet_topup:approve:','wallet_topup:reject:','resadmin:req_approve:','resadmin:req_reject:','pgadmin:approve:','pgadmin:reject:','paygwallet:review:')
+RECEIPT_ACTIONS=('work:', 'receipt_exit:','pgadmin:confirm_reject:','order:approve:','order:reject:','order:node_review:','wallet_topup:approve:','wallet_topup:reject:','resadmin:req_approve:','resadmin:req_reject:','pgadmin:approve:','pgadmin:reject:','paygwallet:review:')
 logger = logging.getLogger(__name__)
 CALLBACK_ACK_TIMEOUT = 3
 _redis = None

@@ -64,6 +64,13 @@ import kotlinx.coroutines.delay
 
 @Composable internal fun QueueStatus(s:Screen,vm:ReceiptModel) {
     Hint(s.t("در صف ارسال: ","Pending uploads: ")+s.num(s.queued))
+    if(s.nearLimit) Hint(s.t("صف دستگاه به سقف ۵۰۰ رویداد نزدیک شده. اتصال را بررسی کنید.",
+        "A device queue is near the 500-event limit. Check connectivity."))
+    if(s.missed>0 || s.invalid>0) Hint(s.t(
+        "از زمان اتصال، ثبت‌نشده به علت پر بودن صف ${s.num(s.missed)}، نامعتبر ${s.num(s.invalid)}. این موارد را دستی بررسی کنید.",
+        "Since pairing, ${s.missed} not queued and ${s.invalid} invalid. Review manually."))
+    if(s.lastUpload>0) Hint(s.t("آخرین ارسال موفق · ","Last upload · ")+
+        java.text.DateFormat.getDateTimeInstance().format(java.util.Date(s.lastUpload)))
     if(s.warning)Text(s.t("صف یا دسترسی دستگاه را بررسی کنید. موارد نامعتبر را دستی پیگیری کنید.",
         "Check upload status and device access. Review invalid events manually."),color=MaterialTheme.colorScheme.error)
     if(s.queued>0 || s.warning)Action(s.t("ارسال دوباره","Retry upload")){vm.retry()}

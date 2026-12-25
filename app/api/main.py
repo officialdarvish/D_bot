@@ -5,7 +5,7 @@ import uuid
 
 from aiogram import Bot
 from fastapi import FastAPI, Request, Header, HTTPException, Depends
-from fastapi.responses import JSONResponse, ORJSONResponse, RedirectResponse, FileResponse, Response, PlainTextResponse
+from fastapi.responses import JSONResponse, RedirectResponse, FileResponse, Response, PlainTextResponse
 from app.database.base import Base
 from app.database.session import engine, SessionLocal
 from app.database import models
@@ -43,7 +43,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from pathlib import Path
 from sqlalchemy import select
 
-app = FastAPI(title='D Bot API', default_response_class=ORJSONResponse)
+app = FastAPI(title='D Bot API', default_response_class=JSONResponse)
 app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=4)
 FRONTEND_ERROR = runtime_error()
 if FRONTEND_ERROR is not None:
@@ -76,7 +76,7 @@ async def web_path_middleware(request: Request, call_next):
     # page downloads many chunks/fonts; never acquire a DB connection for each.
     if FRONTEND_ERROR is not None and path.startswith(('/_next/', '/fonts/', '/static/')):
         return JSONResponse({'detail': ERROR_DETAIL}, status_code=503, headers={'Cache-Control': 'no-store'})
-    if path.startswith(('/_next/', '/fonts/', '/static/', '/api/', '/webhooks/', '/.well-known/dbot-license/')) or path in {'/health', '/miniapp', '/miniapp/', '/admin-miniapp', '/happ-launch'}:
+    if path.startswith(('/_next/', '/fonts/', '/static/', '/api/', '/webhooks/', '/.well-known/dbot-license/')) or path in {'/health', '/ready', '/miniapp', '/miniapp/', '/admin-miniapp', '/happ-launch'}:
         response = await call_next(request)
         if response.status_code == 200 and path.startswith('/_next/static/'):
             response.headers['Cache-Control'] = 'public, max-age=31536000, immutable'
@@ -365,6 +365,8 @@ async def startup():
         if conn.dialect.name == 'postgresql':
             await conn.exec_driver_sql('SELECT pg_advisory_xact_lock(314158279)')
         await conn.run_sync(Base.metadata.create_all)
+        from app.database.order_upgrade import ensure_order_columns
+        await ensure_order_columns(conn)
         from app.database.discount_scope import ensure_discount_scope_columns
         await ensure_discount_scope_columns(conn)
         from app.database.service_visibility import ensure_service_visibility_column
@@ -523,6 +525,32 @@ async def health():
     current=local_manifest()
     return {'status':'ok','version':current['version'],'build':current['build']}
 
+@app.get('/ready')
+async def ready():
+    """Local rollout gate. Never log connection strings or require an external payment."""
+    import asyncio
+    from redis.asyncio import Redis
+    from sqlalchemy import select
+    current = await health()
+    try:
+        async with asyncio.timeout(6):
+            async with SessionLocal() as s:
+                await s.execute(select(Order.paid_at, Order.payment_intent).limit(1))
+            workers = ['checkout_worker']
+            if settings.receipts_enabled:
+                workers.append('receipts_worker')
+            if settings.RECEIPTS_ENABLED:
+                workers.extend(('receipts_approval_worker', 'receipt_message_worker'))
+            if any(getattr(app.state, name).done() for name in workers):
+                raise RuntimeError()
+            async with Redis.from_url(settings.REDIS_URL, socket_connect_timeout=2, socket_timeout=2) as redis:
+                if await redis.get('dbot:bot:ready') != str(current['build']).encode():
+                    raise RuntimeError()
+    except Exception:
+        return JSONResponse({'status':'starting'},status_code=503)
+    return current
+
+
 async def _send_home(bot: Bot, chat_id: int) -> None:
     text = await get_setting_value('welcome_text', WELCOME_TEXT_DEFAULT)
     await bot.send_message(chat_id, text, reply_markup=await main_menu_inline(chat_id in settings.admin_ids))
@@ -545,45 +573,50 @@ async def nowpayments_ipn(request: Request, x_nowpayments_sig: str | None = Head
     status = str(data.get('payment_status') or '').lower()
     if not order_id.isdigit():
         return {'ok': True, 'ignored': 'missing order_id'}
-    if status not in {'finished', 'confirmed', 'sending'}:
+    if status not in {'finished', 'confirmed', 'sending', 'expired'}:
         return {'ok': True, 'status': status}
     if not payment_id:
         raise HTTPException(status_code=400, detail='missing payment_id')
 
-    connection_config = await get_connection_config(include_secrets=True)
-    runtime_connection = await prepare_runtime_connection(connection_config, test_mode=True)
-    telegram_session = await build_telegram_session(runtime_connection)
-    bot = CustomizableBot(token=settings.BOT_TOKEN, session=telegram_session)
-    try:
-        async with SessionLocal() as session:
-            order = await session.get(Order, int(order_id))
-            if not order or order.status == 'paid':
-                return {'ok': True, 'status': 'already_processed'}
-            if payment_id and order.external_payment_id and str(order.external_payment_id) != payment_id:
-                raise HTTPException(status_code=400, detail='payment_id mismatch')
-            verifier = NowPaymentsService()
-            details = await verifier.get_payment(payment_id)
-            NowPaymentsService.validate_payment_details(details, order_id=order.id, payment_id=payment_id, amount_irt=order.amount_irt)
-            user = await session.get(User, order.user_id)
-            plan = await session.get(Plan, order.plan_id)
-            if not user or not plan:
-                raise HTTPException(status_code=400, detail='order data is incomplete')
-            server = await session.get(Server, plan.server_id)
-            if not server:
-                raise HTTPException(status_code=400, detail='order server is missing')
-            username = order.payment_method.split(':', 1)[1].split(':discount:', 1)[0] if order.payment_method and order.payment_method.startswith('crypto:') else f'user{user.telegram_id}_{order.id}'
-            service, sub_link = await _build_service(session, user, server, plan, username)
-            order.status = 'paid'
-            order.external_payment_id = payment_id
-            order.service_id = service.id
-            await apply_purchase_commission(session, user, int(order.amount_irt or 0), bot, server.server_type)
+    # Verify remotely without a DB lock, then compare again under the order lock.
+    if not payment_id.isdecimal() or len(payment_id)>120 or len(order_id)>18:
+        raise HTTPException(400, 'invalid identifiers')
+    oid = int(order_id)
+    async with SessionLocal() as session:
+        order = await session.get(Order, oid)
+        if not order or not order.payment_method.startswith('crypto:') or order.external_payment_id != payment_id:
+            raise HTTPException(400, 'payment_id mismatch')
+        if order.status != 'waiting_crypto' and not (order.status == 'cancelled' and (order.pricing_meta or {}).get('gateway_expired') and status != 'expired'):
+            return {'ok': True, 'status': 'already_processed'}
+    details = await NowPaymentsService().get_payment(payment_id)
+    async with SessionLocal() as session:
+        order = await session.get(Order, oid, with_for_update=True)
+        if not order or order.external_payment_id != payment_id or not order.payment_method.startswith('crypto:'):
+            raise HTTPException(400, 'payment_id mismatch')
+        if order.status != 'waiting_crypto' and not (order.status == 'cancelled' and (order.pricing_meta or {}).get('gateway_expired') and status != 'expired'):
+            return {'ok': True, 'status': 'already_processed'}
+        try:
+            NowPaymentsService.validate_payment_details(details, order_id=oid, payment_id=payment_id, amount_irt=order.amount_irt, expired=status == 'expired')
+        except ValueError as exc:
+            raise HTTPException(409, 'Payment needs reconciliation') from exc
+        if status == 'expired':
+            from app.services.discount_service import release_order_discount_usage
+            if order.receipt_file_id or order.paid_at:
+                raise HTTPException(409, 'Payment needs reconciliation')
+            await release_order_discount_usage(session, order, 'cancelled')
+            order.status = 'cancelled'
+            order.pricing_meta = {**(order.pricing_meta or {}), 'gateway_expired': True}
             await session.commit()
-        await notify_paid_order(bot, order.id, event='✅ پرداخت رمزارزی تأیید و کانفیگ ساخته شد')
-        await send_service_card(bot, int(user.telegram_id), service.client_username, plan.title, plan.volume_gb, plan.duration_days, sub_link, is_test=False, allow_happ=True, service_id=service.id, server_type=server.server_type, password=(service.xui_uuid if server.server_type == 'mikrotik' else None))
-        await _send_home(bot, int(user.telegram_id))
-    finally:
-        await bot.session.close()
-        await runtime_connection.close()
+            return {'ok': True, 'status': 'expired'}
+        if order.status == 'cancelled':
+            order.status = 'failed'
+            order.pricing_meta = {**order.pricing_meta, 'gateway_late_payment': True, 'work_stage': 'review'}
+            await session.commit()
+            return {'ok': True, 'status': 'review'}
+        from app.services.order_work import queued
+        order.status = 'processing'
+        order.pricing_meta = queued(order.pricing_meta, verified_gateway='nowpayments')
+        await session.commit()
     return {'ok': True, 'status': 'processed'}
 
 

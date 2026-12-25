@@ -85,7 +85,10 @@ def healthy(expected=None):
             result=run(['docker','compose','exec','-T','api','curl','-fsS','--max-time','10','http://localhost:8000/health'],capture_output=True,text=True,timeout=15)
             if expected is None:return True
             payload=json.loads(result.stdout)
-            if payload.get('version')==expected['version'] and payload.get('build')==expected['build']:return True
+            if payload.get('version')==expected['version'] and payload.get('build')==expected['build']:
+                if payload['version']=='1.5.0' and payload['build']>=37:
+                    run(['docker','compose','exec','-T','api','curl','-fsS','--max-time','10','http://localhost:8000/ready'],capture_output=True,text=True,timeout=15)
+                return True
         except (subprocess.SubprocessError,ValueError,TypeError):pass
         time.sleep(2)
     return False

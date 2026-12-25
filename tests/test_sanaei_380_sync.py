@@ -88,7 +88,7 @@ class Sanaei380CompatibilityTests(unittest.IsolatedAsyncioTestCase):
         from app.core.config import settings
         from app.database import session as db
         from app.api.main import app
-        from fastapi.responses import ORJSONResponse
+        from fastapi.responses import JSONResponse
         with patch.object(settings, 'TELEGRAM_HTTP_TIMEOUT_SECONDS', 17), patch.object(settings, 'TELEGRAM_HTTP_CONNECTION_LIMIT', 41):
             session = await build_telegram_session(RuntimeConnection('direct'))
             try:
@@ -123,7 +123,7 @@ class Sanaei380CompatibilityTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(db._engine_kwargs()['max_overflow'], 0)
             self.assertTrue(db._engine_kwargs()['pool_use_lifo'])
 
-        self.assertIs(app.router.default_response_class, ORJSONResponse)
+        self.assertIs(app.router.default_response_class, JSONResponse)
         # Keep integration wiring checks (don't start the live bot/Redis).
         main=ast.parse((ROOT / 'app/main.py').read_text(encoding='utf-8'))
         startup=next(node for node in main.body if isinstance(node,ast.AsyncFunctionDef) and node.name=='main')

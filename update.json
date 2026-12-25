@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "version": "1.5.0",
-  "build": 36,
+  "build": 37,
   "channel": "main",
   "notes": {
-    "fa": "رفع اختلال ارسال لاگ خطای سفارش به مقصد بکاپ، تست فایل لاگ در پنل و بهبود تحویل کارت سرویس در نصب‌های قدیمی. وضعیت پرداخت حفظ می‌شود.",
-    "en": "Fix approval error log delivery, add a test file for the backup destination and keep service delivery working on older installations. Paid orders remain paid."
+    "fa": "اصلاح ثبت کیف پول و پورسانت، بازیابی سفارش‌های متوقف‌شده، پیگیری تحویل سرویس و بایگانی رسیدها. پیش از به‌روزرسانی از داده و کلیدها بکاپ بگیرید.",
+    "en": "Wallet and commission consistency, durable checkout recovery, delivery tracking and receipt archive. Back up the database and keys first."
   }
 }

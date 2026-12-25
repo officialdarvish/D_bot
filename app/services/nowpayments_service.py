@@ -1,4 +1,5 @@
 import hmac
+from decimal import Decimal, InvalidOperation
 import hashlib
 import json
 from typing import Any
@@ -20,7 +21,7 @@ class NowPaymentsService:
         if not self.enabled():
             raise RuntimeError('NOWPayments is not enabled. Set NOWPAYMENTS_ENABLED=true and NOWPAYMENTS_API_KEY.')
         payload: dict[str, Any] = {
-            'price_amount': float(amount_irt),
+            'price_amount': amount_irt * 10,
             'price_currency': 'irr',
             'pay_currency': settings.NOWPAYMENTS_PAY_CURRENCY.lower(),
             'order_id': str(order_id),
@@ -52,24 +53,30 @@ class NowPaymentsService:
             return r.json()
 
     @staticmethod
-    def validate_payment_details(details: dict[str, Any], *, order_id: int, payment_id: str, amount_irt: int) -> None:
+    def validate_payment_details(details: dict[str, Any], *, order_id: int, payment_id: str, amount_irt: int, expired: bool = False) -> None:
         if str(details.get('order_id') or '') != str(order_id):
             raise ValueError('NOWPayments order_id mismatch')
         if payment_id and str(details.get('payment_id') or '') != str(payment_id):
             raise ValueError('NOWPayments payment_id mismatch')
         status = str(details.get('payment_status') or '').lower()
-        if status not in {'finished', 'confirmed', 'sending'}:
+        if expired:
+            try:
+                actual = Decimal(str(details.get('actually_paid')))
+                if status != 'expired' or not actual.is_finite() or actual != 0:
+                    raise ValueError('Invoice requires manual reconciliation')
+            except InvalidOperation as exc:
+                raise ValueError('Missing actual payment amount') from exc
+        elif status not in {'finished', 'confirmed', 'sending'}:
             raise ValueError('NOWPayments payment is not confirmed')
         currency = str(details.get('price_currency') or '').lower()
-        if currency and currency != 'irr':
+        if currency != 'irr':
             raise ValueError('NOWPayments price currency mismatch')
         try:
-            paid_amount = float(details.get('price_amount') or 0)
-            expected = float(amount_irt or 0)
-            if expected > 0 and paid_amount + max(1.0, expected * 0.01) < expected:
+            price = Decimal(str(details.get('price_amount')))
+            if not price.is_finite() or amount_irt <= 0 or price != amount_irt * 10:
                 raise ValueError('NOWPayments price amount mismatch')
-        except TypeError:
-            raise ValueError('NOWPayments price amount is invalid')
+        except InvalidOperation as exc:
+            raise ValueError('NOWPayments price amount is invalid') from exc
 
     @staticmethod
     def verify_ipn(raw_body: bytes, signature: str | None) -> bool:

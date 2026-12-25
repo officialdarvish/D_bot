@@ -159,6 +159,9 @@ async def create_checkout(body,user):
             status='miniapp_queued' if body.method in {'wallet','admin_free'} else 'waiting_bridge' if body.method=='bridge' else 'waiting_receipt',checkout_key=str(body.key),pricing_meta=meta,
             payment_card_id=card.id if body.method=='card' else None,
             receipt_reviewer_telegram_id=card.reviewer_telegram_id if body.method=='card' and card.reviewer_telegram_id else None)
+        if body.method=='card':
+            from app.services.order_work import set_card_deadline
+            set_card_deadline(order)
         s.add(order);await s.flush()
         await mark_discount_used(s,discount,user.id,order_discount_usage_source(order.id,'renew' if body.service_id else 'buy'))
         if body.method=='wallet' and amount > 0:
@@ -200,11 +203,13 @@ async def latest_order(user=Depends(customer)):
 
 @router.post('/checkout/orders/{oid}/bridge-invoice')
 async def retry_bridge_invoice(oid:int,user=Depends(customer)):
-    from app.services.darvish_bridge import ensure_invoice
+    from app.services.darvish_bridge import ensure_invoice,check_invoice
     async with SessionLocal() as s:
         order=await owned_order(s,user,oid,lock=True)
         if (order.pricing_meta or {}).get('miniapp_method')!='bridge':raise HTTPException(404)
-        try:await ensure_invoice(s,order)
+        try:
+            if order.pricing_meta.get('bridge_invoice_id'):order=await check_invoice(s,order)
+            else:await ensure_invoice(s,order)
         except Exception:raise HTTPException(503,'Bridge invoice unavailable; retry this order later')
         return await order_view(s,order)
 
@@ -236,16 +241,26 @@ async def resend_order(oid:int,user=Depends(customer)):
             InlineKeyboardButton(text='❌ رد رسید',callback_data=f'{prefix}:reject:{order.id}')]])
         targets=list(dict.fromkeys(order_receipt_targets(order)+list(settings.admin_ids)+list(settings.owner_ids)))
         delivered=False
+        # Reserve the cooldown, not the database connection, during Telegram I/O.
+        stamp = now.isoformat()
+        order.pricing_meta={**meta,'miniapp_resent_at':stamp}
+        await s.commit()
         async with telegram_bot() as bot:
             for tid in targets:
                 try:
                     await bot.send_photo(tid,order.receipt_file_id,caption=f'🧾 ارسال مجدد سفارش #{order.id}',parse_mode=None)
-                    await bot.send_message(tid,text,parse_mode='HTML',reply_markup=kb)
+                    posted=await bot.send_message(tid,text,parse_mode='HTML',reply_markup=kb)
                     delivered=True
+                    if settings.RECEIPTS_ENABLED:
+                        from app.receipts.telegram_sync import remember
+                        await remember(SessionLocal, bot, order, int(tid), posted)
                 except Exception:log.warning('Order reminder failed order=%s target=%s',order.id,tid)
-        if not delivered:raise HTTPException(503,'ارسال مجدد انجام نشد؛ کمی بعد دوباره تلاش کنید.')
-        meta['miniapp_resent_at']=now.isoformat();order.pricing_meta=meta
-        await s.commit()
+        order=await s.get(Order,oid,with_for_update=True,populate_existing=True)
+        if not delivered:
+            if order.pricing_meta.get('miniapp_resent_at')==stamp:
+                order.pricing_meta={k:v for k,v in order.pricing_meta.items() if k!='miniapp_resent_at'}
+                await s.commit()
+            raise HTTPException(503,'ارسال مجدد انجام نشد؛ کمی بعد دوباره تلاش کنید.')
         return {'order':await order_view(s,order),'message':'سفارش برای بررسی مجدد ارسال شد.'}
 
 @router.get('/checkout/orders/{oid}')
@@ -330,7 +345,8 @@ async def process_wallet_queue():
             order=await s.get(Order,oid,with_for_update=True)
             if not order or order.status!='miniapp_queued':continue
             order.status='processing'
-            order.pricing_meta={**(order.pricing_meta or {}),'miniapp_processing_at':datetime.utcnow().isoformat()}
+            from app.services.order_work import queued
+            order.pricing_meta=queued(order.pricing_meta, miniapp_processing_at=datetime.utcnow().isoformat())
             await s.commit()
         try:
             async with telegram_bot() as bot:
@@ -355,6 +371,7 @@ async def recover_stalled_wallet_orders():
             order=await s.get(Order,oid,with_for_update=True)
             if not order or order.status!='processing':continue
             meta=dict(order.pricing_meta or {})
+            if meta.get('work_stage') in ('queued','invoking'):continue
             try:started=datetime.fromisoformat(meta.get('miniapp_processing_at',''))
             except ValueError:started=order.created_at
             if not started or datetime.utcnow()-started<timedelta(minutes=15):continue
@@ -362,21 +379,27 @@ async def recover_stalled_wallet_orders():
             await s.commit()
         try:
             async with telegram_bot() as bot:
-                kb=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='پس از بررسی پنل: تلاش مجدد ساخت',callback_data=f'order:approve:{oid}')]])
+                kb=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='بررسی وضعیت سفارش',callback_data=f'pending_receipts:order:{oid}')]])
                 for aid in settings.admin_ids:
                     try:await bot.send_message(aid,f'⚠️ خرید کیف پول مینی‌اپ #{oid} به بررسی نیاز دارد.\nپیش از تلاش مجدد، وجود کانفیگ را در پنل بررسی کنید. برای جلوگیری از ساخت تکراری، این سفارش خودکار تکرار نمی‌شود.',reply_markup=kb)
                     except Exception:pass
         except Exception:log.exception('Interrupted checkout notification failed id=%s',oid)
 
 async def worker_loop():
-    while True:
-        try:
-            from app.api.miniapp_actions import process_operations,recover_operations
-            await recover_operations()
-            await process_operations()
-            await recover_stalled_wallet_orders()
-            await process_wallet_queue()
-            from app.services.darvish_bridge import report_deliveries
-            async with SessionLocal() as s:await report_deliveries(s)
-        except Exception:log.exception('Native checkout queue failed')
-        await asyncio.sleep(5)
+    from app.api.miniapp_actions import process_operations, recover_operations
+    from app.services.darvish_bridge import report_deliveries
+
+    async def report():
+        async with SessionLocal() as s:
+            await report_deliveries(s)
+
+    async def run(job):
+        while True:
+            try:
+                await job()
+            except Exception as exc:
+                log.warning('Queue %s delayed (%s)', job.__name__, type(exc).__name__)
+            await asyncio.sleep(5)
+
+    await asyncio.gather(*(run(fn) for fn in (recover_operations, process_operations,
+        recover_stalled_wallet_orders, process_wallet_queue, report)))
