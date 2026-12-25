@@ -10,6 +10,7 @@ from app.services.catalog_settings import (category_service_bindings, category_s
 import html, secrets, subprocess, re, json, os, shutil, tempfile, asyncio, logging, hmac, hashlib
 from datetime import datetime, timedelta
 from decimal import Decimal
+from ipaddress import ip_address
 from typing import Any
 from pathlib import Path
 
@@ -132,8 +133,24 @@ def _with_web_prefix(request: Request, path: str) -> str:
 
 
 def _client_ip(request: Request) -> str:
-    forwarded = (request.headers.get('x-forwarded-for') or '').split(',')[0].strip()
-    return forwarded or (request.client.host if request.client else 'unknown')
+    peer = request.client.host if request.client else 'unknown'
+    if not settings.TRUSTED_PROXY_IPS.strip():
+        return peer
+    try:
+        trusted = {ip_address(ip.strip()) for ip in settings.TRUSTED_PROXY_IPS.split(',')}
+        if ip_address(peer) not in trusted:
+            return peer
+        # Nginx appends its peer. Never trust a client-supplied prefix.
+        for header in reversed(request.headers.getlist('x-forwarded-for')):
+            for raw in reversed(header.split(',')):
+                if '%' in raw:
+                    return peer
+                address = ip_address(raw.strip())
+                if address not in trusted:
+                    return str(address)
+    except ValueError:
+        return peer
+    return peer
 
 
 def _login_key(request: Request, username: str) -> str:

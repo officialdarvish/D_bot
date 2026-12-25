@@ -55,6 +55,7 @@ class Settings(BaseSettings):
     ENABLE_HTTPS: bool = True
     NGINX_HTTP_PORT: int = 80
     NGINX_HTTPS_PORT: int = 443
+    TRUSTED_PROXY_IPS: str = ''  # Exact comma-separated IPs for admin login only.
     ADMIN_MAX_LOGIN_ATTEMPTS: int = 8
     ADMIN_LOGIN_LOCK_SECONDS: int = 900
     XUI_VERIFY_TLS: bool = True

@@ -42,6 +42,32 @@ def proxy_peers(env, route_file=Path('/proc/net/route')):
     return '127.0.0.1'
 
 
+def scheme_proxy(app, trusted_hosts):
+    """Keep HTTPS forwarding but let admin login evaluate the actual socket peer."""
+    from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+
+    async def dispatch(scope, receive, send):
+        if 'dbot_headers' in scope:
+            scope['headers'] = scope.pop('dbot_headers')
+        await app(scope, receive, send)
+
+    proxy = ProxyHeadersMiddleware(dispatch, trusted_hosts=trusted_hosts)
+
+    async def wrapped(scope, receive, send):
+        if scope['type'] in ('http', 'websocket'):
+            headers = scope['headers']
+            scope = dict(scope, dbot_headers=headers,
+                         headers=[h for h in headers if h[0] != b'x-forwarded-for'])
+        await proxy(scope, receive, send)
+
+    return wrapped
+
+
+def create_app():
+    from app.api.main import app
+    return scheme_proxy(app, proxy_peers(os.environ))
+
+
 if __name__ == '__main__':
-    os.environ['FORWARDED_ALLOW_IPS'] = proxy_peers(os.environ)
-    os.execvp('uvicorn', ['uvicorn','app.api.main:app','--host','0.0.0.0','--port','8000','--proxy-headers'])
+    os.execvp('uvicorn', ['uvicorn','app.core.api_start:create_app','--factory',
+                          '--host','0.0.0.0','--port','8000','--no-proxy-headers'])
