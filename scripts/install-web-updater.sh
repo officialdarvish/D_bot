@@ -3,8 +3,11 @@ set -euo pipefail
 app_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 [ "$(id -u)" = 0 ] || { echo 'Web updater requires root installation'; exit 1; }
 command -v systemctl >/dev/null || { echo 'VPS web updater requires systemd'; exit 1; }
+# Only the API group may submit jobs. Protect host-owned dumps and logs.
+[ ! -L "$app_dir/.web-update" ] || { echo 'Invalid update queue'; exit 1; }
 mkdir -p "$app_dir/.web-update" /usr/local/lib
-chmod 700 "$app_dir/.web-update"
+chown root:10001 "$app_dir/.web-update"
+chmod 3770 "$app_dir/.web-update"
 install -m 700 "$app_dir/scripts/web-update-worker.py" /usr/local/lib/dbot-web-update-worker.py
 cat > /etc/systemd/system/dbot-web-update.service <<EOF
 [Unit]

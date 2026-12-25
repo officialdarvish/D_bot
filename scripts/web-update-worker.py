@@ -26,7 +26,11 @@ def write_json(path,data):
     fd,name=tempfile.mkstemp(prefix='.worker-',dir=path.parent)
     try:
         with os.fdopen(fd,'w') as out:
-            json.dump(data,out);out.flush();os.fsync(out.fileno())
+            json.dump(data,out);out.flush()
+            # Share only API status files, never backups, logs or recovery metadata.
+            if path.parent==QUEUE and path.name in ('status.json','domain-status.json') and os.geteuid()==0:
+                os.fchown(out.fileno(),10001,10001)
+            os.fsync(out.fileno())
         os.replace(name,path)
     finally:Path(name).unlink(missing_ok=True)
 def heartbeat():

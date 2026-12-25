@@ -66,6 +66,12 @@ jobs:
         run: |
           docker build --target runtime --tag dbot-release-check .
           docker run --rm --entrypoint python dbot-release-check -m app.core.frontend_artifact verify
+          docker run --rm -v /tmp/dbot-artifacts -v /var/lib/dbot/backup -v /var/lib/dbot/installation \
+            -v /var/lib/dbot/receipt-license --entrypoint sh dbot-release-check -ec '
+              test "$(id -u):$(id -g)" = 10001:10001
+              for d in /app /tmp/dbot-artifacts /var/lib/dbot/backup /var/lib/dbot/installation /var/lib/dbot/receipt-license; do
+                touch "$d/.permission-test"
+              done'
       - name: Package exact Git source and verified export
         run: python -m scripts.package_release --output-dir dist
       - uses: actions/upload-artifact@v4

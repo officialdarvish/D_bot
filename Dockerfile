@@ -79,6 +79,13 @@ COPY scripts ./scripts
 # Stop incomplete source deployments before an image with broken bot buttons is released.
 RUN python scripts/check_runtime_files.py
 COPY --from=frontend-artifact /artifact-source/frontend_out ./frontend_out
+RUN groupadd --system --gid 10001 appuser \
+    && useradd --system --uid 10001 --gid 10001 --home-dir /app --no-create-home --shell /usr/sbin/nologin appuser \
+    && chown -R appuser:appuser /app \
+    && install -d -o appuser -g appuser -m 0700 /tmp/dbot-artifacts \
+        /var/lib/dbot/receipt-license /var/lib/dbot/backup /var/lib/dbot/installation /var/lib/dbot/update
+
+USER appuser
 RUN python -m app.core.frontend_artifact verify
 
 CMD ["python", "-m", "app.main"]
