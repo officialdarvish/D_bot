@@ -1227,7 +1227,7 @@ async def create_admin_free_service(message: Message, state: FSMContext, user: U
 async def buy_payment(callback: CallbackQuery, state: FSMContext):
     data=await state.get_data()
     async with SessionLocal() as session:
-        user=(await session.execute(select(User).where(User.telegram_id == callback.from_user.id).with_for_update())).scalar_one()
+        user=(await session.execute(select(User).where(User.telegram_id == callback.from_user.id))).scalar_one()
         plan=await session.get(Plan,data['plan_id']); server=await session.get(Server,data['server_id'])
         username = data.get('username') or ''
         try:
@@ -1283,8 +1283,15 @@ async def buy_payment(callback: CallbackQuery, state: FSMContext):
             await safe_callback_answer(callback); return
 
         if callback.data == 'pay:wallet' or final_amount == 0:
+            # The balance may have changed during the panel and pricing calls.
+            user = await session.get(User, user.id, with_for_update=True, populate_existing=True)
+            if user is None or user.telegram_id != callback.from_user.id:
+                await session.rollback()
+                await safe_callback_answer(callback, 'حساب کاربری در دسترس نیست.', show_alert=True)
+                return
             field=wallet_field(server.server_type); balance=getattr(user, field, 0) or 0
             if balance < final_amount:
+                await session.rollback()
                 await ui_callback_message(callback, 'موجودی کیف پول اصلی کافی نیست. لطفاً کیف پول را شارژ کنید و دوباره تلاش کنید.', reply_markup=InlineKeyboardMarkup(inline_keyboard=[[back_button('pay:back_methods')]])); await safe_callback_answer(callback); return
             setattr(user, field, balance - final_amount)
             await send_buyer_notice(callback.message.bot, callback.from_user.id, service_building_text(data['username'], plan.title, plan.volume_gb, plan.duration_days))
