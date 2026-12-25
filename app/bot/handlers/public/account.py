@@ -281,18 +281,15 @@ async def wallet_topup_reject(callback: CallbackQuery, state: FSMContext):
             await mark_message_status(callback, '❌ رسید رد شد')
             await callback.answer('این رسید قبلاً رد شده است.', show_alert=True)
             return
-    await state.clear()
-    await state.update_data(
+    from app.bot.rejection import prompt
+    await prompt(callback, state, WalletReceiptReject.reason, 'order', oid,
+        f"""✍️ دلیل رد رسید شارژ کیف پول #{oid} را بنویسید.
+
+همین متن برای کاربر ارسال و در سابقه سفارش ذخیره می‌شود.""",
+        f'wallet_topup:approve:{oid}',
         wallet_reject_order_id=oid,
         wallet_receipt_chat_id=(callback.message.chat.id if callback.message else callback.from_user.id),
         wallet_receipt_message_id=(callback.message.message_id if callback.message else None),
-    )
-    await state.set_state(WalletReceiptReject.reason)
-    await mark_message_status(callback, '✍️ دلیل رد را ارسال کنید')
-    await callback.message.answer(
-        f"""✍️ دلیل رد رسید شارژ کیف پول #{oid} را بنویسید.
-
-همین متن برای کاربر ارسال و در سابقه سفارش ذخیره می‌شود."""
     )
     await callback.answer('دلیل رد را ارسال کنید.')
 

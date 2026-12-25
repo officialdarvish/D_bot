@@ -1787,18 +1787,15 @@ async def reject_order_cb(callback: CallbackQuery, state: FSMContext):
             await safe_callback_answer(callback, 'این رسید قبلاً رد شده است.', show_alert=True)
             return
 
-    await state.clear()
-    await state.update_data(
+    from app.bot.rejection import prompt
+    await prompt(callback, state, OrderReceiptReject.reason, 'order', oid,
+        f"""✍️ دلیل رد رسید سفارش #{oid} را بنویسید.
+
+همین متن برای کاربر ارسال و در سابقه سفارش ذخیره می‌شود.""",
+        f'order:approve:{oid}',
         reject_order_id=oid,
         reject_receipt_chat_id=(callback.message.chat.id if callback.message else callback.from_user.id),
         reject_receipt_message_id=(callback.message.message_id if callback.message else None),
-    )
-    await state.set_state(OrderReceiptReject.reason)
-    await mark_message_status(callback, '✍️ دلیل رد را ارسال کنید')
-    await callback.message.answer(
-        f"""✍️ دلیل رد رسید سفارش #{oid} را بنویسید.
-
-همین متن برای کاربر ارسال و در سابقه سفارش ذخیره می‌شود."""
     )
     await safe_callback_answer(callback, 'دلیل رد را به‌صورت پیام ارسال کنید.', show_alert=False)
 

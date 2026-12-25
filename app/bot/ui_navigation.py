@@ -33,7 +33,7 @@ _context = ContextVar('dbot_ui_context', default=None)
 _role = ContextVar('dbot_ui_role', default=None)
 _bypass = ContextVar('dbot_ui_internal_transport', default=False)
 _receipt_flow = ContextVar('dbot_receipt_flow', default=False)
-RECEIPT_ACTIONS=('order:approve:','order:reject:','order:node_review:','wallet_topup:approve:','wallet_topup:reject:','resadmin:req_approve:','resadmin:req_reject:','pgadmin:approve:','pgadmin:reject:','paygwallet:review:')
+RECEIPT_ACTIONS=('receipt_exit:','pgadmin:confirm_reject:','order:approve:','order:reject:','order:node_review:','wallet_topup:approve:','wallet_topup:reject:','resadmin:req_approve:','resadmin:req_reject:','pgadmin:approve:','pgadmin:reject:','paygwallet:review:')
 logger = logging.getLogger(__name__)
 CALLBACK_ACK_TIMEOUT = 3
 _redis = None
@@ -678,6 +678,10 @@ class UnifiedUiMiddleware(BaseMiddleware):
                 from app.bot.handlers.public.buy import cancel_receipt_draft
                 await cancel_receipt_draft(state, event.from_user.id)
         if (isinstance(event,CallbackQuery) and route.startswith(RECEIPT_ACTIONS)) or (isinstance(event,Message) and initial_state and 'receipt' in initial_state.lower()):
+            if initial_state and isinstance(event, CallbackQuery) and 'approve:' in route:
+                draft = await state.get_data()
+                if draft.get('rejection_approve') == route and draft.get('rejection_step') == initial_state:
+                    await state.clear()
             # Receipts are immutable artifacts, not navigation pages. Follow-up
             # prompts/results get new messages; only their keyboard may change.
             if isinstance(event,CallbackQuery) and record.get('active') and record['active']['id']==message.message_id:

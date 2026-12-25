@@ -265,3 +265,18 @@ async def pending_receipt_delete_confirm(callback:CallbackQuery):
         await callback.answer();return
     await edit_or_answer(callback,'✅ رسید از فهرست تأییدنشده‌ها حذف شد. سوابق سفارش و مالی حفظ شدند.',ui_final=True)
     await callback.answer()
+
+
+@router.callback_query(F.data.startswith('receipt_exit:'))
+async def exit_rejection(callback: CallbackQuery, state):
+    from app.bot.rejection import active_draft, dismiss
+    data = await active_draft(callback, state)
+    if not data:
+        return
+    await state.clear()
+    await dismiss(callback)
+    if callback.data.startswith('receipt_exit:back:'):
+        route = f"pending_receipts:{data['rejection_kind']}:{data['rejection_id']}"
+        # Re-read permissions and current status before displaying any buttons.
+        return await pending_receipts_detail(callback.model_copy(update={'data': route}))
+    await callback.answer('رد رسید لغو شد. وضعیت سفارش تغییر نکرد.', show_alert=True)

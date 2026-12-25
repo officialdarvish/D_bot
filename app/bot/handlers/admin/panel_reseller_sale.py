@@ -317,9 +317,29 @@ async def panel_sale_deliver(callback: CallbackQuery):
 
 
 @router.callback_query(F.data.startswith('pgadmin:reject:'))
-async def panel_sale_reject(callback: CallbackQuery):
+async def panel_sale_reject(callback: CallbackQuery, state: FSMContext):
+    from app.bot.rejection import PanelReceiptReject, prompt
     if not _owner(callback): return
     oid = int(callback.data.rsplit(':',1)[-1])
+    async with SessionLocal() as session:
+        order = await session.get(PasarGuardPanelOrder, oid)
+        if not order or order.status != 'pending':
+            await callback.answer('این سفارش قابل رد نیست.', show_alert=True); return
+    await prompt(callback, state, PanelReceiptReject.confirm, 'panel', oid,
+                 f'رسید خرید پنل #{oid} رد شود؟', f'pgadmin:approve:{oid}',
+                 original_message=callback.message.message_id)
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith('pgadmin:confirm_reject:'))
+async def confirm_panel_rejection(callback: CallbackQuery, state: FSMContext):
+    from app.bot.rejection import active_draft, dismiss
+    if not _owner(callback): return
+    data = await active_draft(callback, state)
+    if not data or data['rejection_kind'] != 'panel': return
+    oid = data['rejection_id']
+    await state.clear()
+    await dismiss(callback)
     async with SessionLocal() as session:
         order = await session.get(PasarGuardPanelOrder, oid, with_for_update=True)
         if not order or order.status != 'pending':
@@ -333,7 +353,7 @@ async def panel_sale_reject(callback: CallbackQuery):
         await callback.message.bot.send_message(destination, f'❌ رسید خرید پنل نمایندگی (سفارش #{oid}) تأیید نشد. برای پیگیری به پشتیبانی پیام دهید.')
     except Exception: logger.exception('Failed to notify rejected panel order %s', oid)
     try:
-        await callback.message.edit_reply_markup(reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='❌ رد شد',callback_data='noop')]]))
+        await callback.message.bot.edit_message_reply_markup(chat_id=callback.message.chat.id, message_id=data['original_message'], reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='❌ رد شد',callback_data='noop')]]))
     except Exception: pass
     await callback.answer('سفارش رد شد.', show_alert=True)
 

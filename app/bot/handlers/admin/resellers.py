@@ -1206,18 +1206,15 @@ async def reseller_request_reject(callback: CallbackQuery, state: FSMContext):
             await mark_message_status(callback, '❌ رسید رد شد')
             await callback.answer('این رسید قبلاً رد شده است.', show_alert=True)
             return
-    await state.clear()
-    await state.update_data(
+    from app.bot.rejection import prompt
+    await prompt(callback, state, ResellerReceiptReject.reason, 'reseller', req_id,
+        f"""✍️ دلیل رد رسید شارژ نمایندگی #{req_id} را بنویسید.
+
+همین متن برای نماینده ارسال و در سابقه درخواست ذخیره می‌شود.""",
+        f'resadmin:req_approve:{req_id}',
         reseller_reject_request_id=req_id,
         reseller_receipt_chat_id=(callback.message.chat.id if callback.message else callback.from_user.id),
         reseller_receipt_message_id=(callback.message.message_id if callback.message else None),
-    )
-    await state.set_state(ResellerReceiptReject.reason)
-    await mark_message_status(callback, '✍️ دلیل رد را ارسال کنید')
-    await callback.message.answer(
-        f"""✍️ دلیل رد رسید شارژ نمایندگی #{req_id} را بنویسید.
-
-همین متن برای نماینده ارسال و در سابقه درخواست ذخیره می‌شود."""
     )
     await callback.answer('دلیل رد را ارسال کنید.')
 
