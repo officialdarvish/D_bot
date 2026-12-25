@@ -347,6 +347,7 @@ async def main():
         runtime_connection.mode, runtime_connection.description,
     )
     bot = CustomizableBot(token=settings.BOT_TOKEN, session=telegram_session)
+    install_error_backup(bot)
     from app.bot.miniapp import sync_menu_safely
     await sync_menu_safely(bot)
     dp = Dispatcher(storage=RedisStorage(redis=redis))

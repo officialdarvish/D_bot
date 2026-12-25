@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import logging
+import re
+import traceback
 from datetime import datetime
 from typing import Any
 
@@ -56,6 +58,8 @@ def _context_fa(context: str) -> str:
         (('reseller renew user on panel failed',), 'تمدید سرویس نماینده روی پنل'),
         (('reseller create user failed',), 'ساخت سرویس توسط نماینده'),
         (('background admin approval service provisioning failed',), 'ساخت یا تمدید سرویس پس از تأیید مدیر'),
+        (('background admin approval', 'stage=admin_menu'), 'نمایش منوی مدیر پس از تحویل سفارش'),
+        (('background admin approval', 'stage=record_delivery'), 'ثبت وضعیت تحویل سفارش'),
         (('background admin approval delivery failed',), 'ارسال نتیجه سفارش پس از تأیید مدیر'),
         (('renew', 'reseller'), 'تمدید سرویس نماینده'),
         (('create', 'reseller'), 'ساخت سرویس نماینده'),
@@ -72,7 +76,7 @@ def _context_fa(context: str) -> str:
     return 'پردازش داخلی ربات'
 
 
-def _error_reason_fa(exc: BaseException) -> str:
+def _error_reason_fa(exc: BaseException, *, allow_custom: bool = True) -> str:
     """Translate common technical failures into concise Persian admin explanations.
 
     The raw exception and traceback are intentionally kept only in server logs.
@@ -117,12 +121,18 @@ def _error_reason_fa(exc: BaseException) -> str:
         return 'اطلاعات تکراری باعث شد ثبت داده در پایگاه‌داده انجام نشود.'
     if 'database is locked' in low or 'operationalerror' in low and 'database' in low:
         return 'پایگاه‌داده موقتاً در دسترس نبود یا هم‌زمان در حال استفاده بود.'
+    if isinstance(exc, PermissionError) or 'unsafe temporary artifact directory' in low:
+        return 'دسترسی ربات به فایل یا پوشه موقت کافی نیست. مجوزهای فضای ذخیره‌سازی را بررسی کنید.'
+    if "can't parse entities" in low or 'cannot parse entities' in low:
+        return 'تلگرام قالب‌بندی پیام را نپذیرفت. متن و قالب کارت سرویس را بررسی کنید.'
+    if 'not enough rights' in low or 'chat_write_forbidden' in low:
+        return 'ربات مجوز ارسال در گفتگوی مقصد را ندارد.'
     if 'file is too big' in low or 'request entity too large' in low:
         return 'حجم فایل بیشتر از حد مجاز است.'
-    if any('\u0600' <= ch <= '\u06ff' for ch in text):
+    if allow_custom and any('\u0600' <= ch <= '\u06ff' for ch in text):
         return _clip(text, 600)
 
-    return 'یک خطای داخلی غیرمنتظره رخ داد. جزئیات فنی کامل در لاگ سرور ثبت شده است.'
+    return 'یک خطای داخلی غیرمنتظره رخ داد.'
 
 
 def _chat_type_fa(chat_type: Any) -> str:
@@ -146,18 +156,34 @@ def _event_type_fa(event: Any) -> str:
 
 async def report_bot_error(bot: Any, exc: BaseException, context: str = '', event: Any = None) -> None:
     """Send admins a Persian, non-technical error report; keep raw details in server logs."""
-    # Always retain the original technical exception and traceback in server logs.
-    try:
-        logger.error(
-            'Bot error | context=%s',
-            context,
-            exc_info=(type(exc), exc, exc.__traceback__),
-        )
-    except Exception:
-        logger.error('Bot error | context=%s | %r', context, exc)
-
     from app.services.network_errors import telegram_timeout
-    if telegram_timeout(exc,context):return
+    approval = context.startswith('Background admin approval ')
+    delivery_note = 'جزئیات فنی در لاگ سرور ثبت شده است.'
+    if approval:
+        from app.services.error_backup import send_error_log
+        # The owner gets one confirmed result. Never include SQL parameters,
+        # locals, arbitrary provider bodies or subscription URLs in the report.
+        frames = ''.join(f'  {f.filename}:{f.lineno} in {f.name}\n'
+                         for f in traceback.extract_tb(exc.__traceback__))
+        detail = f'{datetime.now().isoformat()} | {context}\nTraceback:\n{frames}{type(exc).__name__}'
+        if isinstance(exc, OSError) and exc.errno is not None:
+            detail += f' errno={exc.errno}'
+        detail += f'\n{_error_reason_fa(exc, allow_custom=False)}'
+        logger.error('%s', detail, extra={'explicit_error_backup': True})
+        status = await send_error_log(detail, bot=bot)
+        delivery_note = {
+            'sent': 'فایل گزارش فنی به مقصد لاگ خطا ارسال شد.',
+            'off': 'ارسال فایل لاگ در تنظیمات بکاپ غیرفعال است.',
+            'unconfigured': 'مقصد یا ربات ارسال لاگ تنظیم نشده است. تنظیمات بکاپ را بررسی کنید.',
+        }.get(status, 'ارسال فایل لاگ تأیید نشد. اتصال و مجوز ارسال فایل در مقصد بکاپ یا لاگ را بررسی کنید.')
+        match = re.search(r'\border_id=(\d+)', context)
+        if match:
+            delivery_note = f'سفارش #{match[1]} · {delivery_note}'
+
+    else:
+        logger.error('Bot error | context=%s', context, exc_info=(type(exc), exc, exc.__traceback__))
+        if telegram_timeout(exc, context):
+            return
 
     try:
         from app.core.config import settings
@@ -188,14 +214,14 @@ async def report_bot_error(bot: Any, exc: BaseException, context: str = '', even
             '🚨 گزارش خطای ربات\n'
             '━━━━━━━━━━━━━━━━\n'
             f'📍 بخش: {_context_fa(context)}\n'
-            f'❌ دلیل: {_error_reason_fa(exc)}\n'
+            f'❌ دلیل: {_error_reason_fa(exc, allow_custom=not approval)}\n'
             f'👤 کاربر: {user_line}\n'
             f'💬 گفتگو: {chat_line}\n'
             f'🧭 نوع عملیات: {_event_type_fa(event)}\n'
             f'✉️ متن پیام: {_clip(message_text, 450) or "-"}\n'
             f'🕒 زمان ثبت: {datetime.now().strftime("%Y-%m-%d %H:%M:%S")}\n'
             '━━━━━━━━━━━━━━━━\n'
-            'ℹ️ جزئیات فنی و مسیر اجرای خطا فقط در لاگ سرور ذخیره شده است.'
+            f'ℹ️ {delivery_note}'
         )
 
         if not admin_ids:

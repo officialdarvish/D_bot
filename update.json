@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "version": "1.5.0",
-  "build": 35,
+  "build": 36,
   "channel": "main",
   "notes": {
-    "fa": "لغو رد رسید و بازگشت به بررسی سفارش، تأیید نهایی رد خرید پنل و اصلاحات امنیتی. پیش از ارتقا، مجوز نوشتن کاربر 10001 روی فضای ذخیره‌سازی قبلی را بررسی کنید.",
-    "en": "Cancel receipt rejection or return to review, confirm panel order rejection, and apply security fixes. Check existing volume permissions for UID 10001 before upgrading."
+    "fa": "رفع اختلال ارسال لاگ خطای سفارش به مقصد بکاپ، تست فایل لاگ در پنل و بهبود تحویل کارت سرویس در نصب‌های قدیمی. وضعیت پرداخت حفظ می‌شود.",
+    "en": "Fix approval error log delivery, add a test file for the backup destination and keep service delivery working on older installations. Paid orders remain paid."
   }
 }

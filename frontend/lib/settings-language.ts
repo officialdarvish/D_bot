@@ -12,6 +12,8 @@ export function useSettingsLanguage() {
    'فایل ویدیو MP4 معتبر نیست.':['Choose a valid MP4 video.','فایل ویدیو MP4 معتبر نیست.'],
    'شناسه مدیر ربات تنظیم نشده است.':['Configure the bot owner ID first.','شناسه مدیر ربات تنظیم نشده است.'],
    'بارگذاری ویدیو در تلگرام انجام نشد؛ اتصال ربات و گفتگوی مدیر را بررسی کنید.':['Telegram upload failed. Check the bot connection and make sure the owner has started the bot.','بارگذاری ویدیو در تلگرام انجام نشد؛ اتصال ربات و گفتگوی مدیر را بررسی کنید.'],
+   'Configure the backup destination and sender first.':['Configure the backup destination and sender first.','ابتدا مقصد و ربات ارسال‌کنندهٔ بکاپ را تنظیم کنید.'],
+   'Could not deliver the test file. Check the connection and document permissions.':['Could not deliver the test file. Check the connection and document permissions.','ارسال فایل تست تأیید نشد. اتصال و مجوز ارسال فایل ربات در مقصد را بررسی کنید.'],
    'AUTH_REQUIRED':['Please sign in again.','لطفاً دوباره وارد شوید.'],
    'متن صفحه اصلی نمی‌تواند خالی باشد.':['The home message cannot be empty.','متن صفحه اصلی نمی‌تواند خالی باشد.'],
    'متن صفحه اصلی بیش از حد طولانی است؛ حداکثر ۴۰۹۶ نویسه تلگرام.':['The home message is too long. The limit is 4,096 Telegram characters.','متن صفحه اصلی بیش از حد طولانی است؛ حداکثر ۴۰۹۶ نویسه تلگرام.'],

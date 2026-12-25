@@ -1431,6 +1431,9 @@ async def process_approved_order_background(
     is_renewal_order = False
     commission_amount = 0
     order_amount_irt = 0
+    paid_committed = False
+    buyer_notified = False
+    delivery_recorded = False
 
     try:
         async with SessionLocal() as session:
@@ -1554,6 +1557,7 @@ async def process_approved_order_background(
                 order.service_id = service.id
                 commission_amount = await apply_purchase_commission(session, user, int(order.amount_irt or 0), bot, server.server_type)
                 await session.commit()
+                paid_committed = True
             except Exception:
                 await session.rollback()
                 raise
@@ -1592,10 +1596,12 @@ async def process_approved_order_background(
                 l2tp_ipsec_secret=server_meta_value.get('l2tp_ipsec_secret'),
             )
 
+        buyer_notified = True
         async with SessionLocal() as delivered_session:
-            delivered_order=await delivered_session.get(Order,order_id)
+            delivered_order=await delivered_session.get(Order,order_id,with_for_update=True)
             delivered_order.pricing_meta={**(delivered_order.pricing_meta or {}),'buyer_delivery_done':True}
             await delivered_session.commit()
+            delivery_recorded = True
 
         admin_text = (
             ('✅ رسید تایید شد و پیام تایید تمدید برای خریدار ارسال شد.\n\n' if is_renewal_order else '✅ رسید تایید شد و سرویس فقط برای خریدار ارسال شد.\n\n')
@@ -1608,34 +1614,37 @@ async def process_approved_order_background(
             await send_home(bot, admin_chat_id, True)
 
     except Exception as exc:
-        order_is_paid = False
-        try:
-            async with SessionLocal() as session:
-                order = await session.get(Order, order_id)
-                if order and order.status == 'paid':
-                    order_is_paid = True
-                elif order:
-                    from app.services.receipt_status import receipt_failure_reason
-                    order.status = 'failed'
-                    meta = dict(order.pricing_meta or {})
-                    meta['receipt_last_failure'] = {'reason': receipt_failure_reason(exc), 'at': datetime.utcnow().isoformat()}
-                    if isinstance(exc, SanaeiNodeApplyUnconfirmed):
-                        meta['sanaei_node_review'] = {'operation': exc.operation, 'nodes': list(exc.nodes), 'nonce': secrets.token_urlsafe(9)}
-                    order.pricing_meta = meta
-                    await session.commit()
-        except Exception:
-            pass
+        order_is_paid = paid_committed
+        if not paid_committed:
+            try:
+                async with SessionLocal() as session:
+                    order = await session.get(Order, order_id, with_for_update=True)
+                    if order and order.status == 'paid':
+                        order_is_paid = True
+                    elif order:
+                        from app.services.receipt_status import receipt_failure_reason
+                        order.status = 'failed'
+                        meta = dict(order.pricing_meta or {})
+                        meta['receipt_last_failure'] = {'reason': receipt_failure_reason(exc), 'at': datetime.utcnow().isoformat()}
+                        if isinstance(exc, SanaeiNodeApplyUnconfirmed):
+                            meta['sanaei_node_review'] = {'operation': exc.operation, 'nodes': list(exc.nodes), 'nonce': secrets.token_urlsafe(9)}
+                        order.pricing_meta = meta
+                        await session.commit()
+            except Exception:
+                pass
 
         if order_is_paid:
             await edit_admin_receipt_keyboard(bot, admin_receipt_chat_id, admin_receipt_message_id, approved_only_keyboard('✅ رسید تایید شد.', order_id=order_id))
-            await report_bot_error(bot, exc, context=f'Background admin approval delivery failed after paid order_id={order_id}')
-            await send_admin_notice(
-                bot,
-                admin_chat_id,
-                '⚠️ سرویس ساخته و سفارش paid شد، اما ارسال پیام نهایی/کارت سرویس با خطا مواجه شد.\n\n'
-                f'شماره سفارش: #{order_id}\n'
-                'جزئیات فنی خطا برای ادمین‌ها ارسال شد.'
-            )
+            stage = 'admin_menu' if delivery_recorded else 'record_delivery' if buyer_notified else 'buyer_delivery'
+            await report_bot_error(bot, exc, context=f'Background admin approval delivery failed after paid order_id={order_id} stage={stage}')
+            if buyer_notified:
+                detail = ('پیام خریدار ارسال و ثبت شد، اما نمایش منوی مدیر با خطا مواجه شد.' if delivery_recorded
+                          else 'پیام خریدار ارسال شد، اما ثبت وضعیت ارسال با خطا مواجه شد.')
+            else:
+                detail = 'ارسال پیام نهایی به خریدار تأیید نشد. وضعیت تحویل سرویس را بررسی کنید.'
+            await send_admin_notice(bot, admin_chat_id,
+                                    f'⚠️ سفارش #{order_id} پرداخت شده است. {detail}\n'
+                                    'برای این سفارش دوباره سرویس نسازید یا تمدید نکنید.')
             return
 
         if isinstance(exc, SanaeiNodeApplyUnconfirmed):
@@ -1653,7 +1662,7 @@ async def process_approved_order_background(
             (('❌ رسید تایید شد، اما تمدید سرویس روی پنل با خطا مواجه شد.\n\n' if is_renewal_order else '❌ رسید تایید شد، اما خرید جدید روی پنل با خطا مواجه شد.\n\n')
             + f'شماره سفارش: #{order_id}\n'
             + ('دکمه «تلاش مجدد تمدید» روی همان رسید فعال شد. ' if is_renewal_order else 'دکمه «تلاش مجدد خرید جدید» روی همان رسید فعال شد. ')
-            + 'جزئیات فنی خطا برای ادمین‌ها ارسال شد.')
+            + 'پیش از تلاش مجدد، وضعیت سرویس را بررسی کنید.')
         )
         if buyer_chat_id and not (order and order.checkout_key):
             await send_buyer_notice(

@@ -5297,11 +5297,14 @@ async def _telegram_send_backup(
                 )
             data = res.json()
     except Exception as exc:
-        return {'ok': False, 'admin_ok': False, 'message': f'Telegram backup upload failed: {exc}'}
+        return {'ok': False, 'admin_ok': False, 'retryable': isinstance(exc, httpx.TransportError),
+                'message': f'Telegram backup upload failed ({type(exc).__name__})'}
     ok = bool(data.get('ok'))
     return {
         'ok': ok,
         'admin_ok': ok,
+        'retryable': data.get('error_code') in {429, 500, 502, 503, 504},
+        'retry_after': (data.get('parameters') or {}).get('retry_after'),
         'message': 'Document sent successfully' if ok else _telegram_error_message(data),
     }
 
@@ -7648,8 +7651,16 @@ async def error_log_save(request: Request, action: str, mode: str = Form('backup
         updates['error_log_chat_id'] = str(result.get('chat_id') or target)
         if sender_mode == 'secondary' and bot_token.strip():
             updates[ERROR_LOG_BOT_TOKEN_KEY] = encrypt_secondary_bot_token(bot_token.strip())
+    elif action == 'test' and mode == 'backup':
+        from app.services.error_backup import send_error_log
+        result = await send_error_log('D BOT error log delivery test', test_backup=True)
+        if result == 'unconfigured':
+            return fail(request, 'Configure the backup destination and sender first.')
+        if result != 'sent':
+            return fail(request, 'Could not deliver the test file. Check the connection and document permissions.', 502)
+        return ok(request, '/admin/backup', 'Test file sent')
     elif action == 'test':
-        return fail(request, 'Select a separate destination to send a test message')
+        return fail(request, 'Error log delivery is disabled')
     # Test validates unsaved input; only Save changes runtime routing.
     if action == 'save':
         await _save_settings_map(updates)

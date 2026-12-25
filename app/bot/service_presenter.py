@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from html import escape
 
+import logging
 import os
 from qrcode.exceptions import DataOverflowError
 
@@ -354,7 +355,16 @@ async def send_service_info(
                     subtitle=delivery['label'], username=username, plan_title=title,
                     volume_gb=volume_gb, duration_days=duration_days, server_name='Multi Location',
                 )
-            except DataOverflowError:
+            except (DataOverflowError, OSError) as exc:
+                # The QR was never sent. Preserve delivery even when the image
+                # or temporary storage is unavailable, including custom captions.
+                if isinstance(exc, OSError):
+                    logging.getLogger(__name__).error(
+                        'QR generation failed (%s, errno=%s) service_id=%s; sending configuration as text',
+                        type(exc).__name__, exc.errno, service_id)
+                    link = escape(delivery['url'])
+                    if link not in delivery_caption:
+                        delivery_caption = type(delivery_caption)(delivery_caption + f'\n<code>{link}</code>')
                 await send_config_text(bot, chat_id, delivery_caption, reply_markup=markup)
                 continue
             try:

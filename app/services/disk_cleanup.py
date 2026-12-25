@@ -1,6 +1,7 @@
 """Bounded cleanup of disposable D BOT files; no database access or host commands."""
 from __future__ import annotations
 import os
+from functools import lru_cache
 import json
 import re
 import stat
@@ -14,12 +15,23 @@ QUEUE_DIR = Path(os.environ.get('DBOT_UPDATE_DIR','/var/lib/dbot/update'))
 MAX_SCAN = 10000
 SUFFIXES = {'.png', '.ovpn', '.pdf', '.txt', '.json', '.dbot'}
 
+@lru_cache(maxsize=1)
+def _private_artifacts():
+    # Pre-35 named volumes may still be owned by root. Never write into an
+    # untrusted mount or chown existing data. The private directory is 0700.
+    return tempfile.TemporaryDirectory(prefix='dbot-private-', dir='/tmp')
+
+
 def artifact_directory() -> str:
     ARTIFACT_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
-    info = ARTIFACT_DIR.lstat()
+    directory = ARTIFACT_DIR
+    info = directory.lstat()
+    if stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and os.geteuid() != 0:
+        directory = Path(_private_artifacts().name)
+        info = directory.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
         raise OSError('Unsafe temporary artifact directory')
-    return str(ARTIFACT_DIR)
+    return str(directory)
 
 def temporary_artifact(*args, **kwargs):
     kwargs.update(dir=artifact_directory(), prefix='dbot-artifact-')
