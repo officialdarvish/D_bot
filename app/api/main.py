@@ -12,6 +12,7 @@ from app.database import models
 from app.database.defaults import get_setting_value, WELCOME_TEXT_DEFAULT
 from app.database.models import Order, User, Plan, Server, ClientService, Setting
 from app.core.config import settings
+from app.core.security import warn_missing_secrets
 from app.core.frontend_artifact import ERROR_DETAIL, runtime_error
 from app.services.nowpayments_service import NowPaymentsService
 from app.services.xui_service import XuiService
@@ -350,6 +351,7 @@ async def frontend_admin_path(request: Request, path: str, _: str = Depends(_aut
 
 @app.on_event('startup')
 async def startup():
+    warn_missing_secrets()
     logger = logging.getLogger(__name__)
 
     async def safe_upgrade(conn, sql: str) -> None:

@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     API_PORT: int = 8000
     FERNET_KEY: str | None = None
     JWT_SECRET: str = ''
+    JWT_LEGACY_CUTOFF: int = 0  # Optional migration instant, UTC Unix seconds.
     DEFAULT_CHANNEL_URL: str = 'https://t.me/example'
     TZ: str = 'Asia/Tehran'
     # Enable the official license gate, not an entitlement. The receipt API

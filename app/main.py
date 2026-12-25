@@ -9,6 +9,7 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.executors.asyncio import AsyncIOExecutor
 from app.core.config import settings
 from app.core.logging import setup_logging
+from app.core.security import warn_missing_secrets
 from app.database.base import Base
 from app.database.session import engine
 from app.database import models
@@ -322,6 +323,7 @@ async def create_tables():
 
 async def main():
     setup_logging()
+    warn_missing_secrets()
     from app.services.error_backup import install_error_backup
     install_error_backup()
     await create_tables()

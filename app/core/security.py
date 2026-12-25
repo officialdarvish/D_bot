@@ -1,5 +1,5 @@
-import base64, hashlib, hmac, secrets
-from cryptography.fernet import Fernet, InvalidToken
+import base64, hashlib, hmac, logging, secrets
+from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 from app.core.config import settings
 
 try:
@@ -8,13 +8,32 @@ except Exception:  # pragma: no cover - dependency is pinned in requirements.txt
     bcrypt = None
 
 
+def warn_missing_secrets() -> None:
+    logger = logging.getLogger(__name__)
+    for name in ('JWT_SECRET', 'FERNET_KEY'):
+        if not (getattr(settings, name) or '').strip():
+            logger.warning('%s is unset. Using a BOT_TOKEN-derived fallback. Configure an independent key.', name)
+
+
 def _key() -> bytes:
-    if settings.FERNET_KEY:
-        return settings.FERNET_KEY.encode()
-    raw = hashlib.sha256(settings.BOT_TOKEN.encode()).digest()
+    if (settings.FERNET_KEY or '').strip():
+        return settings.FERNET_KEY.strip().encode()
+    if not settings.BOT_TOKEN.strip():
+        raise RuntimeError('FERNET_KEY or BOT_TOKEN must be configured.')
+    raw = hmac.digest(settings.BOT_TOKEN.encode(), b'dbot:fernet:v1', 'sha256')
     return base64.urlsafe_b64encode(raw)
 
-fernet = Fernet(_key())
+
+def _cipher():
+    primary = Fernet(_key())
+    if (settings.FERNET_KEY or '').strip():
+        return primary
+    # MultiFernet writes only with the first key. Keep pre-migration secrets readable.
+    legacy = base64.urlsafe_b64encode(hashlib.sha256(settings.BOT_TOKEN.encode()).digest())
+    return MultiFernet([primary, Fernet(legacy)])
+
+
+fernet = _cipher()
 
 
 def encrypt_text(value: str) -> str:
