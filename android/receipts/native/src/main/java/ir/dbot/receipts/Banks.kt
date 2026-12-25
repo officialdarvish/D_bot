@@ -1,0 +1,166 @@
+package ir.dbot.receipts
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.delay
+import java.time.Instant
+import java.time.ZoneId
+
+@Composable internal fun Banks(s:Screen,vm:ReceiptModel){
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical=12.dp),verticalArrangement=Arrangement.spacedBy(Gap)){
+        Text(s.t("منابع بانکی","Bank sources"),style=MaterialTheme.typography.headlineSmall)
+        if(s.receiver) {
+            QueueStatus(s,vm)
+            Sources(s,vm)
+            Permissions(s,true)
+        } else {
+            if(!s.demo)Hint(s.t("فعال‌سازی خودکار فقط در وب با کارت اختصاصی، سقف و پذیرش ریسک جعل پیامک. یک منبع تأییدشده کافی است.",
+                "Enable automation only on the web with a dedicated card, cap and acceptance of SMS spoofing risk. One approved source is sufficient."))
+            val cards=s.payload.rows("items")
+            for(p in s.profiles.filter{it.device && it.host==s.profile?.host && it.project==s.profile?.project && it.parent.isEmpty()})
+                Action(s.t("گیرندهٔ کارت ","Receiver ")+p.suffix){vm.select(p.id)}
+            if(cards.isEmpty() && !s.loading)Hint(s.t("کارتی پیدا نشد. روش‌های پرداخت پنل را بررسی کنید.","No cards. Check payment methods on the panel."))
+            for(card in cards) key(card.str("card_id"),card.str("suffix")) { Account(s,vm,card) }
+        }
+    }
+}
+
+@Composable private fun NumberField(label:String,value:String,change:(String)->Unit){
+    OutlinedTextField(value,{change(NotificationParser.normalize(it).filter{c->c in '0'..'9'}.take(14))},
+        Modifier.fillMaxWidth(),label={Text(label)},singleLine=true)
+}
+
+@Composable private fun Account(s:Screen,vm:ReceiptModel,a:Json) {
+    val card=a.str("card_id")
+    val suffix=a.str("suffix")
+    var bank by remember { mutableStateOf(a.str("bank_id")) }
+    var mode by remember { mutableStateOf(a.str("mode")) }
+    var paused by remember { mutableStateOf(a.optBoolean("paused")) }
+    var wait by remember { mutableStateOf(a.str("wait_seconds")) }
+    var range by remember { mutableStateOf(a.str("match_seconds")) }
+    var limit by remember { mutableStateOf(a.str("ceiling")) }
+    var expanded by remember { mutableStateOf(false) }
+    var choose by remember { mutableStateOf(false) }
+    val editable=s.payload.optBoolean("editable") && !s.licence && !s.demo
+    val child=s.profiles.firstOrNull{it.parent==s.id && it.suffix==suffix}
+    Block(s.t("کارت •••• ","Card •••• ")+suffix+"  "+a.str(if(s.fa)"bank_fa" else "bank_id")){
+        val status=when {
+            a.optBoolean("paused")->s.t("متوقف","Paused")
+            a.str("mode")=="auto"->s.t("خودکار","Automatic")
+            a.str("mode")=="suggest"->s.t("پیشنهادی","Suggest")
+            else->s.t("دستی","Manual")
+        }
+        Text(status,color=MaterialTheme.colorScheme.primary)
+        Hint(s.t("سقف: ","Cap: ")+s.money(a.optLong("ceiling"))+" · "+s.num(a.optInt("match_seconds"))+s.t(" ثانیه"," s"))
+        if(child!=null) Action(s.t("مدیریت منابع","Manage sources"),!s.loading,true){vm.page(Page.BANK,child=child.id)}
+        else if(editable && a.optBoolean("receiver_available") && s.profiles.none{it.device && it.suffix==suffix}) {
+            if(a.str("bank_id").isEmpty()){
+                val banks=s.payload.rows("receiver_banks")
+                val name=banks.find{it.str("bank_id")==bank}?.str(if(s.fa)"fa" else "en")
+                Box{
+                    Action(name?.ifEmpty{bank} ?: s.t("انتخاب بانک","Select bank")){choose=true}
+                    DropdownMenu(choose,{choose=false}){
+                        for(b in banks) DropdownMenuItem(text={Text(b.str(if(s.fa)"fa" else "en").ifEmpty{b.str("bank_id")})},
+                            onClick={bank=b.str("bank_id");choose=false})
+                    }
+                }
+            }
+            Action(s.t("اتصال این گوشی به کارت","Link this phone"),bank.isNotEmpty()&&!s.loading,true){vm.attach(a,bank)}
+        }
+        if(editable) {
+            Action(s.t("تنظیمات تطبیق","Matching settings")){expanded=!expanded}
+            if(expanded) {
+                Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                    FilterChip(mode=="manual",{mode="manual"},{Text(s.t("دستی","Manual"))})
+                    FilterChip(mode=="suggest",{mode="suggest"},{Text(s.t("پیشنهاد","Suggest"))})
+                }
+                NumberField(s.t("زمان انتظار به ثانیه","Wait in seconds"),wait){wait=it}
+                NumberField(s.t("بازهٔ تطبیق به ثانیه","Match window in seconds"),range){range=it}
+                NumberField(s.t("سقف به تومان","Cap in toman"),limit){limit=it}
+                Toggle(s.t("توقف تطبیق","Pause matching"),paused){paused=it}
+                val valid=wait.toIntOrNull()?.let{it in 60..86400}==true &&
+                    range.toIntOrNull()?.let{it in 0..600}==true && limit.toLongOrNull()?.let{it in 0..10000000000000L}==true
+                Action(s.t("ذخیره","Save"),!s.loading && valid && (mode!="auto" || paused),true){
+                    vm.settings(card,json("mode" to (if(mode=="auto")"suggest" else mode),"paused" to paused,
+                        "wait_seconds" to wait.toInt(),"match_seconds" to range.toInt(),"ceiling" to limit.toLong()))
+                }
+            }
+            if(a.str("mode")=="auto" && !a.optBoolean("paused"))
+                Action(s.t("توقف فوری و بازگشت به پیشنهاد","Pause now and switch to suggest"),!s.loading){
+                    vm.settings(card,json("mode" to "suggest","paused" to true,"wait_seconds" to a.getInt("wait_seconds"),
+                        "match_seconds" to a.getInt("match_seconds"),"ceiling" to a.getLong("ceiling")))
+                }
+        } else if(!s.demo)Hint(s.t("مدیریت کارت در وب‌پنل","Manage this card on the web panel"))
+    }
+}
+
+@Composable private fun Sources(s:Screen,vm:ReceiptModel) {
+    val ctx=LocalContext.current
+    val a=s.payload
+    val id=s.child.ifEmpty{s.id}
+    val sample by Discovery.sample.collectAsStateWithLifecycle()
+    var waiting by remember{mutableStateOf(false)}
+    var denied by remember{mutableStateOf(false)}
+    var remove by remember{mutableStateOf("")}
+    var confirm by remember{mutableStateOf<Sample?>(null)}
+    DisposableEffect(id){onDispose{Discovery.cancel()}}
+    LaunchedEffect(waiting){
+        while(waiting && Discovery.waiting(id))delay(1000)
+        if(waiting){waiting=false;confirm=null;Discovery.cancel()}
+    }
+    Block(a.str("bank_id")+"  •••• "+a.str("suffix")){
+        for(row in a.rows("sources")){
+            Text(row.str("notification_title"))
+            Hint(row.str("app_package"))
+            val end=row.optLong("valid_until")
+            Hint(if(end<=System.currentTimeMillis()/1000)s.t("منقضی","Expired")
+                else s.t("اعتبار تا ","Valid until ")+Instant.ofEpochSecond(end).atZone(ZoneId.systemDefault()).toLocalDate())
+            Action(s.t("حذف منبع","Remove source"),!s.loading){remove=row.getString("source_id")}
+            HorizontalDivider()
+        }
+        if(remove.isNotEmpty()){
+            val selected=remove
+            Confirm(s,s.t("حذف منبع؟","Remove source?"),s.t("واریزهای جدید این منبع پردازش نمی‌شوند.","New events from this source will no longer be processed."),
+                {remove=""}){vm.changeSource(null,selected)}
+        }
+        if(!a.has("bank_id")) {
+            Hint(s.t("برای تنظیم منبع از پنل استفاده کنید.","Configure this source in the panel."))
+            return@Block
+        }
+        Hint(s.t("نمونه‌گیری فقط در این صفحه تا پنج دقیقه انجام می‌شود. از یک واریز واقعی استفاده کنید. شمارهٔ گزارش‌شده به‌تنهایی معتبر نیست.",
+            "Sample one real deposit on this screen for up to five minutes. Reported senders are not trusted automatically."))
+        if(!waiting) {
+            for((type,label) in listOf("direct_sms" to s.t("پیامک مستقیم","Direct SMS"),
+                "bank_notification" to s.t("اعلان موبایل‌بانک","Bank app notification"),
+                "bank_sms" to s.t("اعلان پیامک","SMS notification"))) {
+                Action(label,!s.loading){
+                    denied=if(type=="direct_sms")!ctx.hasSms() else !ctx.hasListener()
+                    if(!denied && Discovery.visible){ Discovery.begin(id,type);waiting=true }
+                }
+            }
+            if(denied) Hint(s.t("ابتدا دسترسی مربوط را در پایین صفحه فعال کنید.","Grant the corresponding access below first."))
+        } else {
+            val item=sample
+            if(item==null)Text(s.t("منتظر واریز آزمایشی…","Waiting for a sample deposit…"))
+            else {
+                Text(item.title+"  •  "+item.pkg)
+                if(item.reported)Hint(s.t("در فهرست گزارش‌شده","Reported candidate"))
+                if(item.amount!=null)Text(s.money(item.amount)+"  "+item.time)
+                if(!item.complete)Hint(s.t("نمونه ناقص است. این نمونه برای تأیید خودکار کافی نیست.","Incomplete sample. Insufficient for automatic approval."))
+                Action(s.t("تطبیق با گردش حساب","Compare with statement"),!s.loading,true){confirm=item}
+            }
+            Action(s.t("لغو نمونه‌گیری","Stop sampling")){Discovery.cancel();waiting=false}
+        }
+        confirm?.let{chosen->
+            Confirm(s,s.t("تأیید منبع","Verify source"),chosen.title+"\n"+chosen.pkg+"\n"+
+                s.t("آیا مبلغ و زمان با گردش حساب واقعی شما یکی است؟","Do the amount and time match your actual bank statement?"),
+                {confirm=null}){vm.changeSource(chosen)}
+        }
+    }
+}

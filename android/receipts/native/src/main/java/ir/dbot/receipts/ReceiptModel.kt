@@ -1,0 +1,256 @@
+package ir.dbot.receipts
+
+import android.app.Application
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import org.json.JSONArray
+
+internal enum class Page { HOME, ORDERS, BANK, SETTINGS }
+internal data class Profile(val id:String,val project:String,val host:String,val suffix:String,val device:Boolean,val parent:String)
+internal data class Screen(
+    val fa:Boolean=true,val dark:Boolean=true,val loading:Boolean=true,val error:Int=0,val license:String="",
+    val page:Page=Page.HOME,val profiles:List<Profile> = emptyList(),val id:String="",val child:String="",
+    val offset:Int=0,val filter:String="",val search:String="",val detail:String="",val payload:Json=Json(),
+    val image:Bitmap?=null,val imageError:Boolean=false,val online:Boolean?=null,val queued:Int=0,
+    val warning:Boolean=false,val live:Boolean=false,val demo:Boolean=false,val adding:Boolean=false,
+    val saved:Boolean=false
+) {
+    val profile get()=profiles.firstOrNull{it.id==id}
+    val receiver get()=profile?.device==true || child.isNotBlank()
+    val licence get()=profile?.project=="dlicence"
+}
+
+internal fun safeId(value:String):String {
+    require(value.matches(Regex("[A-Za-z0-9_-]{1,64}")))
+    return value
+}
+internal fun orderQuery(s:Screen):String {
+    val base="/orders?today="+(s.page==Page.HOME)+"&offset="+s.offset.coerceIn(0,10000)
+    val status=if(s.filter.isEmpty()) "" else "&status="+safeId(s.filter)
+    if(!s.licence && s.search.isNotEmpty()) require(s.search.toLongOrNull()!=null)
+    return base+status+if(s.search.isBlank()) "" else "&order_id="+safeId(s.search)
+}
+internal fun target(rows:List<Json>,id:String,child:String):Json {
+    val owner=rows.singleOrNull { it.uid==id && !it.has("_parent") } ?: throw Failure(401)
+    if(child.isEmpty())return owner
+    return rows.singleOrNull{it.uid==child && it.str("_parent")==id && it.str("role")=="device" &&
+        it.getString("token")==owner.getString("token") && it.str("host")==owner.str("host") &&
+        it.str("project")==owner.str("project")} ?: throw Failure(403)
+}
+private fun decode(bytes:ByteArray):Bitmap? {
+    val opts=BitmapFactory.Options().apply {inJustDecodeBounds=true}
+    BitmapFactory.decodeByteArray(bytes,0,bytes.size,opts)
+    if(opts.outWidth !in 1..16000 || opts.outHeight !in 1..16000)return null
+    while(maxOf(opts.outWidth,opts.outHeight)/opts.inSampleSize.coerceAtLeast(1)>2200)
+        opts.inSampleSize=opts.inSampleSize.coerceAtLeast(1)*2
+    opts.inJustDecodeBounds=false
+    return BitmapFactory.decodeByteArray(bytes,0,bytes.size,opts)
+}
+
+internal class ReceiptModel(app:Application):AndroidViewModel(app) {
+    private val vault=Vault(app)
+    private val prefs=app.getSharedPreferences("appearance",Context.MODE_PRIVATE)
+    private val mutable=MutableStateFlow(Screen(fa=prefs.getBoolean("fa",true),dark=prefs.getBoolean("dark",true)))
+    val state=mutable.asStateFlow()
+    private var task:Job?=null
+    private var writing=false
+    private val ctx get()=getApplication<Application>()
+    init { load(Screen(),reset=true) }
+
+    fun appearance(fa:Boolean,dark:Boolean) {
+        prefs.edit().putBoolean("fa",fa).putBoolean("dark",dark).apply()
+        mutable.update{it.copy(fa=fa,dark=dark)}
+    }
+    fun clearError(){mutable.update{it.copy(error=0,saved=false)}}
+    fun refresh(silent:Boolean=false){
+        if(!state.value.loading && !writing && !state.value.adding && !state.value.demo && task?.isActive!=true)
+            load(state.value,quiet=silent)
+    }
+    fun page(page:Page,filter:String="",search:String="",offset:Int=0,child:String="",detail:String=""){
+        if(writing)return
+        Discovery.cancel()
+        val s=state.value
+        load(s.copy(page=page,filter=filter,search=search,offset=offset,child=child,detail=detail,adding=false))
+    }
+    fun detail(id:String) {
+        val s=state.value
+        page(s.page,s.filter,s.search,s.offset,detail=id)
+    }
+    fun add(on:Boolean) {
+        if(writing)return
+        Discovery.cancel()
+        task?.cancel()
+        mutable.update{it.copy(adding=on,loading=false,error=0)}
+        if(!on)load(state.value)
+    }
+    fun demo(on:Boolean) {
+        if(writing)return
+        load(Screen(demo=on),reset=true)
+    }
+    private fun stopMonitor(){ctx.stopService(Intent(ctx,ReceiptMonitor::class.java))}
+    fun pair(raw:String)=write(reset=true) {
+        val link=Link(raw.trim())
+        val result=Panel.request(link.host,"","POST","/pair",json("code" to link.code))
+        vault.connect(result,link.host)
+        stopMonitor()
+        RestoreJobs.schedule(ctx)
+        ""
+    }
+    fun select(id:String)=write(reset=true){vault.select(id);stopMonitor();""}
+    fun disconnect()=write(reset=true){vault.disconnect(it.id);stopMonitor();""}
+    private fun active(s:Screen):Json {
+        val snapshot=vault.snapshot()
+        if(snapshot.str("active")!=s.id)throw Failure(409)
+        return target(snapshot.rows("profiles"),s.id,s.child)
+    }
+    fun decide(item:Json,accept:Boolean)=write { s ->
+        require(s.online==true && s.detail==item.str("id") && item.str("approval_snapshot").isNotBlank() &&
+            item.str("approval_snapshot")==s.payload.str("approval_snapshot") &&
+            item.getLong("amount")==s.payload.getLong("amount") && s.payload.str("case_status")!="open" &&
+            (!s.payload.optBoolean("has_image") || s.image!=null))
+        val action=if(accept)"approve" else "reject"
+        active(s).call("/orders/"+safeId(s.detail)+"/"+action,"POST",
+            json("snapshot" to item.getString("approval_snapshot"),"amount" to item.getLong("amount")))
+        ""
+    }
+    fun flag(reason:String)=write { s ->
+        require(!s.licence && reason.trim().length in 3..500)
+        active(s).call("/orders/"+safeId(s.detail)+"/case","POST",json("reason" to reason.trim()))
+        ""
+    }
+    fun settings(card:String,body:Json)=write { s ->
+        require(!s.licence && body.str("mode") in setOf("manual","suggest"))
+        active(s).call("/accounts/"+safeId(card),"PUT",body)
+        ""
+    }
+    fun attach(card:Json,bank:String)=write { s ->
+        val p=active(s)
+        val id=card.getLong("card_id")
+        val suffix=card.getString("suffix")
+        require(BankParser.known(bank))
+        vault.checkCard(p,id,suffix)
+        val reply=p.call("/accounts/$id/receiver","POST",json("bank_id" to bank,"suffix" to suffix))
+        vault.attach(p,id,suffix,bank,reply).also { RestoreJobs.schedule(ctx) }
+    }
+    fun changeSource(sample:Sample?,remove:String="")=write { s ->
+        val p=active(s)
+        val body=if(sample!=null) Discovery.approved(p.uid,sample)
+            else json("action" to "remove","source_id" to remove)
+        syncSources(vault,p,body)
+        s.child
+    }
+    fun retry() { RestoreJobs.schedule(ctx);refresh() }
+    private fun write(reset:Boolean=false,block:(Screen)->String) {
+        val before=state.value
+        if(writing || before.loading || before.demo)return
+        writing=true
+        task?.cancel()
+        mutable.update{it.copy(loading=true,error=0,saved=false)}
+        task=viewModelScope.launch {
+            try {
+                val child=withContext(Dispatchers.IO){block(before)}
+                Discovery.cancel()
+                writing=false
+                load(if(reset) Screen() else before.copy(child=child),reset=reset,saved=true)
+            } catch(e:Exception) {
+                writing=false
+                if(e is CancellationException)throw e
+                failure(e)
+                if(before.detail.isNotEmpty()) mutable.update{it.copy(payload=Json(),image=null)}
+            }
+        }
+    }
+    private fun failure(e:Exception) {
+        val code=when(e) {
+            is Failure -> e.status
+            is IllegalArgumentException,is java.net.URISyntaxException -> 400
+            is java.io.IOException -> 503
+            else -> 500
+        }
+        mutable.update{it.copy(loading=false,online=false,error=code,license=(e as? Failure)?.license.orEmpty())}
+    }
+    private fun load(next:Screen,reset:Boolean=false,quiet:Boolean=false,saved:Boolean=false) {
+        task?.cancel()
+        val base=next.copy(fa=state.value.fa,dark=state.value.dark,loading=!quiet,error=0,saved=saved,
+            payload=if(quiet)next.payload else Json(),image=if(quiet)next.image else null,imageError=false)
+        mutable.value=base
+        task=viewModelScope.launch {
+            try {
+                if(base.demo) {
+                    mutable.value=preview(base)
+                    return@launch
+                }
+                val data=withContext(Dispatchers.IO){vault.snapshot()}
+                val rows=data.rows("profiles")
+                val id=data.str("active")
+                require(reset || base.id==id)
+                val profiles=rows.map{Profile(it.uid,it.optString("project","dbot"),it.str("host"),
+                    it.optJSONObject("account")?.str("suffix").orEmpty(),it.str("role")=="device",it.str("_parent"))}
+                val p=if(id.isEmpty())null else target(rows,id,base.child)
+                val related=rows.filter{it.uid==id || it.str("_parent")==id}
+                val s=base.copy(profiles=profiles,id=id,queued=related.sumOf{it.rows("_queue").size},
+                    warning=related.any{it.str("_warning").isNotEmpty() || it.str("_sync").isNotEmpty()},
+                    live=p?.optBoolean("live_approval")==true,
+                    page=if(p?.str("role")=="device" && base.page!=Page.SETTINGS)Page.BANK else base.page)
+                mutable.update{current -> s.copy(loading=p!=null && !quiet,fa=current.fa,dark=current.dark)}
+                if(p==null)return@launch
+                if(s.receiver && s.page==Page.BANK) mutable.update{it.copy(payload=p.getJSONObject("account"))}
+                val result=withContext(Dispatchers.IO) {
+                    when {
+                        s.page==Page.SETTINGS -> when {
+                            !s.licence -> p.call("/heartbeat")
+                            !s.receiver -> p.call("/accounts")
+                            p.getJSONObject("account").has("bank_id") -> p.call("/bank-sources")
+                            else -> throw Failure(501)
+                        }
+                        s.receiver -> {
+                            if(p.getJSONObject("account").has("bank_id"))syncSources(vault,p)
+                            else if(!s.licence)p.call("/heartbeat")
+                            vault.get(p.uid).getJSONObject("account")
+                        }
+                        s.page==Page.BANK -> p.call("/accounts")
+                        s.detail.isNotEmpty() -> p.call("/orders/"+safeId(s.detail))
+                        else -> p.call(orderQuery(s))
+                    }
+                }
+                val hasImage=s.detail.isNotEmpty() && result.optBoolean("has_image")
+                val sameReceipt=hasImage && quiet && s.image!=null &&
+                    s.payload.str("approval_snapshot")==result.str("approval_snapshot") &&
+                    s.payload.str("submitted")==result.str("submitted") &&
+                    s.payload.str("amount")==result.str("amount")
+                // Discard any old image before presenting a replacement snapshot.
+                mutable.update{it.copy(payload=result,loading=false,online=true,license="",
+                    image=if(sameReceipt)s.image else null)}
+                if(hasImage && !sameReceipt) {
+                    val bitmap=withContext(Dispatchers.IO) {
+                        runCatching { decode(p.call("/orders/"+safeId(s.detail)+"/image").get("bytes") as ByteArray) }.getOrNull()
+                    }
+                    mutable.update{it.copy(image=bitmap,imageError=bitmap==null)}
+                }
+            } catch(e:Exception) {
+                if(e is CancellationException) throw e
+                failure(e)
+            }
+        }
+    }
+}
+
+private fun preview(s:Screen):Screen {
+    val items=listOf("suggested","confirmed","review","rejected").mapIndexed { i,status ->
+        json("id" to (100+i).toString(),"status" to status,"amount" to (i+1)*125000,"suffix" to "0000","submitted" to "12:0$i")
+    }
+    val data=when {
+        s.detail.isNotEmpty() -> items.first{it.str("id")==s.detail}
+        s.page==Page.BANK -> json("items" to JSONArray().put(json("suffix" to "0000","mode" to "manual")))
+        else -> json("items" to JSONArray(items.filter{(s.filter.isEmpty() || it.str("status")==s.filter) &&
+            (s.search.isEmpty() || it.str("id")==s.search)}),"counts" to json("confirmed" to 1,"review" to 1,"suggested" to 1),
+            "local_hour" to 15,"confirmed_hourly_irt" to JSONArray(List(24){if(it==12)250000 else 0}))
+    }
+    return s.copy(id="demo",profiles=listOf(Profile("demo","dbot","Demo","",false,"")),payload=data,loading=false)
+}

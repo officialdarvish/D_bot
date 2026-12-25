@@ -1,3 +1,11 @@
+# DApp 0.3.2 • Build 34
+
+مسیر اصلی ساخت از این بیلد [native](native/README.md) است. نسخهٔ کامل Kotlin و Compose، رابط قدیمی و دارایی‌های وب را بسته‌بندی نمی‌کند. تا پیش از اثبات برابری عملکرد روی دستگاه و پنل واقعی، سورس قبلی به‌عنوان مرجع مهاجرت باقی می‌ماند. فرمان‌های قدیمی این صفحه مربوط به همان نسخه‌اند.
+
+The Kotlin/Compose application, tests, build and owner-only signing instructions are in [native](native/README.md). The earlier implementation below is retained for migration review and is outside the native source sets.
+
+---
+
 # DApp | مدیریت رسید D BOT
 
 ## بیلد ۳۱، راه‌اندازی نسخهٔ کامل DApp 0.3.2

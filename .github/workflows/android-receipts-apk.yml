@@ -1,24 +1,20 @@
-name: Build universal receipt APK (unsigned)
-
+name: DApp native universal APK (unsigned)
 on:
   workflow_dispatch:
   push:
     branches: [main]
     paths:
-      - "android/receipts/**"
+      - "android/receipts/native/**"
       - ".github/workflows/android-receipts-apk.yml"
-
 permissions:
   contents: read
-
-concurrency:
-  group: receipts-android-apk-${{ github.ref }}
-  cancel-in-progress: false
-
 jobs:
-  unsigned-apk:
+  native:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: android/receipts/native
     steps:
       - uses: actions/checkout@v4
         with:
@@ -26,50 +22,23 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "21"
-      - name: Fetch and verify official Android SDK and build tools from pinned AOSP
+          java-version: "17"
+      - uses: gradle/actions/wrapper-validation@v4
+      - name: Test and assemble the single universal variant
         run: |
-          bash android/receipts/fetch-aosp-build-tools.sh "$RUNNER_TEMP/receipt-aosp35"
-      - name: Fetch and verify pinned Maven dependencies
-        run: |
-          mkdir -p "$RUNNER_TEMP/receipt-deps"
-          cd "$RUNNER_TEMP/receipt-deps"
-          curl --fail --location --retry 3 -o ecj.jar https://repo.maven.apache.org/maven2/org/eclipse/jdt/ecj/3.38.0/ecj-3.38.0.jar
-          curl --fail --location --retry 3 -o json.jar https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar
-          printf '%s  %s\n' 97c566b120009c203a2fc8b291f4a9adbc171cf1ccb70f06f6b4e1828c00ce8e ecj.jar | sha256sum -c
-          printf '%s  %s\n' 3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed json.jar | sha256sum -c
-      - name: Test native-library guard and notification parser
-        run: |
-          python3 -m unittest discover -s android/receipts/tests -p "test_universal_apk.py"
-          mkdir -p "$RUNNER_TEMP/receipt-parser"
-          javac -encoding UTF-8 -cp "$RUNNER_TEMP/receipt-deps/json.jar" -d "$RUNNER_TEMP/receipt-parser" \
-            android/receipts/src/main/java/ir/dbot/receipts/{NotificationParser,BankParser}.java android/receipts/tests/ParserTest.java
-          java -ea -cp "$RUNNER_TEMP/receipt-parser:$RUNNER_TEMP/receipt-deps/json.jar" ir.dbot.receipts.ParserTest
-      - name: Build and verify universal unsigned APK
-        run: |
-          sdk_root="$RUNNER_TEMP/receipt-aosp35"
-          export ANDROID_PLATFORM_JAR="$sdk_root/35/public/android.jar"
-          export ANDROID_BUILD_TOOLS="$sdk_root/tools/linux/bin"
-          export ECJ_JAR="$RUNNER_TEMP/receipt-deps/ecj.jar"
-          mkdir -p "$RUNNER_TEMP/receipt-apk"
-          apk="$RUNNER_TEMP/receipt-apk/D-Bot-Receipts-0.3.2-universal-unsigned.apk"
-          bash android/receipts/build-apk.sh unsigned "$apk"
-          bash android/receipts/build-apk.sh unsigned-notifications "$RUNNER_TEMP/notifications-unsigned.apk"
-          bash android/receipts/build-apk.sh unsigned-review "$RUNNER_TEMP/review-unsigned.apk"
-          "$ANDROID_BUILD_TOOLS/aapt" dump badging "$apk" > "$RUNNER_TEMP/receipt-apk/manifest.txt"
-          "$ANDROID_BUILD_TOOLS/zipalign" -c -p 4 "$apk"
-          # This workflow must never deliver a signed official release.
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          ./gradlew --no-daemon testReleaseUnitTest assembleRelease
+          export ANDROID_BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0"
+          apk=build/outputs/apk/release/DApp-release-unsigned.apk
+          python3 verify-apk.py "$apk"
           if "$ANDROID_BUILD_TOOLS/apksigner" verify "$apk"; then
-            echo "Unexpected signed artifact" >&2
+            echo "Signing is restricted to the owner build host"
             exit 1
           fi
-          cd "$RUNNER_TEMP/receipt-apk"
-          sha256sum "$(basename "$apk")" > SHA256SUMS.txt
-          printf '%s\n' "Unsigned artifact: not installable until the owner signs it with the existing official key." \
-            "Built from commit ${GITHUB_SHA}" > README.txt
+          sha256sum "$apk"
       - uses: actions/upload-artifact@v4
         with:
-          name: D-Bot-Receipts-0.3.2-universal-unsigned
-          path: ${{ runner.temp }}/receipt-apk/
+          name: DApp-universal-unsigned
+          path: android/receipts/native/build/outputs/apk/release/*-unsigned.apk
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 7

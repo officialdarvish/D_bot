@@ -1,0 +1,134 @@
+package ir.dbot.receipts
+
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.SystemClock
+import android.provider.Telephony
+import java.time.ZoneId
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+internal const val DIRECT="android.telephony.sms"
+
+@Suppress("DEPRECATION")
+internal fun Context.certificate(pkg:String):String {
+    if(pkg==DIRECT) return ""
+    return runCatching {
+        val signatures=if(Build.VERSION.SDK_INT>=28)
+            packageManager.getPackageInfo(pkg,PackageManager.GET_SIGNING_CERTIFICATES).signingInfo?.apkContentsSigners
+        else packageManager.getPackageInfo(pkg,PackageManager.GET_SIGNATURES).signatures
+        signatures?.singleOrNull()?.toByteArray()?.digest().orEmpty()
+    }.getOrDefault("")
+}
+
+internal data class Sample(val id:String,val kind:String,val pkg:String,val title:String,
+    val cert:String,val reported:Boolean,val amount:Long?,val time:String,val complete:Boolean)
+
+internal object Discovery {
+    private var profile=""
+    private var kind=""
+    private var started=0L
+    private var end=0L
+    private val current=MutableStateFlow<Sample?>(null)
+    val sample=current.asStateFlow()
+    @Volatile var visible=false
+    @Synchronized fun cancel() { profile="";end=0;current.value=null }
+    @Synchronized fun begin(id:String,type:String) {
+        require(visible && id.isNotEmpty() && type in listOf("direct_sms","bank_sms","bank_notification"))
+        cancel()
+        profile=id
+        kind=type
+        started=System.currentTimeMillis()
+        end=SystemClock.elapsedRealtime()+300000
+    }
+    @Synchronized fun waiting(id:String):Boolean =
+        visible && id.isNotEmpty() && profile==id && SystemClock.elapsedRealtime()<end
+    @Synchronized fun accepts(id:String,pkg:String,sms:String?):Boolean {
+        if(!waiting(id) || current.value!=null) return false
+        return when(kind) {
+            "direct_sms" -> pkg==DIRECT
+            "bank_sms" -> pkg==sms
+            else -> pkg!=DIRECT && pkg!=sms
+        }
+    }
+    @Synchronized fun observe(p:Json,pkg:String,title:String,body:String,posted:Long,cert:String,sms:String?) {
+        if(posted<started || !accepts(p.uid,pkg,sms)) return
+        val a=p.getJSONObject("account")
+        if(!title.matches(Regex("[+\\p{L}\\p{N}_ .()‌-]{1,64}")) || title.trim()!=title || title.none{it.isLetterOrDigit()} ||
+            Regex("رمز|ورود|تایید|تأیید|otp|password|https?|تومان|ریال|مبلغ|مانده|balance|passcode|verification|\\p{N}{13}",RegexOption.IGNORE_CASE).containsMatchIn(title)
+            || !BankParser.candidate(a.str("bank_id"),body)) return
+        val parsed=NotificationParser.parse(pkg,body,a.getString("suffix"),ZoneId.of(p.getString("timezone")))
+        val hint=BankParser.senderHint(title)
+        val reported=listOf("candidates" to hint,"candidate_packages" to pkg).any { (key,value) ->
+            a.optJSONArray(key)?.let { list -> (0 until list.length()).any{list.optString(it)==value} }==true
+        }
+        current.value=Sample(uuid(),if(pkg==DIRECT) "bank_sms" else kind,pkg,title,cert,reported,
+            parsed?.getLong("amount_irt"),parsed?.str("transaction_at").orEmpty(),parsed?.has("reference")==true)
+    }
+    @Synchronized fun approved(id:String,s:Sample):Json {
+        if(!waiting(id) || s!=current.value) throw Failure(409)
+        return json("action" to "add","confirmed" to true,"sample_complete" to s.complete,
+            "source_kind" to s.kind,"app_package" to s.pkg,"notification_title" to s.title,"signing_cert" to s.cert)
+    }
+}
+
+internal fun syncSources(vault:Vault,p:Json,change:Json?=null) {
+    val account=p.getJSONObject("account")
+    require(p.str("role")=="device" && BankParser.known(account.str("bank_id")))
+    change?.put("bank_id",account.getString("bank_id"))?.put("registry_version",account.getInt("registry_version"))
+    val reply=p.call("/bank-sources",if(change==null)"GET" else "POST",change)
+    if(reply.str("bank_id")!=account.str("bank_id") || reply.getInt("registry_version")!=1) throw Failure(409)
+    vault.sources(p,reply.getJSONArray("sources"))
+    if(change!=null) Discovery.cancel()
+}
+
+internal object Routing {
+    fun source(p:Json,pkg:String,title:String,cert:String,sms:String?,now:Long):String? {
+        if(p.str("role")!="device") return null
+        val a=p.optJSONObject("account") ?: return null
+        if(!a.has("bank_id")) {
+            if(pkg==DIRECT) return null
+            val bank=pkg==a.str("package") && title==a.str("title")
+            val text=pkg==a.str("sms_package") && title==a.str("sms_title")
+            if(bank==text)return null
+            return if(text)"bank_sms" else a.optString("source_kind","bank_notification").takeIf{it in listOf("bank_sms","bank_notification")}
+        }
+        val row=a.rows("sources").singleOrNull {
+            it.str("app_package")==pkg && it.str("notification_title")==title &&
+            it.str("bank_id")==a.str("bank_id") && it.optInt("registry_version")==1 &&
+            it.str("approval_status")=="manual_only" && it.optLong("valid_until")>now &&
+            it.has("signing_cert") && it.str("signing_cert")==cert
+        } ?: return null
+        val kind=row.str("source_kind")
+        return kind.takeIf { it==if(pkg==DIRECT || pkg==sms) "bank_sms" else "bank_notification" }
+    }
+
+    /** Fetch body lazily only for an exact registered source or an explicit local sample. */
+    fun receive(ctx:Context,pkg:String,title:String,posted:Long,body:()->String?) {
+        if(title.isEmpty() || title.length>100 || pkg==ctx.packageName) return
+        val vault=Vault(ctx)
+        val sms=if(pkg==DIRECT) null else Telephony.Sms.getDefaultSmsPackage(ctx)
+        val cert=ctx.certificate(pkg)
+        val now=System.currentTimeMillis()/1000
+        val text by lazy { body()?.takeIf{it.length<=2000} }
+        var selected:Pair<Json,Json>?=null
+        for(p in vault.profiles().filter{it.str("role")=="device"}) {
+            val a=p.getJSONObject("account")
+            if(a.has("bank_id") && Discovery.waiting(p.uid)) {
+                if(Discovery.accepts(p.uid,pkg,sms)) Discovery.observe(p,pkg,title,text?:return,posted,cert,sms)
+                continue
+            }
+            val kind=source(p,pkg,title,cert,sms,now) ?: continue
+            val zone=ZoneId.of(p.getString("timezone"))
+            val event=if(a.has("bank_id")) BankParser.event(a.str("bank_id"),pkg,text?:return,a.getString("suffix"),zone)
+                else NotificationParser.parse(pkg,text?:return,a.getString("suffix"),zone)
+            if(event==null) continue
+            if(selected!=null) return
+            if(a.has("bank_id")) event.put("signing_cert",cert)
+            if(p.has("project") || a.has("bank_id")) event.put("source_kind",kind).put("source_title",title)
+            selected=p to event
+        }
+        selected?.let { (p,event) -> if(vault.append(p,event)) UploadJob.send(ctx,p.uid) }
+    }
+}
