@@ -15,7 +15,7 @@ PyJWT==2.15.1
 orjson==3.10.12
 
 qrcode[pil]==8.0
-Pillow==11.0.0
+Pillow==13.0.0
 
 reportlab==4.2.5
 
