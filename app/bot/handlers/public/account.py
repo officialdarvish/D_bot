@@ -245,6 +245,9 @@ async def wallet_topup_approve(callback: CallbackQuery):
             await mark_message_status(callback,status)
             await callback.answer(status, show_alert=False)
             return
+        if not order.receipt_file_id:
+            await callback.answer('رسید این سفارش در دسترس نیست. شارژ انجام نشد.', show_alert=True)
+            return
         from app.receipts.matching import reserve_manual_reference
         if not await reserve_manual_reference(session,order):
             await callback.answer('شناسهٔ پیگیری قبلاً مصرف شده است.',show_alert=True)

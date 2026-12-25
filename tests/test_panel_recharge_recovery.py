@@ -80,7 +80,7 @@ def test_approval_enqueues_same_transaction_and_duplicate_approval_stays_idempot
  for n in ['notify_paid_order','mark_message_status','send_home','ui_callback_message']:monkeypatch.setattr(account,n,AsyncMock())
  async def run():
   async with sessions() as s:
-   s.add(Order(id=901,user_id=1,status='waiting_receipt',amount_irt=100000,payment_method='wallet_topup:all',pricing_meta={'miniapp_source':True,'panel_order_id':1}));await s.commit()
+   s.add(Order(id=901,user_id=1,receipt_file_id='stored-receipt',status='waiting_receipt',amount_irt=100000,payment_method='wallet_topup:all',pricing_meta={'miniapp_source':True,'panel_order_id':1}));await s.commit()
   _,cb,_=native_event(real,SimpleNamespace(telegram_id=99,full_name='Admin',username='owner'),data='wallet_topup:approve:901')
   await account.wallet_topup_approve(cb);await account.wallet_topup_approve(cb)
   async with sessions() as s:
@@ -89,3 +89,33 @@ def test_approval_enqueues_same_transaction_and_duplicate_approval_stays_idempot
   messages=[m for m in calls if getattr(m,'chat_id',None)==11 and 'کیف پول پنل نمایندگی شما شارژ شد' in str(getattr(m,'text',''))]
   assert len(messages)==1
  asyncio.run(run())
+
+def test_missing_wallet_receipt_never_reserves_or_credits(native, monkeypatch):
+    _, sessions, *_ = native
+    seed(sessions)
+    from app.bot.handlers.public import account
+    from app.receipts import matching
+    monkeypatch.setattr(account, 'SessionLocal', sessions)
+    reserve = AsyncMock(return_value=True)
+    monkeypatch.setattr(matching, 'reserve_manual_reference', reserve)
+
+    async def run():
+        async with sessions() as session:
+            before = (await session.get(User, 1)).wallet_balance
+            session.add(Order(id=902, user_id=1, status='waiting_receipt',
+                              amount_irt=100000, payment_method='wallet_topup:all',
+                              pricing_meta={'miniapp_source': True, 'panel_order_id': 1}))
+            await session.commit()
+        callback = SimpleNamespace(data='wallet_topup:approve:902',
+                                   from_user=SimpleNamespace(id=99), answer=AsyncMock())
+        await account.wallet_topup_approve(callback)
+        callback.answer.assert_awaited_once()
+        assert callback.answer.await_args.kwargs['show_alert'] is True
+        reserve.assert_not_awaited()
+        async with sessions() as session:
+            assert (await session.get(Order, 902)).status == 'waiting_receipt'
+            assert (await session.get(User, 1)).wallet_balance == before
+            assert await session.scalar(select(func.count(MiniAppOperation.id)).where(
+                MiniAppOperation.kind == 'panel_recharge_notice')) == 0
+
+    asyncio.run(run())
