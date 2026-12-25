@@ -8,6 +8,8 @@ const {JSDOM} = require('jsdom');
 const dom = new JSDOM('<div id="root"></div>', {url:'https://panel.test/admin/licence'});
 global.window = dom.window;
 global.document = dom.window.document;
+// ReactDOM reads navigator.userAgent before rendering. Node 20 has no global navigator.
+if (typeof global.navigator === 'undefined') global.navigator = dom.window.navigator;
 global.IS_REACT_ACT_ENVIRONMENT = true;
 const React = require('react');
 const {act} = React;
