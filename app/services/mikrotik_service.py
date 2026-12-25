@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import os
 import glob
-import random
+import secrets
 import re
 import string
 from datetime import date, datetime, timedelta
@@ -397,7 +397,7 @@ class MikroTikService:
 
     def generate_password(self, length: int = 12) -> str:
         alphabet = string.ascii_letters + string.digits
-        return ''.join(random.choice(alphabet) for _ in range(length))
+        return ''.join(secrets.choice(alphabet) for _ in range(length))
 
     async def create_user_on_plan(self, server: Server, plan: Plan, username: str, password: str | None = None) -> dict[str, Any]:
         router = self._router(server)
