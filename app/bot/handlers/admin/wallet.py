@@ -101,13 +101,14 @@ async def wallet_amount(message: Message, state: FSMContext):
             await ui_message(message, '❌ کاربر پیدا نشد.', reply_markup=back_admin_inline())
             await state.clear()
             return
-        before = int(user.wallet_balance or 0)
         if mode == 'add':
             await WalletService().add_balance(session, user, amount, 'admin wallet credit')
             action_text = 'افزایش'
         else:
             ok = await WalletService().charge(session, user, amount, 'admin wallet debit')
             if not ok:
+                before = int(user.wallet_balance or 0)
+                await session.rollback()  # Release the wallet lock before Telegram I/O.
                 await ui_message(
                     message,
                     f'❌ موجودی کاربر کافی نیست.\n\nموجودی فعلی: {before:,} تومان\nمبلغ درخواستی: {amount:,} تومان',
@@ -116,6 +117,7 @@ async def wallet_amount(message: Message, state: FSMContext):
                 return
             action_text = 'کاهش'
         after = int(user.wallet_balance or 0)
+        before = after - amount if mode == 'add' else after + amount
     await state.clear()
     await ui_message(
         message,
