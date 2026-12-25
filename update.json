@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "version": "1.5.0",
-  "build": 34,
+  "build": 35,
   "channel": "main",
   "notes": {
-    "fa": "اپ DApp با رابط بومی Kotlin و Compose، نگهداری اتصال و صف رمزگذاری‌شده و مدیریت منابع بانکی. نصب اپ جداگانه است.",
-    "en": "Native Kotlin and Compose DApp with profile and encrypted queue compatibility. The Android app is installed separately."
+    "fa": "لغو رد رسید و بازگشت به بررسی سفارش، تأیید نهایی رد خرید پنل و اصلاحات امنیتی. پیش از ارتقا، مجوز نوشتن کاربر 10001 روی فضای ذخیره‌سازی قبلی را بررسی کنید.",
+    "en": "Cancel receipt rejection or return to review, confirm panel order rejection, and apply security fixes. Check existing volume permissions for UID 10001 before upgrading."
   }
 }

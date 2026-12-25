@@ -89,7 +89,8 @@ jobs:
     if: >-
       github.repository == 'officialdarvish/D_bot' &&
       github.event_name != 'pull_request' && github.ref == 'refs/heads/main' &&
-      needs.validate.outputs.tag != 'v1.5.0-build.34'
+      needs.validate.outputs.tag != 'v1.5.0-build.34' &&
+      needs.validate.outputs.tag != 'v1.5.0-build.35'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
