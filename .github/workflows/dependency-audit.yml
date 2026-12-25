@@ -1,0 +1,58 @@
+name: Dependency audit
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '17 4 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-test.txt
+      - name: Install pip-audit
+        run: python -m pip install pip-audit==2.10.1
+      - name: Audit runtime and test dependencies
+        id: audit
+        run: |
+          status=0
+          python -m pip_audit --strict -r requirements.txt -r requirements-test.txt \
+            --format json --aliases on --desc off -o "$RUNNER_TEMP/pip-audit.json" || status=$?
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+      - name: Check advisory severity and scanner status
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AUDIT_STATUS: ${{ steps.audit.outputs.status }}
+        run: python scripts/check_pip_audit.py "$RUNNER_TEMP/pip-audit.json" "$AUDIT_STATUS"
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --include=dev --ignore-scripts --no-audit --no-fund
+      - run: npm audit --audit-level=high
