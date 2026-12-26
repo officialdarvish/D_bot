@@ -1326,3 +1326,47 @@ def test_receipt_destination_and_negative_status():
     assert not item.for_card('1111111111114821').reference
     for extra in ['OTP','pending','rejected','برداشت','رمز پویا','برگشت خورد','ناموفق']:
         assert not extract_receipt(text+'\n'+extra,'Asia/Tehran').reference
+
+
+async def test_pair_preview_and_lost_response_are_scoped_and_single_issue(lab,monkeypatch):
+    client,sessions = lab
+    code = 'x'*32
+    async with sessions.begin() as s:
+        s.add(ReceiptPairing(digest=routes.access_digest(code,'test'), role='device',card_id=1,
+                             expires_at=PAID+timedelta(days=1)))
+
+    async def signed(key='a'*64, check=False):
+        req=client.build_request('POST','/pair',json={'code':code},headers=auth(code))
+        with monkeypatch.context() as mp:
+            mp.setattr(settings,'RECEIPTS_ENABLED',True)
+            await sign_live_request(req)
+        del req.headers['authorization']
+        req.headers['X-DBot-Pair-Request']=key
+        if check:
+            req.headers['X-DBot-Pair-Check']='1'
+        return req
+
+    preview = await client.send(await signed(check=True))
+    assert preview.status_code==200 and preview.json()['preview']
+    assert 'token' not in preview.json() and preview.json()['account']['suffix']=='4821'
+    async with sessions.begin() as s:
+        link=await s.get(ReceiptPairing,routes.access_digest(code,'test'))
+        assert link.used_at is None
+        before=await s.scalar(select(func.count()).select_from(ReceiptCredential))
+
+    req=await signed()
+    first=await client.send(req)
+    assert first.status_code==200
+    assert (await client.send(req)).status_code==401
+    assert (await client.send(await signed('b'*64))).status_code==401
+    second=await client.send(await signed(check=True))
+    assert second.status_code==200 and second.json()['token']==first.json()['token']
+    now=routes.now_utc()
+    with monkeypatch.context() as mp:
+        mp.setattr(routes,'now_utc',lambda:now+timedelta(minutes=2))
+        assert (await client.send(await signed())).status_code==401
+    async with sessions.begin() as s:
+        assert await s.scalar(select(func.count()).select_from(ReceiptCredential))==before+1
+        cred=await s.scalar(select(ReceiptCredential).order_by(ReceiptCredential.id.desc()).limit(1))
+        cred.revoked=True
+    assert (await client.send(await signed())).status_code==401

@@ -1,4 +1,5 @@
 """Payment and provisioning boundaries. Never repeat an uncertain external mutation."""
+import logging
 from datetime import datetime, timedelta
 from hashlib import sha256
 
@@ -22,14 +23,26 @@ def needs_review(order):
                 or meta.get('sanaei_node_review'))
 
 
+from typing import NamedTuple
+
+
+class PartialDelivery(NamedTuple):
+    message: object
+
+
 def delivery_evidence(message):
+    partial = isinstance(message, PartialDelivery)
+    if partial:
+        message = message.message
     mid = getattr(message, 'message_id', None)
-    if message is False:
+    if type(mid) is not int or mid <= 0:
         raise RuntimeError('Service delivery requires a working subscription link')
     fields = {'buyer_delivery_done': True, 'delivery_pending': False,
               'delivered_at': datetime.utcnow().isoformat()}
-    if isinstance(mid, int) and mid > 0:
-        fields['delivery_message_id'] = mid
+    fields['attachment_pending'] = partial
+    if partial:
+        fields.update(buyer_delivery_done=False, delivery_pending=True, delivered_at=None)
+    fields['delivery_message_id'] = mid
     return fields
 
 
@@ -87,7 +100,8 @@ async def recover_orders(bot, factory=None):
     factory = factory or SessionLocal
     now = datetime.utcnow()
     meta = Order.pricing_meta
-    owner = next(iter(settings.admin_ids), None)
+    recipients = list(dict.fromkeys(settings.admin_ids))
+    owner = next(iter(recipients), None)
     async with factory() as s:
         todo = list(await s.scalars(select(Order.id).where(
             Order.status == 'processing', meta['work_stage'].as_string() == 'queued',
@@ -103,7 +117,7 @@ async def recover_orders(bot, factory=None):
             Order.created_at < now - timedelta(minutes=20)
         ).order_by(Order.id).limit(100)))
         notices = list(await s.scalars(select(Order.id).where(
-            Order.status == 'waiting_receipt', meta['review_notice_due'].as_string() <= now.isoformat()
+            Order.status.in_(('waiting_receipt','failed','paid')), meta['review_notice_due'].as_string() <= now.isoformat()
         ).order_by(meta['review_notice_due'].as_string()).limit(10)))
         commissions = list(await s.scalars(select(Order.id).where(
             Order.status == 'paid', meta['commission_pending'].as_boolean().is_(True),
@@ -121,103 +135,140 @@ async def recover_orders(bot, factory=None):
             else:
                 panel.status = 'review_required'
     for oid in stale:
-        async with factory.begin() as s:
-            order = await s.get(Order, oid, with_for_update=True)
-            if not order or order.status != 'processing':
-                continue
-            data = order.pricing_meta or {}
-            if data.get('work_stage') not in ('invoking', None):
-                continue
-            job = await s.get(ReceiptApproval, oid) if settings.receipts_enabled else None
-            if job and job.state == 'queued':
-                continue
-            try:
-                started = datetime.fromisoformat(data.get('work_at') or data.get('receipt_processing_started_at')
-                                                 or data.get('miniapp_processing_at') or '')
-            except (TypeError, ValueError):
-                started = order.created_at
-            if started > now - timedelta(minutes=20):
-                continue
-            if order.payment_method.startswith('wallet_topup:') and job and job.state == 'attention':
-                order.status = 'waiting_receipt'
-                job.state = 'cancelled'
-                continue
-            order.status = 'failed'
-            order.pricing_meta = {**data, 'work_stage': 'review', 'work_at': now.isoformat(),
-                                  'receipt_last_failure': {'reason': 'پردازش متوقف شده است. ابتدا نتیجه را در پنل بررسی کنید.'}}
-    for oid in notices:
-        if not owner:
-            break
-        async with factory.begin() as s:
-            order = await s.get(Order, oid, with_for_update=True)
-            if not order or order.status != 'waiting_receipt':
-                continue
-            data = order.pricing_meta or {}
-            if data.get('review_notice_due','~') > now.isoformat():
-                continue
-            order.pricing_meta = {**data, 'review_notice_due': (now + timedelta(minutes=10)).isoformat()}
         try:
-            await bot.send_message(owner, f'⚠️ رسید #{oid} در صندوق منتظر بررسی است.',
-                                   reply_markup=keyboard('waiting_receipt',oid))
-        except Exception:
-            continue
-        async with factory.begin() as s:
-            order = await s.get(Order, oid, with_for_update=True)
-            if order:
-                order.pricing_meta = {k:v for k,v in order.pricing_meta.items() if k != 'review_notice_due'}
+            async with factory.begin() as s:
+                order = await s.get(Order, oid, with_for_update=True)
+                if not order or order.status != 'processing':
+                    continue
+                data = order.pricing_meta or {}
+                if data.get('work_stage') not in ('invoking', None):
+                    continue
+                job = await s.get(ReceiptApproval, oid) if settings.receipts_enabled else None
+                if job and job.state == 'queued':
+                    continue
+                try:
+                    started = datetime.fromisoformat(data.get('work_at') or data.get('receipt_processing_started_at')
+                                                     or data.get('miniapp_processing_at') or '')
+                except (TypeError, ValueError):
+                    started = order.created_at
+                if started > now - timedelta(minutes=20):
+                    continue
+                if order.payment_method.startswith('wallet_topup:') and job and job.state == 'attention':
+                    order.status = 'waiting_receipt'
+                    job.state = 'cancelled'
+                    continue
+                order.status = 'failed'
+                order.pricing_meta = {**data, 'work_stage': 'review', 'work_at': now.isoformat(), 'review_notice_due': now.isoformat(),
+                                      'receipt_last_failure': {'reason': 'پردازش متوقف شده است. ابتدا نتیجه را در پنل بررسی کنید.'}}
+            notices.append(oid)
+        except Exception as exc:
+            logging.getLogger(__name__).error('Recovery item failed order=%d type=%s', oid, type(exc).__name__)
+    for oid in dict.fromkeys(notices):
+        try:
+            if not owner:
+                break
+            async with factory.begin() as s:
+                order = await s.get(Order, oid, with_for_update=True)
+                if not order or order.status not in ('waiting_receipt','failed','paid'):
+                    continue
+                status = order.status
+                data = order.pricing_meta or {}
+                if status == 'paid' and not data.get('commission_review'):
+                    continue
+                if data.get('review_notice_due','~') > now.isoformat():
+                    continue
+                order.pricing_meta = {**data, 'review_notice_due': (now + timedelta(minutes=10)).isoformat()}
+            reason = {'failed':'پردازش متوقف شده است. ابتدا نتیجه را در پنل بررسی کنید.',
+                      'paid':'پورسانت معلق است. خریدار و سرور را بررسی کنید.',
+                      'waiting_receipt':'در صندوق منتظر بررسی است.'}[status]
+            for recipient in recipients:
+                try:
+                    await bot.send_message(recipient, f'⚠️ رسید #{oid} {reason}',
+                                           reply_markup=keyboard('waiting_receipt' if status=='paid' else status,oid))
+                    break
+                except Exception:
+                    continue
+            else:
+                continue
+            async with factory.begin() as s:
+                order = await s.get(Order, oid, with_for_update=True)
+                if order:
+                    order.pricing_meta = {k:v for k,v in order.pricing_meta.items() if k != 'review_notice_due'}
+        except Exception as exc:
+            logging.getLogger(__name__).error('Recovery item failed order=%d type=%s', oid, type(exc).__name__)
     for oid in todo:
-        async with factory() as s:
-            order = await s.get(Order, oid)
-            if not order or order.status != 'processing' or order.pricing_meta.get('work_stage') != 'queued':
-                continue
-            data = order.pricing_meta
-        await process_approved_order_background(oid, bot, data.get('work_actor') or owner,
-                                                data.get('receipt_chat'), data.get('receipt_message'))
+        try:
+            async with factory() as s:
+                order = await s.get(Order, oid)
+                if not order or order.status != 'processing' or order.pricing_meta.get('work_stage') != 'queued':
+                    continue
+                data = order.pricing_meta
+            await process_approved_order_background(oid, bot, data.get('work_actor') or owner,
+                                                    data.get('receipt_chat'), data.get('receipt_message'))
+        except Exception as exc:
+            logging.getLogger(__name__).error('Recovery item failed order=%d type=%s', oid, type(exc).__name__)
     for oid in commissions:
-        async with factory.begin() as s:
-            order = await s.get(Order, oid, with_for_update=True)
-            if (not order or order.status != 'paid' or not order.pricing_meta.get('commission_pending')
-                    or order.pricing_meta.get('commission_due', '') > now.isoformat()):
-                continue
-            order.pricing_meta = {**order.pricing_meta, 'commission_due': (now + timedelta(minutes=5)).isoformat()}
-        async with factory() as s:
-            order = await s.get(Order, oid, with_for_update=True)
-            if not order or order.status != 'paid' or not order.pricing_meta.get('commission_pending'):
-                continue
-            buyer = await s.get(User, order.user_id)
-            svc = await s.get(ClientService, order.service_id) if order.service_id else None
-            server = await s.get(Server, svc.server_id) if svc else None
-            if not buyer or not server:
-                continue
-            await apply_purchase_commission(s, buyer, order.amount_irt, bot, server.server_type, order_id=order.id)
-            order.pricing_meta = {**order.pricing_meta, 'commission_pending': False}
-            await s.commit()
-            await notify_commissions(s, bot)
+        try:
+            async with factory.begin() as s:
+                order = await s.get(Order, oid, with_for_update=True)
+                if (not order or order.status != 'paid' or not order.pricing_meta.get('commission_pending')
+                        or order.pricing_meta.get('commission_due', '') > now.isoformat()):
+                    continue
+                order.pricing_meta = {**order.pricing_meta, 'commission_due': (now + timedelta(minutes=5)).isoformat()}
+            async with factory() as s:
+                order = await s.get(Order, oid, with_for_update=True)
+                if not order or order.status != 'paid' or not order.pricing_meta.get('commission_pending'):
+                    continue
+                buyer = await s.get(User, order.user_id)
+                svc = await s.get(ClientService, order.service_id) if order.service_id else None
+                server = await s.get(Server, svc.server_id) if svc else None
+                if not buyer or not server:
+                    attempts = int(order.pricing_meta.get('commission_attempts',0)) + 1
+                    details = {**order.pricing_meta, 'commission_attempts':attempts,
+                               'commission_reason':'missing_buyer' if not buyer else 'missing_server'}
+                    if attempts >= 3:
+                        if not details.get('commission_review'):
+                            details['review_notice_due'] = now.isoformat()
+                        details.update(commission_review=True,commission_due=(now+timedelta(days=1)).isoformat())
+                    order.pricing_meta = details
+                    await s.commit()
+                    continue
+                await apply_purchase_commission(s, buyer, order.amount_irt, bot, server.server_type, order_id=order.id)
+                order.pricing_meta = {**order.pricing_meta, 'commission_pending': False, 'commission_review': False, 'commission_reason': None}
+                await s.commit()
+                await notify_commissions(s, bot)
+        except Exception as exc:
+            logging.getLogger(__name__).error('Recovery item failed order=%d type=%s', oid, type(exc).__name__)
 
 
-async def resend_existing(factory, bot, oid, actor):
+async def resend_existing(factory, bot, oid, actor, *, reasons=None):
     """Only deliver a committed, currently owned service. Never provision or charge."""
     from app.core.config import settings
     from app.database.models import User, ClientService, Plan, Server
     from app.bot.handlers.public.buy import send_service_card
-    if actor not in settings.admin_ids:
+    def denied(reason):
+        if reasons is not None:
+            reasons.append(reason)
         return False
+
+    if actor not in settings.admin_ids:
+        return denied('دسترسی ندارید.')
     async with factory() as s:
         order = await s.get(Order, oid, with_for_update=True)
         if not order or order.status != 'paid' or not order.service_id:
-            return False
+            return denied('سفارش پرداخت‌شده با سرویس معتبر پیدا نشد.')
         data = order.pricing_meta or {}
         if data.get('delivery_at','') > (datetime.utcnow()-timedelta(seconds=60)).isoformat():
-            return False
+            return denied('ارسال قبلی هنوز در مهلت یک دقیقه‌ای است. کمی بعد دوباره بررسی کنید.')
         svc = await s.get(ClientService, order.service_id, with_for_update=True)
         buyer = await s.get(User, order.user_id)
         if (not svc or not buyer or buyer.is_blocked or svc.user_id != buyer.id or not svc.is_active
                 or svc.disabled_at or (svc.expires_at and svc.expires_at <= datetime.utcnow())):
-            return False
+            return denied('مالکیت، وضعیت خریدار یا اعتبار سرویس تغییر کرده است.')
         plan = await s.get(Plan, svc.plan_id) if svc.plan_id else None
         server = await s.get(Server, svc.server_id)
         if not plan or not server or not server.is_active or svc.reseller_id:
-            return False
+            return denied('پلن، سرور یا نوع حساب برای این ارسال مجاز نیست.')
         meta = server.meta or {}
         order.pricing_meta = {**data, 'delivery_at': datetime.utcnow().isoformat(), 'resend_by': actor}
         await s.commit()
@@ -228,22 +279,30 @@ async def resend_existing(factory, bot, oid, actor):
         if (not current or current.user_id != buyer.id or not current.is_active or current.disabled_at
                 or current.plan_id != plan.id or current.server_id != server.id
                 or (current.expires_at and current.expires_at <= datetime.utcnow())):
-            return False
+            return denied('سرویس در حین آماده‌سازی تغییر کرد. سفارش را بازخوانی کنید.')
         if server.server_type != 'xui' and not (current.xui_uuid if server.server_type == 'mikrotik' else current.sub_link):
-            return False
+            return denied('اطلاعات اتصال سرویس کامل نیست.')
         await s.commit()
         import asyncio
-        message = await asyncio.wait_for(send_service_card(
-            bot, int(buyer.telegram_id), current.client_username or current.xui_email, plan.title,
-            plan.volume_gb, plan.duration_days, current.sub_link, is_test=False, allow_happ=True,
-            service_id=current.id, server_type=server.server_type,
-            password=current.xui_uuid if server.server_type == 'mikrotik' else None,
-            l2tp_server=meta.get('l2tp_server'), l2tp_ipsec_secret=meta.get('l2tp_ipsec_secret')), 30)
+        if data.get('attachment_pending'):
+            from app.bot.profile_delivery import send_openvpn_profile_document
+            message = await asyncio.wait_for(send_openvpn_profile_document(bot, int(buyer.telegram_id), current.id),30)
+            if not message:
+                return denied('پروفایل قبلی در دسترس نیست. تنظیمات فایل را بررسی کنید.')
+        else:
+            message = await asyncio.wait_for(send_service_card(
+                bot, int(buyer.telegram_id), current.client_username or current.xui_email, plan.title,
+                plan.volume_gb, plan.duration_days, current.sub_link, is_test=False, allow_happ=True,
+                service_id=current.id, server_type=server.server_type,
+                password=current.xui_uuid if server.server_type == 'mikrotik' else None,
+                l2tp_server=meta.get('l2tp_server'), l2tp_ipsec_secret=meta.get('l2tp_ipsec_secret')), 30)
     async with factory.begin() as s:
         order = await s.get(Order, oid, with_for_update=True)
         if not order or order.status != 'paid' or order.service_id != svc.id:
-            return False
+            return denied('وضعیت سفارش تغییر کرد. نتیجه را پیش از تلاش مجدد بررسی کنید.')
         order.pricing_meta = {**order.pricing_meta, **delivery_evidence(message)}
+    if isinstance(message, PartialDelivery):
+        return denied("متن ارسال شد. تحویل فایل نیازمند بررسی است.")
     return True
 
 
@@ -274,6 +333,8 @@ async def expire_card_drafts(factory=None):
                 if datetime.fromisoformat(data['draft_until']) > now:
                     continue
             except (TypeError, ValueError):
+                continue
+            if data.get('upload_until','') > now.isoformat():
                 continue
             if (data.get('miniapp_method') not in (None, 'card') or data.get('work_stage')
                     or data.get('verified_gateway') or data.get('wallet_reserved')):

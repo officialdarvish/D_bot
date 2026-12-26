@@ -128,7 +128,7 @@ def test_host_maintenance_runs_every_45_days_and_never_prunes_volumes(tmp_path):
  calls=[];result=module.maintain(app,private,lambda args:calls.append(args),clock)
  assert result['due'] and result['retired_recovery_files']==2
  assert len(list(private.glob('recovery-*')))==2
- assert any(c[:3]==['docker','builder','prune'] and 'until=1080h' in c for c in calls)
+ assert not any('prune' in c for c in calls)
  assert not any('volume' in c or 'system' in c or 'container' in c for c in calls)
  count=len(calls);assert module.maintain(app,private,lambda args:calls.append(args),clock+module.INTERVAL-1)=={'due':False}
  assert len(calls)==count

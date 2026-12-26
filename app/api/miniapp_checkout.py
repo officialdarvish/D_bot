@@ -174,7 +174,7 @@ async def create_checkout(body,user):
         return await order_view(s,order)
 
 async def owned_order(s,user,oid,*,lock=False):
-    order=await s.get(Order,oid,with_for_update=lock)
+    order=await s.get(Order,oid,with_for_update=lock,populate_existing=lock)
     if not order or order.user_id!=user.id or not order.checkout_key:raise HTTPException(404,'سفارش پیدا نشد.')
     return order
 
@@ -189,10 +189,12 @@ def submitted_order_clause():
 
 
 @router.get('/checkout/orders')
-async def orders(user=Depends(customer)):
+async def orders(user=Depends(customer),before:int=0):
     async with SessionLocal() as s:
-        rows=(await s.execute(select(Order).where(Order.user_id==user.id,Order.checkout_key.is_not(None),submitted_order_clause()).order_by(Order.id.desc()).limit(20))).scalars().all()
-        return {'orders':[await order_view(s,o) for o in rows]}
+        stmt=select(Order).where(Order.user_id==user.id,Order.checkout_key.is_not(None),submitted_order_clause())
+        if before: stmt=stmt.where(Order.id<before)
+        rows=(await s.execute(stmt.order_by(Order.id.desc()).limit(21))).scalars().all()
+        return {'orders':[await order_view(s,o) for o in rows[:20]],'next':rows[19].id if len(rows)>20 else None}
 
 @router.get('/orders/latest')
 async def latest_order(user=Depends(customer)):
@@ -274,6 +276,8 @@ async def cancel_order(oid:int,user=Depends(customer)):
         if order is None:return {'id':oid,'status':'cancelled','deleted':True}
         if order.user_id!=user.id or not order.checkout_key:raise HTTPException(404,'سفارش پیدا نشد.')
         meta=order.pricing_meta or {}
+        if meta.get('upload_until','') > datetime.utcnow().isoformat():
+            raise HTTPException(409,'ارسال رسید در جریان است. کمی بعد وضعیت را بررسی کنید.')
         if order.status not in {'waiting_receipt','cancelled'} or order.receipt_file_id or meta.get('miniapp_method')!='card':
             raise HTTPException(409,'این سفارش دیگر قابل لغو نیست.')
         await release_order_discount_usage(s, order, 'cancelled')
@@ -281,24 +285,37 @@ async def cancel_order(oid:int,user=Depends(customer)):
         await s.commit()
         return {'id':oid,'status':'cancelled','deleted':True}
 
+def _receipt_jpeg(raw):
+    image=Image.open(io.BytesIO(raw))
+    if image.width*image.height>25000000:raise ValueError()
+    image.load();image=image.convert('RGB');image.thumbnail((4000,4000))
+    if max(image.size)>min(image.size)*20:raise ValueError()
+    output=io.BytesIO();image.save(output,'JPEG',quality=92);payload=output.getvalue()
+    return payload
+
+
 @router.post('/checkout/orders/{oid}/receipt')
 async def receipt(oid:int,file:UploadFile=File(...),user=Depends(customer)):
     from aiogram.types import BufferedInputFile,InlineKeyboardMarkup,InlineKeyboardButton
     from app.bot.handlers.public.buy import order_receipt_targets
     async with SessionLocal() as s:
-        order=await owned_order(s,user,oid,lock=True)
+        order=await owned_order(s,user,oid,lock=False)
         await require_button('my_services' if (order.pricing_meta or {}).get('miniapp_renewal') else 'buy')
         if order.receipt_file_id:return await order_view(s,order)
         if order.status!='waiting_receipt':raise HTTPException(409,'این سفارش در مرحلهٔ دریافت رسید نیست.')
+        await s.commit()
         raw=await file.read(8*1024*1024+1)
         if len(raw)>8*1024*1024:raise HTTPException(413,'حجم عکس رسید باید کمتر از ۸ مگابایت باشد.')
         try:
-            image=Image.open(io.BytesIO(raw))
-            if image.width*image.height>25000000:raise ValueError()
-            image.load();image=image.convert('RGB');image.thumbnail((4000,4000))
-            if max(image.size)>min(image.size)*20:raise ValueError()
-            output=io.BytesIO();image.save(output,'JPEG',quality=92);payload=output.getvalue()
+            payload = await asyncio.to_thread(_receipt_jpeg,raw)
         except (UnidentifiedImageError,OSError,ValueError,Image.DecompressionBombError):raise HTTPException(422,'عکس رسید معتبر نیست؛ عکس JPG یا PNG ارسال کنید.')
+        order=await owned_order(s,user,oid,lock=True)
+        if order.receipt_file_id:return await order_view(s,order)
+        meta=order.pricing_meta or {}
+        if order.status!='waiting_receipt' or meta.get('upload_until','')>datetime.utcnow().isoformat():
+            raise HTTPException(409,'برای این سفارش رسیدی در حال بررسی است. وضعیت را تازه کنید.')
+        claim=uuid.uuid4().hex
+        order.pricing_meta={**meta,'upload_id':claim,'upload_until':(datetime.utcnow()+timedelta(minutes=3)).isoformat()}
         plan=await s.get(Plan,order.plan_id);server=await s.get(Server,plan.server_id) if plan else None
         text=(f'🧾 رسید خرید مینی‌اپ #{order.id}\n📅 تاریخ خرید: {order.created_at}\n'
             f'👤 نام: {user.full_name or "-"}\n🔢 آیدی عددی: {user.telegram_id}\n🆔 یوزرنیم تلگرام: @{user.username or "-"}\n'
@@ -308,12 +325,21 @@ async def receipt(oid:int,file:UploadFile=File(...),user=Depends(customer)):
         caption=text[:1000]
         targets=list(dict.fromkeys(order_receipt_targets(order)+list(settings.admin_ids)))
         message=None;primary=None
+        await s.commit()  # No order lock or checked-out connection while contacting Telegram.
         async with telegram_bot() as bot:
             for tid in targets:
                 try:
                     message=await bot.send_photo(tid,BufferedInputFile(payload,filename='receipt.jpg'),caption=caption,parse_mode=None);primary=tid;break
                 except Exception:log.warning('Receipt upload delivery failed order=%s target=%s',order.id,tid)
-            if not message:raise HTTPException(503,'ارسال رسید به مسئول فروش ناموفق بود؛ دوباره تلاش کنید.')
+            order=await owned_order(s,user,oid,lock=True)
+            data=order.pricing_meta or {}
+            if order.status!='waiting_receipt' or order.receipt_file_id or data.get('upload_id')!=claim:
+                log.warning('Receipt reservation changed order=%s',oid)
+                raise HTTPException(409,'وضعیت سفارش تغییر کرده است. فهرست را تازه کنید.')
+            order.pricing_meta={k:v for k,v in data.items() if k not in ('upload_id','upload_until')}
+            if not message:
+                await s.commit()
+                raise HTTPException(503,'ارسال رسید به مسئول فروش ناموفق بود؛ دوباره تلاش کنید.')
             order.receipt_file_id=message.photo[-1].file_id
             order.pricing_meta={**(order.pricing_meta or {}),'miniapp_submitted_at':datetime.utcnow().isoformat()}
             if settings.receipts_enabled:
@@ -322,7 +348,10 @@ async def receipt(oid:int,file:UploadFile=File(...),user=Depends(customer)):
             await s.commit()
             kb=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='✅ تایید رسید',callback_data=f'order:approve:{order.id}'),InlineKeyboardButton(text='❌ رد رسید',callback_data=f'order:reject:{order.id}')]])
             try:await bot.edit_message_reply_markup(chat_id=primary,message_id=message.message_id,reply_markup=kb)
-            except Exception:log.warning('Receipt keyboard pending; inbox remains available order=%s',order.id)
+            except Exception:
+                log.warning('Receipt keyboard pending; inbox remains available order=%s',order.id)
+                from app.services.order_work import flag_review_notice
+                await flag_review_notice(SessionLocal,order.id)
             if settings.RECEIPTS_ENABLED:
                 from app.receipts.telegram_sync import remember
                 await remember(SessionLocal, bot, order, int(primary), message)

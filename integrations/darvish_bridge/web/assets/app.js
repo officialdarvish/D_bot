@@ -140,6 +140,15 @@
       case 'audit': html=admin?audit():seller();break;
       case 'seller': html=seller();break;
     }
+    if(admin && state.admin && !['seller','audit','accounts'].includes(state.tab)){
+      const a=state.admin;
+      const key=state.tab==='home'?'review':state.tab;
+      const total=a.page_totals?.[key]||0;
+      const more=state.tab==='home'?a.more:total>a.page*(['review','disputes'].includes(key)?50:100);
+      html+='<p>صفحه '+a.page+' · '+(key==='review'?'پیام‌های باز ':'تعداد ')+total+'</p>';
+      if(state.tab==='home'&&a.review?.length) html+=title('پیام‌های نیازمند بررسی یا در حال پردازش')+table(['شناسه','وضعیت'],a.review.map(r=>[escape(r.id),escape(r.state)]));
+      html+='<div class="actions">'+(a.page>1?btn('قبلی','overview-page',a.page-1):'')+(more?btn('بعدی','overview-page',a.page+1):'')+btn(a.oldest_open?'همه موارد':'قدیمی‌ترین موارد باز','overview-filter')+'</div>';
+    }
     $('#content').innerHTML=html;
   }
   async function refresh(){
@@ -152,6 +161,8 @@
   }
   async function action(kind,id){
     switch(kind){
+      case 'overview-filter': state.admin=await api('/admin/overview?oldest_open='+!state.admin.oldest_open);render();return;
+      case 'overview-page': state.admin=await api('/admin/overview?page='+Number(id)+'&as_of='+encodeURIComponent(state.admin.as_of)+'&oldest_open='+state.admin.oldest_open);render();return;
       case 'photo': {
         const response=await fetch(`/api/v1/admin/orders/${encodeURIComponent(id)}/receipt-photo`,{headers:{'X-Telegram-Init-Data':initData}});
         if(!response.ok)throw Error('دریافت تصویر رسید امکان‌پذیر نبود');

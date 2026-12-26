@@ -72,6 +72,8 @@ internal fun Screen.problem()=when(license){
     else -> when(error){
         400,422->t("ورودی معتبر نیست. مشخصات را بررسی کنید.","Check the supplied details.")
         401,403->t("دسترسی رد شد. وضعیت دستگاه و مجوز را در پنل بررسی کنید.","Access denied. Check device and licence in the panel.")
+        426->t("نسخه فهرست منابع پشتیبانی نمی‌شود. برنامه را به‌روز کنید و رسید را دستی بررسی کنید.",
+            "Unsupported source registry. Update the app and review manually.")
         409->t("اطلاعات تغییر کرده یا تکراری است. به‌روز کنید.","Data changed or duplicate. Refresh first.")
         423->t("صف ارسال خالی نیست. ابتدا همگام‌سازی کنید.","Pending uploads. Sync before disconnecting.")
         429->t("تعداد درخواست زیاد است. کمی صبر کنید.","Too many requests. Try later.")
@@ -234,6 +236,6 @@ private val navIcons=Page.entries.map { page ->
             Action(s.t("اتصال امن","Connect"),link.isNotBlank()&&!s.loading,true){vm.pair(link);link=""}
         }
         if(!s.adding)Action(s.t("مرور با دادهٔ نمونه","Browse sample data"),!s.loading){vm.demo(true)}
-        Hint("D BOT  •  Darvish Style   /   0.3.2   B34")
+        Hint("D BOT  •  Darvish Style   /   0.3.2   B40")
     }
 }

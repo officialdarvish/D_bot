@@ -85,7 +85,7 @@ internal class Link(value: String) {
 
 internal class Failure(val status: Int, val license: String="",val duplicate: Boolean=false): Exception()
 internal object Panel {
-    fun request(host:String, token:String, method:String, path:String, data:Json?=null):Json {
+    fun request(host:String, token:String, method:String, path:String, data:Json?=null, requestId:String="", preview:Boolean=false):Json {
         val image=path.endsWith("/image")
         val c=URL(origin(host)+"/api/receipts/v1"+path).openConnection() as HttpsURLConnection
         try {
@@ -95,6 +95,10 @@ internal object Panel {
             c.readTimeout=18000
             c.requestMethod=method
             c.setRequestProperty("Accept",if(image) "image/jpeg" else "application/json")
+            if(path=="/pair" && requestId.isNotBlank()) {
+                c.setRequestProperty("X-DBot-Pair-Request",requestId)
+                if(preview) c.setRequestProperty("X-DBot-Pair-Check","1")
+            }
             if(token.isNotBlank()) c.setRequestProperty("Authorization","Bearer $token")
             val body=data?.toString()?.toByteArray() ?: ByteArray(0)
             DeviceProof.sign(c,host,token.ifEmpty { data!!.getString("code") },method,path,body)

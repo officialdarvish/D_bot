@@ -17,6 +17,47 @@ from aiogram.types import BufferedInputFile
 _delivering = contextvars.ContextVar('sending_error_backup', default=False)
 _seen = {}
 _tasks = set()
+_counts = dict(dropped=0, expired=0, merged=0, last_sent='', last_state='')
+
+
+async def _destination_id(session):
+    from app.database.models import Setting
+    from sqlalchemy import select
+    fields = ('error_log_mode','error_log_chat_id','error_log_destination','backup_destination',
+              'backup_chat_id','backup_channel','backup_last_detected_chat_id','backup_last_detected_chat_type')
+    values = dict((await session.execute(select(Setting.key, Setting.value).where(Setting.key.in_(fields)))).all())
+    return _routing_key(values)
+
+
+def _routing_key(values):
+    from app.api.admin_web import _effective_backup_chat_id
+    from app.services.telegram_target import resolve_telegram_target
+    mode = values.get('error_log_mode','backup')
+    if mode=='off':
+        return None
+    if mode=='separate':
+        destination = values.get('error_log_destination','channel')
+        target = resolve_telegram_target(destination, values.get('error_log_chat_id',''), default_bot_chat_id='')
+    else:
+        destination = values.get('backup_destination') or 'channel'
+        target = _effective_backup_chat_id(destination, values.get('backup_chat_id') or values.get('backup_channel') or '', values)
+    identity = '|'.join((mode, destination, str(target or '')))
+    return hashlib.sha256(identity.encode()).hexdigest()[:12]
+
+
+async def diagnostics(factory):
+    from sqlalchemy import select,func
+    from app.database.models.core import ErrorRetry,Setting
+    import json
+    async with factory() as session:
+        size, due, expires = (await session.execute(select(
+            func.count(ErrorRetry.id),func.min(ErrorRetry.due),func.min(ErrorRetry.expires)))).one()
+        oldest = expires - timedelta(days=1) if expires else None
+        saved=await session.get(Setting,'error_delivery_metrics')
+        stats=json.loads(saved.value) if saved else {}
+        return dict(pending=size, oldest=oldest.isoformat()+'Z' if oldest else None,
+                    earliest_due=due.isoformat()+'Z' if due else None, worker=stats, api=dict(_counts))
+
 logger = logging.getLogger(__name__)
 _FILENAME = 'dbot-error-log.txt'
 _CAPTION = '🚨 گزارش خطای D Bot · جزئیات در فایل پیوست'
@@ -54,10 +95,12 @@ async def _upload(bot, bot_token, target, destination, payload, caption):
                                            caption=caption, filename=_FILENAME, content_type='text/plain')
 
 
-async def _deliver(text, bot, test_backup):
+async def _deliver(text, bot, test_backup, *, expected_destination=None):
     from app.api.admin_web import _settings_map, _effective_backup_chat_id, _telegram_token
     from app.services.telegram_target import is_private_invite_link, resolve_telegram_target
     values = await _settings_map()
+    if expected_destination and _routing_key(values) != expected_destination:
+        return 'destination_changed'
     mode = 'backup' if test_backup else values.get('error_log_mode', 'backup')
     if mode == 'off':
         return 'off'
@@ -128,14 +171,17 @@ async def send_error_log(text, *, bot=None, test_backup=False, node_failure=None
         except Exception as exc:
             logger.warning('Error log delivery failed (%s)', type(exc).__name__)
             status = 'failed'
-        if ticket and status != 'failed':
+        _counts['last_state']=status
+        if status=='sent':
+            _counts['last_sent']=datetime.utcnow().isoformat()+'Z'
+        if ticket and status in {'sent','off'}:
             try:
                 await _forget(ticket)
             except Exception as exc:
                 logger.warning('Diagnostic acknowledgement delayed (%s)',type(exc).__name__)
         if status in {'failed', 'unconfigured'}:
             logger.warning('Error log delivery status: %s', status)
-        return 'queued' if status == 'failed' and ticket else status
+        return 'queued' if status in ('failed','unconfigured') and ticket else status
     finally:
         _delivering.reset(token)
 
@@ -160,8 +206,10 @@ class ErrorBackupHandler(logging.Handler):
             signature = hashlib.sha256(repr(identity).encode()).hexdigest()
             now = time.monotonic()
             if now - _seen.get(signature, -float('inf')) < 30:
+                _counts['merged']+=1
                 return
             if len(_tasks) >= 100:
+                _counts['dropped']+=1
                 logger.warning('Error log delivery queue full')
                 return
             if len(_seen) >= 2000:
@@ -209,13 +257,14 @@ async def _enqueue(text, factory=None, *, node_failure=None):
     from app.database.session import SessionLocal
     from app.database.models.core import ErrorRetry
     from sqlalchemy import select
-    ticket = secrets.token_hex(12)
     now = datetime.utcnow()
-    from app.database.models import Setting
     async with (factory or SessionLocal).begin() as s:
-        if await s.scalar(select(Setting.value).where(Setting.key=='error_log_mode')) == 'off':
+        destination = await _destination_id(s)
+        if destination is None:
             return None
+        ticket = destination + secrets.token_hex(10)
         if await s.scalar(select(ErrorRetry.id).offset(999).limit(1)):
+            _counts['dropped']+=1
             logger.warning('Diagnostic retry capacity reached')
             return None
         s.add(ErrorRetry(id=ticket, summary=_safe_summary(text, ticket, node_failure=node_failure),
@@ -240,7 +289,16 @@ async def retry_errors(bot, factory=None):
     try:
         now = datetime.utcnow()
         async with factory.begin() as s:
-            await s.execute(delete(ErrorRetry).where(ErrorRetry.expires<=now))
+            from app.database.models import Setting
+            import json
+            expired=await s.execute(delete(ErrorRetry).where(ErrorRetry.expires<=now))
+            _counts['expired']+=max(0,expired.rowcount)
+            if any(_counts.values()):
+                await s.merge(Setting(key='error_delivery_metrics',value=json.dumps(_counts)))
+            destination = await _destination_id(s)
+            if destination is None:
+                await s.execute(delete(ErrorRetry))
+                return
             batch = list(await s.scalars(select(ErrorRetry).where(ErrorRetry.due<=now)
                                        .order_by(ErrorRetry.due).limit(5).with_for_update(skip_locked=True)))
             for row in batch:
@@ -248,8 +306,14 @@ async def retry_errors(bot, factory=None):
                 row.due = now + timedelta(minutes=min(60, 2**min(6,row.attempts)))
         for row in batch:
             try:
-                status = await asyncio.wait_for(_deliver(row.summary,bot,False),timeout=15)
-                if status in ('sent','off','unconfigured'):
+                if len(row.id)!=32 or not row.id.startswith(destination):
+                    _counts['last_state']='destination_changed'
+                    continue
+                status = await asyncio.wait_for(_deliver(row.summary,bot,False,expected_destination=destination),timeout=15)
+                _counts['last_state']=status
+                if status=='sent':
+                    _counts['last_sent']=datetime.utcnow().isoformat()+'Z'
+                if status in ('sent','off'):
                     await _forget(row.id, factory)
             except Exception as exc:
                 logger.warning('Diagnostic retry delayed (%s)', type(exc).__name__)

@@ -43,3 +43,20 @@ def test_authenticated_password_connection_test_still_reaches_pasarguard(monkeyp
   c.cookies.set('dbot_admin_token','test-session')
   r=c.post('/admin/servers/test',data={'server_type':'pasarguard','panel_url':'https://panel.example','username':'panel-admin','password':'panel-password'},headers={'Accept':'application/json','X-CSRF-Token':'csrf'})
   assert r.status_code==400 and r.json()['message']=='PasarGuard connection failed: panel-specific connection failure'
+
+
+def test_admin_mutations_post_only_and_logout_csrf(monkeypatch):
+ actions={r.path for r in web.router.routes if 'POST' in r.methods and
+          any(k in r.path for k in ('/delete','/toggle','/refresh','/duplicate','/backup/run','/reset-usages'))}
+ assert len(actions)>=20
+ assert not actions.intersection(r.path for r in web.router.routes if 'GET' in r.methods)
+ monkeypatch.setattr(web,'_sessions',{'test-session':{'username':'owner','expires_at':datetime.utcnow()+timedelta(hours=1),'credential_version':'v1','csrf':'csrf'}})
+ monkeypatch.setattr(web,'db_setting',AsyncMock(return_value='v1'))
+ app=FastAPI();app.include_router(web.router)
+ with TestClient(app) as c:
+  c.cookies.set('dbot_admin_token','test-session')
+  assert c.get('/logout').status_code==200
+  assert c.post('/logout?csrf=csrf').status_code==403
+  assert 'test-session' in web._sessions
+  result=c.post('/logout',headers={'X-Requested-With':'fetch','X-CSRF-Token':'csrf'})
+  assert result.json()=={'ok':True} and 'test-session' not in web._sessions

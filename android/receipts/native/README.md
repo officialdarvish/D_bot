@@ -60,3 +60,11 @@ On a disposable English-system API 26 emulator with default Android display size
 4. Tap settings and save `prefs.xml`. Toggle dark mode and language, then save `eng.xml`.
 
 Use `adb shell uiautomator dump /data/local/tmp/ui.xml` and `adb exec-out cat /data/local/tmp/ui.xml > b34.xml` for each step, changing the local filename. Run `python3 check-preview.py DIRECTORY_WITH_DUMPS`. The assertions check Compose semantics, direction and switches. They do not prove physical device performance, accessibility or receipt delivery. Discard these local test snapshots.
+
+## D BOT Build 40 compatibility
+
+The native project keeps application ID ir.dbot.receipts, version 0.3.2 and the existing Keystore aliases. This source uses versionCode 30. Verify the owner certificate and installed version code before an in-place upgrade. An unsigned build is for inspection only.
+
+- Pairing uses the existing signed POST /pair. The encrypted vault retains a random request ID and a digest of the submitted link. The initial request sets X-DBot-Pair-Check and X-DBot-Pair-Request. Older servers may issue the credential immediately. Updated D BOT checks the local profile constraints before final issuance. If the reply is lost, submit the same link on the same device within two minutes and before link expiry. Every attempt requires a fresh proof. Do not log request headers, links or credentials.
+- Retry the existing profile after restoring access. When the original credential cannot be recovered, an explicit archive action preserves pending events locally without the token. Reconcile archived events manually. Never move a queue to a different profile by matching the card suffix.
+- Check queue pressure and missed intervals in settings. Android can delay heartbeat jobs. Notification access, background handling and signing still need a real-device check. A bank registry entry or a recognizable sample does not establish a verified deposit.

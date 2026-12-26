@@ -72,8 +72,10 @@ export async function submitForm(path: string, data: Record<string, FormDataEntr
   return json;
 }
 
+// All dashboard actions mutate state. Never issue them through a navigation.
 export async function getAction(path: string) {
   const res = await fetch(publicWebPath(path), {
+    method: 'POST',
     credentials: 'include',
     headers: secureHeaders()
   });

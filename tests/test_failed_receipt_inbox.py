@@ -16,6 +16,7 @@ def receipts(client,monkeypatch):
     monkeypatch.setattr(inbox.settings,'OWNER_IDS','99');monkeypatch.setattr(inbox.settings,'ADMIN_IDS','99')
     for name in ['send_admin_notice','send_buyer_notice','send_home','send_service_card','notify_paid_order','report_bot_error']:
         monkeypatch.setattr(buy,name,AsyncMock())
+    buy.send_service_card.return_value=SimpleNamespace(message_id=12)
     monkeypatch.setattr(buy,'apply_purchase_commission',AsyncMock(return_value=0))
     bot=SimpleNamespace(send_photo=AsyncMock(),send_document=AsyncMock(),send_message=AsyncMock(),edit_message_reply_markup=AsyncMock())
     async def seed():

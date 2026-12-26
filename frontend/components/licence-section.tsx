@@ -11,7 +11,7 @@ import './licence-section.css';
 
 const path = '/admin/api/v2/licence';
 type Licence = {state:string; days_left?:number; id?:string; expires?:number};
-type Config = {reviewers:number[]; paired_reviewers?:number[]; default_reviewer?:number|null;ok:boolean; license:Licence; live_enabled:boolean; panel_ready:boolean; panel_issue?:'host'|'domain'|'https'|null; issuer_issue?:'missing'|'invalid'|null; activation_configured:boolean; purchase_url:string};
+type Config = {reviewer_names?:Record<string,string>;owner_reviewers?:number[];reviewers:number[]; paired_reviewers?:number[]; default_reviewer?:number|null;ok:boolean; license:Licence; live_enabled:boolean; panel_ready:boolean; panel_issue?:'host'|'domain'|'https'|null; issuer_issue?:'missing'|'invalid'|null; activation_configured:boolean; purchase_url:string};
 const labels:Record<string,[string,string]> = {
   active:['فعال','Active'], unused:['فعال‌نشده','Not activated'], expired:['منقضی','Expired'],
   suspended:['معلق','Suspended'], revoked:['باطل‌شده','Revoked'],
@@ -32,25 +32,38 @@ export function LicenceSection({reloadKey,setAuthRequired}:{reloadKey:number;set
   const t=(en:string, persian:string)=>fa?persian:en;
   const [config,setConfig]=useState<Config>();
   const [reviewer,setReviewer]=useState('');
-  const [issued,setIssued]=useState<{actor:string;link:string}>();
-  const link=issued?.actor===reviewer ? issued.link : '';
+  const [issued,setIssued]=useState<{actor:string;link:string;until:number}>();
+  const [now,setNow]=useState(Date.now);
+  const link=issued?.actor===reviewer && issued.until>now ? issued.link : '';
   function clearLink(){setIssued(undefined);}
+  async function issueLink(){
+    let until=0;
+    const value=await reviewerLink(reviewer,fa,time=>{until=time});
+    setNow(Date.now());setIssued({actor:reviewer,link:value,until});
+  }
   useEffect(()=>{
     if(!issued)return;
-    const timer=setTimeout(()=>setIssued(undefined),600000);
-    return ()=>clearTimeout(timer);
-  },[issued]);
+    const tick=()=>{
+      setNow(Date.now());
+      if(Date.now()>=issued.until){
+        clearLink();setNotice(fa?'مهلت لینک پایان یافت. در صورت نیاز لینک تازه بسازید.':'Link expired. Create a new link if needed.');
+      }
+    };
+    const timer=window.setInterval(tick,1000);
+    document.addEventListener('visibilitychange',tick);
+    return ()=>{window.clearInterval(timer);document.removeEventListener('visibilitychange',tick)};
+  },[issued,fa]);
 
   async function device(reset:boolean) {
     if(inFlight.current||!reviewer||!panelReady||(!reset&&(!active||paired)))return;
-    if(reset&&!window.confirm(t('Revoke this reviewer’s phone, linked bank sources and unused links?', 'دسترسی گوشی، منابع بانکی متصل به آن و لینک‌های مصرف‌نشدهٔ این مدیر لغو شود؟')))return;
+    if(reset&&!window.confirm((config?.reviewer_names?.[reviewer]||'')+' #'+reviewer+' • '+t('Revoke this reviewer’s phone, linked bank sources and unused links?', 'دسترسی گوشی، منابع بانکی متصل به آن و لینک‌های مصرف‌نشدهٔ این مدیر لغو شود؟')))return;
     inFlight.current=true;setBusy(true);setError('');clearLink();setNotice('');
     try {
       if(reset){
         await submitForm(path+'/reset-device',{reviewer_id:reviewer});
         await loadStatus();
         setNotice(t('Device reset. Generate a fresh link.','دسترسی قبلی لغو شد. لینک تازه بسازید.'));
-      }else setIssued({actor:reviewer,link:await reviewerLink(reviewer,fa)});
+      }else await issueLink();
     }catch(err){
       fail(err);
       // The central licence may have changed since activation.
@@ -106,7 +119,7 @@ export function LicenceSection({reloadKey,setAuthRequired}:{reloadKey:number;set
             setConfig(latest);
             if(latest.license.state!=='active'||latest.paired_reviewers?.includes(Number(reviewer)))return;
           }
-          try { setIssued({actor:reviewer,link:await reviewerLink(reviewer,fa)}); }
+          try { await issueLink(); }
           catch(err){
             fail(err);
             if((err as Error).message!=='AUTH_REQUIRED')await loadStatus();
@@ -133,6 +146,7 @@ export function LicenceSection({reloadKey,setAuthRequired}:{reloadKey:number;set
     return ()=>{controller.abort();document.removeEventListener('visibilitychange',refreshPair);};
   },[issued,config?.paired_reviewers]);
   async function copyLink() {
+    if(!issued||issued.until<=Date.now()){clearLink();return;}
     try {
       await navigator.clipboard.writeText(link);
       setError('');setNotice(t('Link copied.','لینک کپی شد.'));
@@ -188,7 +202,7 @@ export function LicenceSection({reloadKey,setAuthRequired}:{reloadKey:number;set
       {error&&<p className="settings-error" role="alert">{error}</p>}
       {notice&&<p className="licence-notice" role="status">{notice}</p>}
       {config?.live_enabled&&<div className="licence-row">
-        <ReviewerField ids={config.reviewers} value={reviewer} busy={busy||!panelReady||state==='unused'} fa={fa}
+        <ReviewerField names={config.reviewer_names} owners={config.owner_reviewers} ids={config.reviewers} value={reviewer} busy={busy||!panelReady||state==='unused'} fa={fa}
           onChange={id=>{setReviewer(id);clearLink();setNotice('');setError('');}}/>
         <button type="button" className="btn primary" disabled={!active||!panelReady||busy||!reviewer||paired} onClick={()=>void device(false)}>
           <Link2 size={16}/> {paired?t('Already paired','گوشی ثبت شده'):t('Create APK link','ساخت لینک APK')}
@@ -199,6 +213,7 @@ export function LicenceSection({reloadKey,setAuthRequired}:{reloadKey:number;set
       </div>}
       {active&&!paired&&link&&<div className="licence-row licence-result">
         <label className="form-field">{t('Private APK link · single use · 10 minutes','لینک خصوصی اپ · یک‌بارمصرف · ۱۰ دقیقه')}
+          <span dir="ltr">{Math.max(0,Math.ceil(((issued?.until||0)-now)/1000))} s</span>
           <input dir="ltr" readOnly autoComplete="off" value={link} onFocus={e=>e.target.select()}/>
         </label>
         <button type="button" className="btn" onClick={()=>void copyLink()}><Copy size={16}/> {t('Copy link','کپی لینک')}</button>

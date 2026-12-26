@@ -1642,6 +1642,9 @@ async def process_approved_order_background(
             delivered_order.pricing_meta={**(delivered_order.pricing_meta or {}), **evidence}
             await delivered_session.commit()
             delivery_recorded = True
+        if evidence['attachment_pending']:
+            await send_admin_notice(bot, admin_chat_id, f'⚠️ سفارش #{order_id} پرداخت شد. متن تحویل شد ولی ارسال فایل تأیید نشد. از صندوق رسیدها فقط فایل را دوباره بفرستید.')
+            return
 
         admin_text = (
             ('✅ رسید تایید شد و پیام تایید تمدید برای خریدار ارسال شد.\n\n' if is_renewal_order else '✅ رسید تایید شد و سرویس فقط برای خریدار ارسال شد.\n\n')

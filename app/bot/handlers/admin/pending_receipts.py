@@ -180,7 +180,7 @@ async def pending_receipts_detail(callback: CallbackQuery):
                     desc += '\n⏳ پورسانت در صف تکمیل است.'
                 if data.get('bridge_review'):
                     desc += '\n⚠️ گزارش تحویل بریج نیاز به بررسی دارد.'
-                actions = [('📨 ارسال مجدد همان سرویس', f'work:send:{oid}')]
+                actions = [('📎 ارسال دوبارهٔ فایل' if (order.pricing_meta or {}).get('attachment_pending') else '📨 ارسال مجدد همان سرویس', f'work:send:{oid}')]
                 if data.get('bridge_review'):
                     actions.append(('🔄 تکرار گزارش تحویل بریج', f'work:report:{oid}'))
             elif (order.pricing_meta or {}).get('sanaei_node_review'):
@@ -459,11 +459,12 @@ async def order_action(callback: CallbackQuery):
     if action=='deliver':
         await callback.answer()
         try:
-            sent = await resend_existing(SessionLocal,bot,oid,uid)
+            reasons = []
+            sent = await resend_existing(SessionLocal,bot,oid,uid,reasons=reasons)
         except Exception:
             sent = False
         return await bot.send_message(uid,'✅ ارسال شد.' if sent else
-            'ارسال تأیید نشد. مالکیت، اعتبار سرویس، اتصال و فاصلهٔ یک دقیقه‌ای را بررسی کنید.')
+            (reasons[0] if reasons else 'نتیجه ارسال مشخص نیست. ارتباط تلگرام و نتیجهٔ قبلی را بررسی کنید.'))
     async with SessionLocal() as s:
         item = await s.get(Order,oid,with_for_update=True)
         if not item:

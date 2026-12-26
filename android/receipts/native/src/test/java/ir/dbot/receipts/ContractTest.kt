@@ -41,12 +41,49 @@ class ContractTest {
         for(bad in listOf("http://example.org","https://user@example.org","https://example.org/path",
             "https://example.org?x="))assertThrows(Exception::class.java){Link(bad+path)}
     }
+    @Test fun filterBeforeTitle() {
+        val a=p.getJSONObject("account")
+        assertTrue(Routing.eligible(a,DIRECT,"",122))
+        assertFalse(Routing.eligible(a,"unrelated","",122))
+        assertFalse(Routing.eligible(a,DIRECT,"",123))
+        a.put("registry_version",2)
+        assertNull(Routing.source(p,DIRECT,"09999987641","",null,122))
+    }
+    @Test fun boundedQueuePreservesHistory() {
+        val row=json("_queue" to JSONArray())
+        repeat(500) { assertTrue(enqueueEvent(row,json("event_id" to it),it.toLong())) }
+        assertFalse(enqueueEvent(row,Json(),501L))
+        val saved=Json(row.toString())
+        assertFalse(enqueueEvent(saved,Json(),502L))
+        assertEquals(500,saved.rows("_queue").size)
+        assertEquals(0,saved.rows("_queue").first().getInt("event_id"))
+        assertEquals(2,saved.getInt("_unaccepted"))
+        assertEquals(501L,saved.getLong("_missedFrom"))
+        assertEquals(502L,saved.getLong("_missedUntil"))
+    }
+    @Test fun previewIsNotTrust() {
+        assertTrue(BankParser.supportsPreview("saman",1))
+        assertFalse(BankParser.supportsPreview("saman",2))
+        assertFalse(BankParser.supportsPreview("unknown",1))
+        source.put("template_version",2)
+        assertNull(Routing.source(p,DIRECT,"09999987641","",null,122))
+    }
+    @Test fun strictEvidence() {
+        val zone=ZoneId.of("Asia/Tehran")
+        val raw="واریز ۱۲۰٬۰۰۰ ریال\nمقصد: ۴۸۲۱\n20261214 10:02\ntracking: 123456"
+        fun parse(text:String)=BankParser.event("saman",DIRECT,text,"4821",zone)
+        assertEquals(12000L,parse(raw)!!.getLong("amount_irt"))
+        assertEquals(12000L,parse(raw.replace("۱۲۰٬۰۰۰ ریال","١٢٬٠٠٠ تومان"))!!.getLong("amount_irt"))
+        for(prefix in listOf("OTP","برگشت","برداشت","انتقال داخلی","رمز پویا"))assertNull(parse(prefix+" "+raw))
+        assertNull(parse(raw.substringBefore("tracking")))
+        assertNull(parse(raw.replace("۴۸۲۱","۴۸۲۲")))
+    }
     @Test fun decisions() {
         assertEquals(Outcome.RETRY,outcome(Json(),null))
         assertEquals(Outcome.ACK,outcome(json("accepted" to true,"new" to false),null))
         for(code in listOf(429,500,503))assertEquals(Outcome.RETRY,outcome(null,Failure(code)))
         assertEquals(Outcome.REFRESH,outcome(null,Failure(403,"revoked")))
-        assertEquals(Outcome.INVALID,outcome(null,Failure(422)))
+        for(code in listOf(400,409,413,415,422))assertEquals(Outcome.INVALID,outcome(null,Failure(code)))
     }
     @Test fun bothSources() {
         val raw="credit 12000 toman\ndestination: 4821\n20261214 10:02\ntracking: 123456"

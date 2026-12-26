@@ -2,6 +2,7 @@
 import json
 import logging
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from fastapi import FastAPI, Depends, Header, HTTPException, Response
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -10,7 +11,7 @@ from sqlalchemy.orm import Session
 import httpx
 from .config import settings, CURRENCY_SCALE, validate_runtime_secrets
 from .database import init_db, get_db
-from .models import Merchant, MerchantBot, ReceiveAccount, Order, Receipt, Settlement, Dispute, AuditEvent
+from .models import Dispatch, Merchant, MerchantBot, ReceiveAccount, Order, Receipt, Settlement, Dispute, AuditEvent
 from .schemas import (MerchantCreate, MerchantReview, MerchantSettings, RefundCreate, BotCreate, AccountCreate, OrderCreate,
                       OrderReview, DeliveryUpdate, SettlementCreate, SettlementReview,
                       DisputeCreate, DisputeReview)
@@ -137,13 +138,33 @@ def seller_settle(merchant_id: str, payload: SettlementCreate, user=Depends(user
 
 
 @app.get("/api/v1/admin/overview")
-def admin_overview(user=Depends(require_admin), db: Session = Depends(get_db)):
-    merchants = db.scalars(select(Merchant).order_by(Merchant.created_at.desc()).limit(100)).all()
-    orders = db.scalars(select(Order).order_by(Order.created_at.desc()).limit(100)).all()
-    settlements = db.scalars(select(Settlement).order_by(Settlement.created_at.desc()).limit(100)).all()
-    accounts = db.scalars(select(ReceiveAccount).order_by(ReceiveAccount.created_at.desc())).all()
-    disputes = db.scalars(select(Dispute).order_by(Dispute.created_at.desc()).limit(50)).all()
-    return {"merchants": [merchant_json(m) for m in merchants],
+def admin_overview(user=Depends(require_admin), db: Session = Depends(get_db), page:int=1,
+                   as_of: datetime | None=None, oldest_open: bool=False):
+    page=min(100000,max(1,page))
+    now=datetime.now(timezone.utc)
+    cutoff=min(now, as_of.astimezone(timezone.utc)) if as_of and as_of.tzinfo else now
+    totals={}
+    more=False
+
+    def recent(name, cls, size, condition):
+        nonlocal more
+        filters=[cls.created_at<=cutoff]
+        if oldest_open or cls is Dispatch:
+            filters.append(condition)
+        totals[name]=db.scalar(select(func.count()).select_from(cls).where(*filters))
+        more=more or totals[name]>page*size
+        sequence=(cls.created_at,cls.id) if oldest_open or cls is Dispatch else (cls.created_at.desc(),cls.id.desc())
+        return db.scalars(select(cls).where(*filters).order_by(*sequence).offset((page-1)*size).limit(size)).all()
+
+    merchants=recent('merchants',Merchant,100,Merchant.status=='pending')
+    orders=recent('orders',Order,100,Order.status=='receipt_submitted')
+    settlements=recent('settlements',Settlement,100,Settlement.status.in_(['requested','approved']))
+    accounts=db.scalars(select(ReceiveAccount).order_by(ReceiveAccount.created_at.desc())).all()
+    disputes=recent('disputes',Dispute,50,Dispute.status=='open')
+    reviews=recent('review',Dispatch,50,Dispatch.state!='done')
+    return {"review":[{"id":r.id,"state":r.state} for r in reviews],"page":page,
+            "more":more,"page_totals":totals,"as_of":cutoff.isoformat(),"oldest_open":oldest_open,
+            "merchants": [merchant_json(m) for m in merchants],
             "orders": [order_json(db, o) for o in orders],
             "settlements": [settlement_json(s) for s in settlements],
             "accounts": [result(a, "id", "currency", "label", "instructions", "active") for a in accounts],

@@ -295,9 +295,7 @@ sys.exit(1)
     assert result.returncode == 0, result.stderr
     files = list((application/'backups').iterdir())
     if mode=='private':
-        assert len(files)==2
-        assert crypto.bundle_keys(next(p for p in files if p.suffix=='.json').read_text())
-        files=[p for p in files if p.suffix=='.dbot']
+        assert not any(p.suffix=='.json' for p in files)
     assert len(files)==1
     assert files[0].name.endswith('.tar.gz' if mode=='normal' else '.dbot')
     assert files[0].stat().st_mode & 0o777 == 0o600

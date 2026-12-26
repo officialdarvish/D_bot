@@ -192,8 +192,8 @@ async def panel_sale_order_detail(callback: CallbackQuery):
 
 async def _deliver(bot, oid: int) -> bool:
     async with SessionLocal() as session:
-        order = await session.get(PasarGuardPanelOrder, oid)
-        if not order or order.status != 'delivery_pending' or not order.password_encrypted or not order.admin_id:
+        order = await session.get(PasarGuardPanelOrder, oid, with_for_update=True)
+        if not order or order.delivery_started or order.status != 'delivery_pending' or not order.password_encrypted or not order.admin_id:
             return False
         user = await session.get(User, order.user_id)
         server = await session.get(Server, order.server_id)
@@ -205,19 +205,30 @@ async def _deliver(bot, oid: int) -> bool:
                 f'👤 نام کاربری: {order.username}\n🔑 رمز عبور: {password}\n\n'
                 '🔒 دسترسی شما محدود به ساخت، مشاهده، ویرایش، تمدید و حذف یوزرهای متعلق به خودتان است.\n'
                 'پس از اولین ورود، در صورت نیاز رمز را تغییر دهید و این پیام را نزد خود محفوظ نگه دارید.')
+        order.delivery_started = started = datetime.utcnow()
+        await session.commit()
     try:
-        await bot.send_message(
+        posted = await bot.send_message(
             destination, text, parse_mode=None,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
                 InlineKeyboardButton(text='🔄 شروع مجدد ربات', callback_data='restart:start')
             ]]),
         )
-    except Exception:
-        logger.exception('Could not deliver PasarGuard credentials for order %s', oid)
+        if not getattr(posted,'message_id',None):
+            return False
+    except Exception as exc:
+        from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter
+        if isinstance(exc, (TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter)):
+            async with SessionLocal.begin() as s:
+                row = await s.get(PasarGuardPanelOrder, oid, with_for_update=True)
+                if row and row.status == 'delivery_pending' and row.delivery_started == started:
+                    row.delivery_started = None
+        logger.warning('Panel delivery unconfirmed order=%s type=%s', oid, type(exc).__name__)
         return False
     async with SessionLocal() as session:
         order = await session.get(PasarGuardPanelOrder, oid, with_for_update=True)
-        if order and order.status == 'delivery_pending':
+        if order and order.status == 'delivery_pending' and order.delivery_started == started:
+            order.delivery_started = None
             # Password remains encrypted at rest so its owner can explicitly reveal it in My Panels.
             order.status = 'approved'
             await session.commit()
@@ -307,7 +318,7 @@ async def panel_sale_approve(callback: CallbackQuery):
             )
             await notify_receipt_review(callback.message.bot, summary, reviewer_id=callback.from_user.id)
     await callback.message.answer('✅ پنل ساخته شد و مشخصات ورود ارسال شد.' if sent else
-        f'⚠️ پنل ساخته شد اما ارسال تلگرام ناموفق بود؛ در سفارش #{oid} دکمه ارسال دوباره مشخصات موجود است.')
+        f'⚠️ پنل ساخته شد اما تحویل مشخصات تأیید نشد.  در سفارش #{oid} دکمه ارسال دوباره مشخصات موجود است.')
     try:
         await callback.message.edit_reply_markup(reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text='✅ تایید شد',callback_data='noop')]]))
     except Exception: pass
@@ -318,7 +329,37 @@ async def panel_sale_deliver(callback: CallbackQuery):
     if not _owner(callback): return
     oid = int(callback.data.rsplit(':',1)[-1])
     sent = await _deliver(callback.message.bot, oid)
-    await callback.answer('✅ ارسال شد.' if sent else 'ارسال ممکن نبود یا قبلاً ارسال شده است.', show_alert=True)
+    async with SessionLocal() as session:
+        order = await session.get(PasarGuardPanelOrder, oid)
+    if sent or (order and order.status == 'approved'):
+        await callback.answer('✅ ارسال شد.' if sent else 'این سفارش قبلاً تحویل شده است.', show_alert=True)
+        try:
+            await callback.message.edit_reply_markup(reply_markup=_kb(('✅ تحویل شد','noop')))
+        except Exception as exc:
+            logger.info('Panel status edit unavailable (%s)',type(exc).__name__)
+    elif order and order.delivery_started:
+        await callback.answer('نتیجه ارسال هنوز مشخص نیست. ابتدا تحویل به خریدار را بررسی کنید.', show_alert=True)
+        stamp = order.delivery_started.strftime('%Y%m%d%H%M%S%f')
+        await callback.message.answer(f'سفارش #{oid} • خریدار از «پنل‌های من» هم به مشخصات دسترسی دارد. فقط پس از بررسی عدم تحویل، ارسال را آزاد کنید.',
+            reply_markup=_kb(('پس از بررسی، تحویل نشده است', f'pgadmin:unlock:{oid}:{stamp}'),('بازگشت',f'pgadmin:order:{oid}')))
+    else:
+        await callback.answer('ارسال انجام نشد. وضعیت سفارش و دسترسی خریدار به ربات را بررسی کنید.',show_alert=True)
+
+
+@router.callback_query(F.data.regexp(r'^pgadmin:unlock:\d+:\d{20}$'))
+async def unlock_delivery(callback: CallbackQuery):
+    if not _owner(callback): return
+    _,_,oid,stamp = callback.data.split(':')
+    async with SessionLocal.begin() as session:
+        order = await session.get(PasarGuardPanelOrder,int(oid),with_for_update=True)
+        if (order and order.status=='delivery_pending' and order.delivery_started
+                and order.delivery_started.strftime('%Y%m%d%H%M%S%f')==stamp
+                and (datetime.utcnow()-order.delivery_started).total_seconds() >= 120):
+            order.delivery_started=None
+            result='ارسال مجدد از جزئیات سفارش مجاز شد. هنوز پیامی ارسال نشده است.'
+        else:
+            result='این درخواست قدیمی است یا هنوز دو دقیقه از شروع ارسال نگذشته است.'
+    await callback.answer(result,show_alert=True)
 
 
 @router.callback_query(F.data.startswith('pgadmin:reject:'))

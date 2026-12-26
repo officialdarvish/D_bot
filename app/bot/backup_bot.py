@@ -78,18 +78,14 @@ def build_backup_router() -> Router:
         await callback.answer('در حال ساخت بکاپ...')
         path = ''
         try:
-            from app.api.admin_web import _write_backup_file, _backup_filename, _backup_recovery_document
+            from app.api.admin_web import _write_backup_file, _backup_filename
             path = await _write_backup_file()
             filename = _backup_filename(path)
-            keys = _backup_recovery_document(path, filename)
-            if keys is not None:
-                await callback.bot.send_document(callback.from_user.id, BufferedInputFile(keys, filename='dbot-recovery-keys.json'),
-                    caption='🔑 فهرست کلیدهای بازیابی D BOT؛ محرمانه است. یک نسخه آفلاین نگه دارید.')
             stamp = datetime.utcnow().strftime('%Y%m%d_%H%M%S')
             await callback.bot.send_document(
                 callback.from_user.id,
                 FSInputFile(path, filename=filename),
-                caption='📦 D BOT backup · مطابق تنظیمات حفاظت\n✅ بکاپ جدید همین لحظه ساخته شد.',
+                caption='📦 D BOT backup · مطابق تنظیمات حفاظت\n✅ در حالت کلید خصوصی فهرست کلیدها را جداگانه از وب‌پنل بگیرید و آفلاین نگه دارید.',
             )
             await set_setting_value('backup_last_backup_status', 'ok')
             await set_setting_value('backup_last_backup_message', 'Manual backup sent from secondary backup bot')
@@ -205,7 +201,7 @@ async def backup_bot_supervisor(stop_event: asyncio.Event) -> None:
                         runtime_connection = await prepare_shared_runtime_connection(connection_config)
                         secondary_session = await build_telegram_session(runtime_connection)
                         bot = CustomizableBot(token=token, session=secondary_session)
-                        await bot.delete_webhook(drop_pending_updates=True)
+                        await bot.delete_webhook(drop_pending_updates=False)
                         dp = Dispatcher()
                         dp.include_router(build_backup_router())
                         polling_task = asyncio.create_task(dp.start_polling(bot, handle_signals=False))

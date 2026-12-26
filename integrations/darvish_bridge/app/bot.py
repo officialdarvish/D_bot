@@ -11,7 +11,9 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import select, update, func
+from sqlalchemy.exc import IntegrityError
+from .models import Dispatch
 from fastapi import HTTPException
 
 from .config import settings, CURRENCY_SCALE, validate_runtime_secrets
@@ -97,6 +99,8 @@ async def on_message(client, msg, payout_sessions):
     parts = text.split()
     command = parts[0].split("@")[0].lower()
     try:
+        page=max(1,int(parts[1])) if command in ('/pending','/settlements') and len(parts)>1 else 1
+        if page>100000 and command in ('/pending','/settlements'):raise ValueError()
         if tg_id in payout_sessions and not text.startswith("/"):
             sid = payout_sessions.pop(tg_id)
             def approve_paid(db):
@@ -168,14 +172,24 @@ async def on_message(client, msg, payout_sessions):
             await send(client, chat_id, "برای پیگیری پرداخت یا اختلاف از /dispute شناسه‌سفارش شرح استفاده کنید. برای رسید معلق، شناسه سفارش را با /order ارسال کنید.")
         elif command == "/pending" and tg_id in settings.admin_ids:
             with SessionLocal() as db:
-                rows = db.scalars(select(Order).where(Order.status == "receipt_submitted").limit(20)).all()
-            await send(client, chat_id, "\n".join(f"{o.id} | {o.currency} {o.amount_minor}" for o in rows) or "رسید معلق وجود ندارد.")
+                total = db.scalar(select(func.count()).select_from(Order).where(Order.status == "receipt_submitted"))
+                rows = db.scalars(select(Order).where(Order.status == "receipt_submitted").order_by(Order.created_at,Order.id).offset(20*(page-1)).limit(21)).all()
+            lines = [f"رسید معلق {total} · صفحه {page}"]
+            lines.extend(f"{o.id} | {o.currency} {o.amount_minor}" for o in rows[:20])
+            if len(rows)>20:
+                lines.append(f"صفحه بعد /pending {page+1}")
+            await send(client, chat_id, "\n".join(lines) if rows else "رسید معلق در این صفحه وجود ندارد.")
         elif command == "/settlements" and tg_id in settings.admin_ids:
             with SessionLocal() as db:
-                rows = db.scalars(select(Settlement).where(Settlement.status.in_(["requested", "approved"])).limit(15)).all()
+                total = db.scalar(select(func.count()).select_from(Settlement).where(Settlement.status.in_(["requested", "approved"])))
+                rows = db.scalars(select(Settlement).where(Settlement.status.in_(["requested", "approved"])).order_by(Settlement.created_at,Settlement.id).offset(15*(page-1)).limit(16)).all()
             if not rows:
                 await send(client, chat_id, "درخواست تسویه معلق وجود ندارد.")
-            for s in rows:
+            if rows:
+                await send(client, chat_id, f'درخواست تسویه باز {total} · صفحه {page}')
+            if len(rows)>15:
+                await send(client,chat_id,f'صفحه بعد /settlements {page+1}')
+            for s in rows[:15]:
                 buttons = [[{"text":"✅ تأیید درخواست", "callback_data":f"sa:{s.id}"},
                             {"text":"❌ رد", "callback_data":f"sr:{s.id}"}],
                            [{"text":"🧾 ثبت انتقال انجام‌شده", "callback_data":f"sp:{s.id}"}]]
@@ -223,44 +237,111 @@ async def on_callback(client, update, payout_sessions):
         await telegram(client, "answerCallbackQuery", {"callback_query_id": query_id, "text": str(detail)[:180], "show_alert": True})
 
 
+async def dispatch_one(client):
+    now = datetime.now(timezone.utc)
+    with SessionLocal.begin() as db:
+        j = db.scalar(select(Outbox).where(Outbox.delivered.is_(False),
+            Outbox.next_attempt_at <= now, Outbox.attempts < 16)
+            .order_by(Outbox.next_attempt_at, Outbox.id).limit(1).with_for_update(skip_locked=True))
+        if not j:
+            return False
+        telegram_job = j.kind.startswith('telegram_')
+        previous = j.attempts
+        # Also compare-and-swap on SQLite. Commit the claim before any network I/O.
+        claimed = db.execute(update(Outbox).where(Outbox.id == j.id,
+            Outbox.attempts == previous, Outbox.delivered.is_(False),Outbox.next_attempt_at <= now)
+            .values(attempts=previous+1,next_attempt_at=now+timedelta(minutes=3))
+            .execution_options(synchronize_session=False))
+        if claimed.rowcount != 1:
+            return False
+        if telegram_job:
+            trace = db.get(Dispatch, 'out:'+j.id)
+            if trace:
+                trace.state = 'review'
+                j.attempts = 16
+                return True
+            db.add(Dispatch(id='out:'+j.id, state='sending'))
+        b = db.get(MerchantBot,j.target) if j.kind == 'merchant_webhook' else None
+    outcome = 'sent'
+    try:
+        payload = json.loads(j.payload_json)
+        if j.kind == "telegram_message":
+            await send(client, int(j.target), payload["text"])
+        elif j.kind == "telegram_photo":
+            content = {"chat_id": int(j.target), "photo": payload["file_id"], "caption":payload["caption"]}
+            if payload.get("buttons"):
+                content["reply_markup"] = {"inline_keyboard": payload["buttons"]}
+            await telegram(client, "sendPhoto", content)
+        elif j.kind == "merchant_webhook":
+            if not b or not b.active or not b.webhook_url:
+                raise RuntimeError("Merchant webhook inactive or missing")
+            body = json.dumps({**payload, "event_id": j.id}, ensure_ascii=False, separators=(",", ":"))
+            timestamp = str(int(time.time()))
+            sig = hmac.new(b.webhook_secret.encode(), f"{timestamp}.{body}".encode(), hashlib.sha256).hexdigest()
+            res = await client.post(b.webhook_url, content=body.encode(),
+                headers={"Content-Type":"application/json", "X-Darvish-Timestamp": timestamp,
+                         "X-Darvish-Signature": sig, "X-Darvish-Event-ID": j.id}, timeout=10.0)
+            res.raise_for_status()
+        else:
+            raise RuntimeError("Unknown outbox kind")
+    except Exception as exc:
+        status = exc.response.status_code if isinstance(exc,httpx.HTTPStatusError) else None
+        permanent = status is not None and 400 <= status < 500 and status not in (408,429)
+        unknown = telegram_job and status != 429 and not isinstance(exc,(httpx.ConnectError,httpx.ConnectTimeout))
+        outcome = 'review' if permanent or unknown or previous+1 >= 16 else 'retry'
+        log.warning('Delivery %s job=%s type=%s',outcome,j.id,type(exc).__name__)
+    with SessionLocal.begin() as db:
+        row=db.get(Outbox,j.id,with_for_update=True)
+        if not row or row.delivered or row.attempts != previous+1:
+            return True
+        trace=db.get(Dispatch,'out:'+j.id)
+        if outcome == 'sent':
+            row.delivered=True
+        elif outcome == 'review':
+            row.attempts=16
+            if trace: trace.state='review'
+            else: db.add(Dispatch(id='out:'+j.id,state='review'))
+        else:
+            row.next_attempt_at=datetime.now(timezone.utc)+timedelta(seconds=min(3600,2**row.attempts))
+        if trace and outcome!='review':
+            db.delete(trace)
+    return True
+
+
 async def run_outbox(client):
     while True:
         try:
-            with SessionLocal() as db:
-                jobs = db.scalars(select(Outbox).where(Outbox.delivered.is_(False), Outbox.next_attempt_at <= datetime.now(timezone.utc))
-                                  .order_by(Outbox.created_at).limit(15).with_for_update(skip_locked=True)).all()
-                for j in jobs:
-                    try:
-                        payload = json.loads(j.payload_json)
-                        if j.kind == "telegram_message":
-                            await send(client, int(j.target), payload["text"])
-                        elif j.kind == "telegram_photo":
-                            content = {"chat_id": int(j.target), "photo": payload["file_id"], "caption":payload["caption"]}
-                            if payload.get("buttons"):
-                                content["reply_markup"] = {"inline_keyboard": payload["buttons"]}
-                            await telegram(client, "sendPhoto", content)
-                        elif j.kind == "merchant_webhook":
-                            b = db.get(MerchantBot, j.target)
-                            if not b or not b.active or not b.webhook_url:
-                                raise RuntimeError("Merchant webhook inactive or missing")
-                            body = json.dumps({**payload, "event_id": j.id}, ensure_ascii=False, separators=(",", ":"))
-                            timestamp = str(int(time.time()))
-                            sig = hmac.new(b.webhook_secret.encode(), f"{timestamp}.{body}".encode(), hashlib.sha256).hexdigest()
-                            res = await client.post(b.webhook_url, content=body.encode(),
-                                headers={"Content-Type":"application/json", "X-Darvish-Timestamp": timestamp,
-                                         "X-Darvish-Signature": sig, "X-Darvish-Event-ID": j.id}, timeout=10.0)
-                            res.raise_for_status()
-                        else:
-                            raise RuntimeError("Unknown outbox kind")
-                        j.delivered = True
-                    except Exception as exc:
-                        j.attempts += 1
-                        j.next_attempt_at = datetime.now(timezone.utc) + timedelta(seconds=min(3600, 2 ** min(j.attempts, 10)))
-                        log.error("Outbox delivery failed kind=%s id=%s attempts=%s: %s", j.kind, j.id, j.attempts, type(exc).__name__)
-                db.commit()
-        except Exception:
-            log.exception("Outbox worker error")
+            for _ in range(15):
+                if not await dispatch_one(client):
+                    break
+        except Exception as exc:
+            log.error("Outbox unavailable (%s)",type(exc).__name__)
         await asyncio.sleep(3)
+
+
+async def receive_once(client,item,payout_sessions):
+    key = "in:"+str(int(item["update_id"]))
+    # Persist a claim first. An interruption may follow an already committed
+    # payment, so an uncertain result is for operator review, never blind replay.
+    try:
+        with SessionLocal.begin() as db:
+            db.add(Dispatch(id=key,state='processing'))
+    except IntegrityError:
+        with SessionLocal() as db:
+            if db.get(Dispatch,key) is None:
+                raise
+        return
+    try:
+        if "message" in item:
+            await on_message(client,item["message"],payout_sessions)
+        elif "callback_query" in item:
+            await on_callback(client,item["callback_query"],payout_sessions)
+        result='done'
+    except Exception as exc:
+        result='review'
+        log.error("Bridge update pending review id=%s type=%s",key,type(exc).__name__)
+    with SessionLocal.begin() as db:
+        db.get(Dispatch,key).state=result
 
 
 async def poll(client):
@@ -273,16 +354,10 @@ async def poll(client):
                 payload["offset"] = offset
             updates = await telegram(client, "getUpdates", payload)
             for item in updates:
+                await receive_once(client,item,payout_sessions)
                 offset = item["update_id"] + 1
-                try:
-                    if "message" in item:
-                        await on_message(client, item["message"], payout_sessions)
-                    elif "callback_query" in item:
-                        await on_callback(client, item["callback_query"], payout_sessions)
-                except Exception:
-                    log.exception("Failed processing update %s", item["update_id"])
-        except Exception:
-            log.exception("Telegram poll error")
+        except Exception as exc:
+            log.error("Telegram poll unavailable (%s)",type(exc).__name__)
             await asyncio.sleep(5)
 
 

@@ -76,7 +76,7 @@ async def tick():
             return
         try:
             extracted = await recognize(await get_receipt_image(file_id), settings.TZ)
-        except (ValueError, OSError):
+        except (ValueError, FileNotFoundError):
             extracted = Extracted(None, None, None, None)
         except Exception as exc:
             # Telegram failures can contain authenticated file URLs. Log only the class.
@@ -86,6 +86,11 @@ async def tick():
                 if order and order.receipt_file_id == file_id and order.status == 'waiting_receipt':
                     meta = order.pricing_meta or {}
                     tries = int(meta.get('ocr_attempts', 0)) + 1
+                    if tries >= 5:
+                        item = await s.get(ReceiptObservation, order_id)
+                        if item and not item.analyzed:
+                            record_extraction(item, Extracted(None, None, None, None))
+                        continue
                     delay = min(180, 10 * 2**min(tries,5))
                     order.pricing_meta = {**meta, 'ocr_due': (instant+timedelta(seconds=delay)).isoformat(),
                                           'ocr_attempts':tries}

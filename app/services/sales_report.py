@@ -9,6 +9,17 @@ from typing import Any
 PAID_STATUSES = {'paid', 'approved', 'completed'}
 
 
+def paid_sale():
+    from app.database.models import Order
+    return Order.status.in_(PAID_STATUSES) & ~Order.payment_method.startswith('wallet_topup:')
+
+
+def sale_time():
+    from sqlalchemy import func
+    from app.database.models import Order
+    return func.coalesce(Order.paid_at, Order.created_at)
+
+
 def _money(value: int | float | None) -> str:
     return f"{int(value or 0):,}"
 
@@ -36,9 +47,9 @@ async def collect_sales_report(start_dt: datetime, end_dt: datetime) -> dict[str
             await session.execute(
                 select(Order)
                 .where(
-                    Order.status.in_(PAID_STATUSES), ~Order.payment_method.startswith('wallet_topup:'),
-                    func.coalesce(Order.paid_at, Order.created_at) >= start_dt,
-                    func.coalesce(Order.paid_at, Order.created_at) < end_dt,
+                    paid_sale(),
+                    sale_time() >= start_dt,
+                    sale_time() < end_dt,
                 )
                 .order_by(func.coalesce(Order.paid_at, Order.created_at).asc(), Order.id.asc())
             )

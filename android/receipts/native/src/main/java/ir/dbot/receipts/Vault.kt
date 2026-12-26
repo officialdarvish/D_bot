@@ -11,6 +11,17 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+internal fun enqueueEvent(row:Json,event:Json,now:Long):Boolean {
+    val queue=row.getJSONArray("_queue")
+    if(queue.length()>=500) {
+        if(!row.has("_missedFrom")) row.put("_missedFrom",now)
+        row.put("_missedUntil",now).put("_warning","full").put("_unaccepted",row.optInt("_unaccepted")+1)
+        return false
+    }
+    queue.put(event)
+    return true
+}
+
 /** B33 wire/storage contract. The encrypted collection is the sole durable state. */
 internal class Vault(context:Context) {
     private val prefs=context.applicationContext.getSharedPreferences("receipt_lab",Context.MODE_PRIVATE)
@@ -73,10 +84,31 @@ internal class Vault(context:Context) {
         if(remove.any { it.getJSONArray("_queue").length()>0 }) throw Failure(423)
         s.put("profiles",JSONArray(keep)).put("active",keep.firstOrNull{!it.has("_parent")}?.uid.orEmpty())
     }
-    fun connect(p:Json,host:String)=edit { s ->
-        val rows=s.rows("profiles")
+    fun quarantine(id:String)=edit { s ->
+        require(id.isNotEmpty() && id==s.str("active"))
+        val (remove,keep)=s.rows("profiles").partition { it.uid==id || it.str("_parent")==id }
+        if(remove.none { it.str("_sync")=="access" && it.rows("_queue").isNotEmpty() }) throw Failure(409)
+        val held=s.optJSONArray("_held") ?: JSONArray()
+        for(row in remove) {
+            val queue=row.getJSONArray("_queue")
+            if(queue.length()>0) held.put(json("project" to row.optString("project","dbot"),
+                "host" to row.str("host"),"events" to queue,"heldAt" to System.currentTimeMillis()))
+        }
+        // Never bind these events to another credential, even for the same suffix.
+        s.put("_held",held).put("profiles",JSONArray(keep)).put("active",keep.firstOrNull{!it.has("_parent")}?.uid.orEmpty())
+    }
+    fun requestId(link:Link):String=edit { s ->
+        if(s.rows("profiles").size>=20) throw Failure(409)
+        val tag=(link.host+"#"+link.code).toByteArray().digest()
+        if(s.str("_pairTag")!=tag) {
+            val id=ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }.digest()
+            s.put("_pairTag",tag).put("_pairRequest",id)
+        }
+        s.getString("_pairRequest")
+    }
+    fun checkConnection(p:Json,host:String,rows:List<Json> = profiles()) {
         val role=p.str("role")
-        require(rows.size<20 && role in setOf("review","device") && p.str("token").matches(Regex("[A-Za-z0-9_-]{43}")))
+        require(rows.size<20 && role in setOf("review","device"))
         require(p.optString("project","dbot") in setOf("dbot","dlicence"))
         require(p.keys().asSequence().none{it.startsWith("_")})
         if(role=="device"){
@@ -92,6 +124,12 @@ internal class Vault(context:Context) {
                     a.str("sms_package").isNotEmpty() || account.str("sms_package").isNotEmpty()) throw Failure(409)
             }
         } else if(rows.any{it.str("host")==host && it.str("role")=="review"}) throw Failure(409)
+    }
+    fun connect(p:Json,host:String)=edit { s ->
+        require(p.str("token").matches(Regex("[A-Za-z0-9_-]{43}")))
+        checkConnection(p,host,s.rows("profiles"))
+        s.remove("_pairTag")
+        s.remove("_pairRequest")
         p.put("host",host).put("_id",uuid()).put("_queue",JSONArray())
         s.getJSONArray("profiles").put(p)
         s.put("active",p.uid)
@@ -131,20 +169,27 @@ internal class Vault(context:Context) {
     fun sources(p:Json,sources:JSONArray)=change(p){it.getJSONObject("account").put("sources",sources)}
     fun append(p:Json,event:Json):Boolean {
         var queued=false
-        change(p) {
-            val queue=it.getJSONArray("_queue")
-            if(queue.length()>=500) {
-                it.put("_warning","full").put("_unaccepted",it.optInt("_unaccepted")+1)
-            }
-            else { queue.put(event); queued=true }
-        }
+        change(p) { queued=enqueueEvent(it,event,System.currentTimeMillis()) }
         return queued
     }
     fun ack(p:Json,id:String,invalid:Boolean)=change(p) { row ->
-        row.put("_queue",JSONArray(row.rows("_queue").filterNot{it.str("event_id")==id})).put("_sync","")
+        val events=row.rows("_queue")
+        val item=events.singleOrNull{it.str("event_id")==id} ?: return@change
+        if(invalid) {
+            val held=row.optJSONArray("_invalidEvents") ?: JSONArray()
+            held.put(item)
+            if(held.length()>100) held.remove(0)
+            row.put("_invalidEvents",held)
+        }
+        row.put("_queue",JSONArray(events.filterNot{it===item})).put("_sync","")
         if(invalid) row.put("_warning","invalid_event").put("_invalid",row.optInt("_invalid")+1)
         else row.put("_lastUpload",System.currentTimeMillis())
         if(row.str("_warning")=="full" && row.rows("_queue").size<450) row.remove("_warning")
+    }
+    fun poll(p:Json,ok:Boolean)=change(p) { row ->
+        val at=System.currentTimeMillis()
+        row.put("_pollAt",at).put("_pollOk",ok)
+        if(ok) row.put("_lastSuccess",at)
     }
     fun notice(p:Json,reason:String)=change(p){it.put("_sync",reason)}
 }

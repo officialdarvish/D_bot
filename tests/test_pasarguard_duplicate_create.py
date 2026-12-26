@@ -90,6 +90,7 @@ def test_approved_receipt_with_collision_delivers_once_and_does_not_adopt_other_
  monkeypatch.setattr(buy,'SessionLocal',sessions)
  for name in ['send_buyer_notice','notify_paid_order','send_service_card','send_home','send_admin_notice','edit_admin_receipt_keyboard','report_bot_error']:
   monkeypatch.setattr(buy,name,AsyncMock())
+ buy.send_service_card.return_value=SimpleNamespace(message_id=12)
  monkeypatch.setattr(buy,'apply_purchase_commission',AsyncMock(return_value=0))
  async def seed():
   async with sessions() as s:

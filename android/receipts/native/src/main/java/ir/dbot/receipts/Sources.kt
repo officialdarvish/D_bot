@@ -9,6 +9,7 @@ import java.time.ZoneId
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+internal const val REGISTRY_VERSION=1
 internal const val DIRECT="android.telephony.sms"
 
 @Suppress("DEPRECATION")
@@ -76,14 +77,39 @@ internal object Discovery {
 internal fun syncSources(vault:Vault,p:Json,change:Json?=null) {
     val account=p.getJSONObject("account")
     require(p.str("role")=="device" && BankParser.known(account.str("bank_id")))
+    if(account.optInt("registry_version")!=REGISTRY_VERSION ||
+        account.optInt("template_version") !in 0..1) throw Failure(426)
     change?.put("bank_id",account.getString("bank_id"))?.put("registry_version",account.getInt("registry_version"))
     val reply=p.call("/bank-sources",if(change==null)"GET" else "POST",change)
-    if(reply.str("bank_id")!=account.str("bank_id") || reply.getInt("registry_version")!=1) throw Failure(409)
+    if(reply.str("bank_id")!=account.str("bank_id")) throw Failure(409)
+    if(reply.optInt("registry_version")!=REGISTRY_VERSION) throw Failure(426)
     vault.sources(p,reply.getJSONArray("sources"))
     if(change!=null) Discovery.cancel()
 }
 
 internal object Routing {
+    fun eligible(a:Json,pkg:String,cert:String,now:Long):Boolean {
+        if(!a.has("bank_id")) return pkg.isNotEmpty() && (pkg==a.str("package") || pkg==a.str("sms_package"))
+        if(a.optInt("registry_version",REGISTRY_VERSION)!=REGISTRY_VERSION ||
+            a.optInt("template_version") !in 0..1) return false
+        return a.rows("sources").any {
+            it.str("app_package")==pkg && it.str("bank_id")==a.str("bank_id") &&
+                it.optInt("registry_version")==REGISTRY_VERSION && it.str("approval_status")=="manual_only" &&
+                it.optInt("template_version",a.optInt("template_version"))==a.optInt("template_version") &&
+                it.optLong("valid_until")>now && it.has("signing_cert") && it.str("signing_cert")==cert
+        }
+    }
+
+    fun acceptsPackage(ctx:Context,pkg:String):Boolean {
+        val cert by lazy { ctx.certificate(pkg) }
+        val now=System.currentTimeMillis()/1000
+        return Vault(ctx).profiles().any { row ->
+            val a=row.optJSONObject("account") ?: return@any false
+            row.str("role")=="device" && (a.has("bank_id") && Discovery.waiting(row.uid) &&
+                Discovery.accepts(row.uid,pkg,Telephony.Sms.getDefaultSmsPackage(ctx)) || eligible(a,pkg,cert,now))
+        }
+    }
+
     fun source(p:Json,pkg:String,title:String,cert:String,sms:String?,now:Long):String? {
         if(p.str("role")!="device") return null
         val a=p.optJSONObject("account") ?: return null
@@ -94,9 +120,11 @@ internal object Routing {
             if(bank==text)return null
             return if(text)"bank_sms" else a.optString("source_kind","bank_notification").takeIf{it in listOf("bank_sms","bank_notification")}
         }
+        if(!eligible(a,pkg,cert,now)) return null
         val row=a.rows("sources").singleOrNull {
             it.str("app_package")==pkg && it.str("notification_title")==title &&
-            it.str("bank_id")==a.str("bank_id") && it.optInt("registry_version")==1 &&
+            it.optInt("template_version",a.optInt("template_version"))==a.optInt("template_version") &&
+            it.str("bank_id")==a.str("bank_id") && it.optInt("registry_version")==REGISTRY_VERSION &&
             it.str("approval_status")=="manual_only" && it.optLong("valid_until")>now &&
             it.has("signing_cert") && it.str("signing_cert")==cert
         } ?: return null
@@ -129,6 +157,26 @@ internal object Routing {
             if(p.has("project") || a.has("bank_id")) event.put("source_kind",kind).put("source_title",title)
             selected=p to event
         }
-        selected?.let { (p,event) -> if(vault.append(p,event)) UploadJob.send(ctx,p.uid) }
+        selected?.let { (p,event) ->
+            val accepted=vault.append(p,event)
+            if(accepted) UploadJob.send(ctx,p.uid)
+            if(!accepted || p.rows("_queue").size+1 in listOf(450,500)) runCatching { alert(ctx) }
+        }
+    }
+
+    private fun alert(ctx:Context) {
+        if(Build.VERSION.SDK_INT>=33 && ctx.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+            !=PackageManager.PERMISSION_GRANTED) return
+        val manager=ctx.getSystemService(android.app.NotificationManager::class.java) ?: return
+        if(!manager.areNotificationsEnabled()) return
+        val fa=ctx.getSharedPreferences("appearance",Context.MODE_PRIVATE).getBoolean("fa",true)
+        val channel="queue_capacity"
+        manager.createNotificationChannel(android.app.NotificationChannel(channel,
+            if(fa)"ظرفیت صف" else "Queue capacity",android.app.NotificationManager.IMPORTANCE_DEFAULT))
+        manager.notify(5821,android.app.Notification.Builder(ctx,channel)
+            .setSmallIcon(android.R.drawable.stat_notify_error).setOnlyAlertOnce(true).setContentTitle("DApp")
+            .setVisibility(android.app.Notification.VISIBILITY_PRIVATE)
+            .setContentText(if(fa)"ظرفیت صف رو به پایان است. اتصال را بررسی کنید." else "Queue at capacity or nearly full. Check connectivity.")
+            .build())
     }
 }

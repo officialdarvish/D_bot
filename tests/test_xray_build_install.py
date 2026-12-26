@@ -119,6 +119,7 @@ APP_DIR="$1"
 COMPOSE=fake_compose
 C_RED= C_NC=
 cd_app(){ cd "$APP_DIR"; }
+prepare_update(){ :; }  # isolate the build and volume gate
 install_manager_self(){ :; }
 fake_compose(){ echo "MOCK_COMPOSE:$*"; return 7; }
 wait_for_api_health(){ echo 'UNEXPECTED_HEALTH'; return 0; }

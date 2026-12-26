@@ -301,8 +301,20 @@ async def edit_sources(body:banks.Change,key=Depends(receiver_key)):
 async def pair(body: Pair, request: Request, review_only: bool = False):
     binding = ''
     if settings.RECEIPTS_ENABLED or 'x-apk-key' in request.headers:
-        fingerprint, _ = await verify(request, body.code)
+        fingerprint, nonce = await verify(request, body.code)
         binding = ':' + fingerprint
+    # A signed device may recover a lost response for the same installation
+    # and the same random request. Legacy/unsigned pairings remain single-shot.
+    request_id = request.headers.get('x-dbot-pair-request','') if binding else ''
+    if request_id and not re.fullmatch('[a-f0-9]{64}',request_id):
+        raise HTTPException(422,'شناسه اتصال معتبر نیست.')
+    token = secrets.token_urlsafe(32)
+    if request_id:
+        import base64, hmac
+        context = 'dbot-pair-v1:'+request.state.receipt_scope+binding+':'+body.code
+        token = base64.urlsafe_b64encode(hmac.digest(bytes.fromhex(request_id),context.encode(),'sha256')).decode().rstrip('=')
+    token_digest = access_digest(token + binding, request.state.receipt_scope)
+    preview = bool(request_id and request.headers.get('x-dbot-pair-check') == '1')
     async with SessionLocal.begin() as session:
         await pairing_lock(session)
         instant = now_utc()
@@ -311,8 +323,28 @@ async def pair(body: Pair, request: Request, review_only: bool = False):
             ReceiptPairing.used_at.is_(None)
         ).values(used_at=instant).returning(ReceiptPairing))
         pairing = result.scalar_one_or_none()
+        recovering = pairing is None
+        if recovering and request_id:
+            candidate = await session.get(ReceiptPairing,access_digest(body.code,request.state.receipt_scope))
+            active = await session.scalar(select(ReceiptCredential).where(
+                ReceiptCredential.digest==token_digest,ReceiptCredential.revoked.is_(False),
+                ReceiptCredential.expires_at>instant).with_for_update())
+            if (candidate and candidate.used_at and candidate.expires_at>instant and active
+                    and candidate.used_at>instant-timedelta(minutes=2)
+                    and (active.actor,active.card_id,active.role)==(candidate.actor,candidate.card_id,candidate.role)):
+                pairing = candidate
         if not pairing:
             raise HTTPException(401, 'کد اتصال نامعتبر یا مصرف شده است.')
+        if request_id:
+            from sqlalchemy.exc import IntegrityError
+            # Keep nonce consumption atomic with the pairing. record_nonce
+            # commits, so it is only suitable for a separate authentication session.
+            try:
+                async with session.begin_nested():
+                    session.add(ReceiptPairing(digest=digest(f'apk:{fingerprint}:{nonce}'),role='proof',
+                                               used_at=instant,expires_at=instant+timedelta(minutes=4)))
+            except IntegrityError:
+                raise HTTPException(401,'درخواست اتصال تکراری است.') from None
         # A reviewer can narrow the signed request, never change the link's role.
         # Failing inside the transaction rolls back used_at for the correct device.
         if review_only and pairing.role != 'review':
@@ -320,11 +352,23 @@ async def pair(body: Pair, request: Request, review_only: bool = False):
         acct = await session.get(ReceiptAccount, pairing.card_id) if pairing.card_id else None
         if pairing.role == 'device' and not acct or pairing.role == 'review' and pairing.actor not in settings.staff_ids:
             raise HTTPException(403, 'نقش اتصال دیگر معتبر نیست.')
+        if preview and not recovering:
+            # Release the reservation in this transaction. No credential is issued.
+            pairing.used_at = None
+            account = None
+            if acct:
+                rule = await session.get(ReceiptAutoPolicy, acct.card_id)
+                account = {'suffix': acct.suffix, 'card_id': acct.card_id,
+                           'source_kind': rule.primary_kind if rule else 'bank_notification',
+                           'sms_package': 'configured' if rule and rule.sms_package else ''}
+                if await session.get(ReceiptBankProfile, acct.card_id):
+                    account['bank_id'] = 'registered'
+            return {'preview': True, 'role': pairing.role, 'project': 'dbot', 'account': account}
         if settings.RECEIPTS_ENABLED and pairing.role == 'review' and admin_actor(pairing.actor):
             await prepare_cards(session)
-        token = secrets.token_urlsafe(32)
-        session.add(ReceiptCredential(digest=access_digest(token + binding, request.state.receipt_scope), role=pairing.role, actor=pairing.actor,
-                                      card_id=pairing.card_id, expires_at=instant + timedelta(days=30)))
+        if not recovering:
+            session.add(ReceiptCredential(digest=token_digest,role=pairing.role,actor=pairing.actor,
+                                          card_id=pairing.card_id,expires_at=instant+timedelta(days=30)))
         policy = await session.get(ReceiptAutoPolicy, acct.card_id) if acct else None
         info = account_view(acct, policy, request.state.receipt_scope) if acct else None
         bank = await session.get(ReceiptBankProfile,acct.card_id) if acct else None

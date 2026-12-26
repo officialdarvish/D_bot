@@ -207,6 +207,7 @@ info(){ :; }
 ok(){ echo "$*"; }
 fail(){ exit 1; }
 cd_app(){ :; }
+prepare_update(){ :; }  # isolate the build and volume gate
 install_manager_self(){ :; }
 wait_for_api_health(){ :; }
 verify_service_types_api(){ :; }

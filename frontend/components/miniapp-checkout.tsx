@@ -65,9 +65,19 @@ export function MiniAppCheckout({plan,api,onDelivered,initialOrder,renewalServic
 export function MiniAppOrderHistory({api,onSelect}:{api:<T,>(path:string,body?:unknown)=>Promise<T>;onSelect:(order:MiniAppOrder)=>void}){
  const copy = useMiniAppCopy();
  const [orders,setOrders]=useState<MiniAppOrder[]>([]),[error,setError]=useState('');
- async function load(){try{const r=await api<{orders:MiniAppOrder[]}>('/checkout/orders');setOrders(r.orders.filter(o=>!['paid','cancelled'].includes(o.status)));setError('')}catch(e){setError((e as Error).message)}}
+ const [cursor,setCursor]=useState(0),[fetching,setFetching]=useState(false);
+ async function load(before=0){
+  if(fetching)return;
+  setFetching(true);
+  try{
+   const r=await api<{orders:MiniAppOrder[];next?:number}>('/checkout/orders'+(before?'?before='+before:''));
+   const visible=r.orders.filter(o=>!['paid','cancelled'].includes(o.status));
+   setOrders(old=>before?[...old,...visible.filter(o=>!old.some(i=>i.id===o.id))]:visible);
+   setCursor(r.next||0);setError('');
+  }catch(e){setError((e as Error).message)}finally{setFetching(false)}
+ }
  useEffect(()=>{void load()},[api]);
- return <details className="ma-checkout-history"><summary>{copy('checkout.text.7d46baa740')} {orders.length?`(${fa(orders.length)})`:''}</summary><button className="ma-text" onClick={()=>void load()}><RefreshCw size={15}/>{copy('checkout.button.126c729936')}</button>{error&&<p className="ma-muted">{error}</p>}{orders.map(o=><button key={o.id} className="ma-card ma-history-row" onClick={()=>onSelect(o)}><span><b>{o.title}</b><small><bdi>{o.username}</bdi> {copy('checkout.text.6fe78d4843')} {fa(o.id)}</small></span><small>{labels(copy)[o.status]||o.status}</small></button>)}{!orders.length&&!error&&<p className="ma-muted">{copy('checkout.text.eb7ce94565')}</p>}</details>
+ return <details className="ma-checkout-history"><summary>{copy('checkout.text.7d46baa740')} {orders.length?`(${fa(orders.length)})`:''}</summary><button className="ma-text" onClick={()=>void load()}><RefreshCw size={15}/>{copy('checkout.button.126c729936')}</button>{error&&<p className="ma-muted">{error}</p>}{cursor>0&&<button className="ma-text" disabled={fetching} onClick={()=>void load(cursor)}>سفارش‌های قدیمی‌تر</button>}{orders.map(o=><button key={o.id} className="ma-card ma-history-row" onClick={()=>onSelect(o)}><span><b>{o.title}</b><small><bdi>{o.username}</bdi> {copy('checkout.text.6fe78d4843')} {fa(o.id)}</small></span><small>{labels(copy)[o.status]||o.status}</small></button>)}{!orders.length&&!error&&<p className="ma-muted">{copy('checkout.text.eb7ce94565')}</p>}</details>
 }
 
 

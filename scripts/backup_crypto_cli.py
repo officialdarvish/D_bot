@@ -45,17 +45,6 @@ def main() -> int:
             else:
                 if mode == 'private':
                     recovery_keys()
-                    async def deliver_keys():
-                        from app.api.admin_web import _telegram_send_recovery_keys, _telegram_token, _effective_backup_chat_id
-                        destination = str(values.get('backup_destination') or 'channel')
-                        target = _effective_backup_chat_id(destination, str(values.get('backup_chat_id') or values.get('backup_channel') or ''), values)
-                        if target:
-                            result = await _telegram_send_recovery_keys(await _telegram_token(values), target, destination)
-                            if not result.get('ok'):
-                                raise ValueError('Recovery key delivery failed; archive was not encrypted.')
-                        elif values.get('backup_protection_mode') == 'private':
-                            raise ValueError('Configure a backup destination before creating a private-key archive.')
-                    asyncio.run(deliver_keys())
                 encrypt_stream(sys.stdin.buffer, sys.stdout.buffer, content=ARCHIVE_CONTENT, password=password)
             return 0
         key = args.key_file.read_text(encoding='utf-8').strip() if args.key_file else ''

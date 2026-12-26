@@ -42,12 +42,36 @@ def maintain(app,private,runner,now=None):
                 images.append(tag)
             if all([run(['docker','image','rm',tag]) for tag in images]):path.unlink();result['retired_recovery_files']+=1
         except (OSError,ValueError,KeyError,TypeError):result['errors'].append(['recovery_metadata'])
-    # Only disposable build cache and dangling images over 45 days old.
-    run(['docker','builder','prune','--force','--filter','until=1080h'])
-    run(['docker','image','prune','--force','--filter','until=1080h'])
+    # No automatic engine-wide pruning on shared hosts.
     run(['docker','compose','exec','-T','api','python','-c','from app.services.disk_cleanup import cleanup_artifacts; print(cleanup_artifacts(delete=True))'])
     # Old update transcripts can accumulate; active/current requests are untouched.
     queue=app/'.web-update'
+    if queue.is_symlink() or queue.resolve()!=queue.absolute():
+        raise ValueError('Invalid update queue')
+    result['sql_retained']=0
+    result['sql_retired']=0
+    try:
+        # Never act on backups if the active recovery state cannot be read.
+        status=read(queue/'status.json')
+        current={status.get('backup'),'database-'+str(status.get('id'))+'.sql'}
+        candidates=[]
+        for path in queue.glob('database-*.sql'):
+            st=path.lstat()
+            if (re.fullmatch(r'database-[a-f0-9-]{36}\.sql',path.name) and stat.S_ISREG(st.st_mode)
+                    and st.st_uid==0 and st.st_nlink==1 and stat.S_IMODE(st.st_mode)==0o600):
+                candidates.append((st.st_mtime,path,st))
+        candidates.sort(reverse=True)
+        for index,(_,path,st) in enumerate(candidates):
+            recovery=private/('recovery-'+path.stem[9:]+'.json')
+            if (os.getenv('DBOT_RETIRE_SQL')=='1' and index>=2 and path.name not in current
+                    and not recovery.exists() and max(st.st_mtime,st.st_ctime)<now-INTERVAL
+                    and not (queue/'request.json').exists() and path.lstat()==st):
+                path.unlink()
+                result['sql_retired']+=1
+            else:
+                result['sql_retained']+=1
+    except (OSError,ValueError,TypeError,AttributeError):
+        result['sql_retained']=None
     for path in queue.glob('update-*.log'):
         try:
             info=path.lstat()

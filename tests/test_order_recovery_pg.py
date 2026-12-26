@@ -36,6 +36,7 @@ async def scenario(lab,monkeypatch):
     monkeypatch.setattr(settings,'ADMIN_IDS','99')
     for mod,keys in [(renew,['notify_paid_order','send_building_notice','edit_or_answer','handle_user_facing_error']),(buy,['notify_paid_order','send_buyer_notice','send_admin_notice','report_bot_error','send_home','send_service_card','ui_message'])]:
         for k in keys:monkeypatch.setattr(mod,k,AsyncMock())
+    buy.send_service_card.return_value=NS(message_id=7)
     monkeypatch.setattr(buy,'apply_purchase_commission',AsyncMock(return_value=0))
     bot=NS(id=1,send_photo=AsyncMock(),send_document=AsyncMock(),send_message=AsyncMock(),edit_message_reply_markup=AsyncMock())
     return s,bot
@@ -439,6 +440,8 @@ async def test_additive_schema_upgrade_twice(scenario):
         assert result.one()==('paid',None,None)
         result=await conn.exec_driver_sql('SELECT amount_irt,commission_order_id FROM wallet_transactions')
         assert result.one()==(200,None)
+        result=await conn.exec_driver_sql('SELECT operation_id FROM wallet_transactions')
+        assert result.scalar_one() is None
 
 
 async def test_admin_json_does_not_expose_provisioning_fields(scenario):
@@ -453,5 +456,72 @@ async def test_admin_json_does_not_expose_provisioning_fields(scenario):
 def test_delivery_records_confirmation_and_refuses_warning_only():
     from app.services.order_work import delivery_evidence
     assert delivery_evidence(NS(message_id=128))['delivery_message_id']==128
-    with pytest.raises(RuntimeError):
-        delivery_evidence(False)
+    for missing in (False, None, True, object(), NS(message_id=0), NS(message_id=True)):
+        with pytest.raises(RuntimeError):
+            delivery_evidence(missing)
+
+
+async def test_wallet_operation_identity_and_invalid_amounts(scenario):
+    from app.services.wallet_service import WalletService,RepeatedAdjustment
+    from app.database.models import WalletTransaction
+    from sqlalchemy import func,select
+    sessions,_=scenario
+    service=WalletService()
+
+    async def apply(method,amount,key):
+        async with sessions() as db:
+            user=await db.get(User,1)
+            try:
+                await method(db,user,amount,'test',operation_id=key)
+            except RepeatedAdjustment:
+                return False
+            return True
+
+    for method,key in ((service.add_balance,'test-credit'),(service.charge,'test-debit')):
+        results=await asyncio.gather(*(apply(method,200,key) for _ in range(2)))
+        assert sorted(results)==[False,True]
+        for amount in (-1,0,True,2**63):
+            with pytest.raises(ValueError):
+                await apply(method,amount,'bad')
+        with pytest.raises(ValueError):
+            await apply(method,201,key)
+    async with sessions() as db:
+        assert (await db.get(User,1)).wallet_balance==1000000
+        assert await db.scalar(select(func.count()).select_from(WalletTransaction))==2
+
+
+async def test_two_delivery_requests_only_one_telegram_send(scenario,monkeypatch):
+    from app.bot.handlers.admin import panel_reseller_sale as pg
+    from app.database.models import PasarGuardPanelOrder
+    s,bot=scenario
+    monkeypatch.setattr(pg,'SessionLocal',s)
+    monkeypatch.setattr(pg,'decrypt_text',lambda value:'fixture')
+    monkeypatch.setattr(pg,'login_url',lambda server:'https://example.invalid')
+    async with s.begin() as db:
+        db.add(PasarGuardPanelOrder(id=1,user_id=1,server_id=1,username='sample',password_encrypted='sample',
+                admin_id=4,amount_irt=100,receipt_file_id='photo1',status='delivery_pending'))
+    bot.send_message.return_value=NS(message_id=7)
+    answers=await asyncio.gather(pg._deliver(bot,1),pg._deliver(bot,1))
+    assert sorted(answers)==[False,True]
+    bot.send_message.assert_awaited_once()
+    async with s() as db:
+        assert (await db.get(PasarGuardPanelOrder,1)).status=='approved'
+
+
+async def test_delayed_error_does_not_change_destination(scenario,monkeypatch):
+    from app.services import error_backup
+    from app.database.models.core import ErrorRetry,Setting
+    s,bot=scenario
+    ticket=await error_backup._enqueue('order_id=42',s)
+    async with s.begin() as db:
+        item=await db.get(ErrorRetry,ticket)
+        item.due=datetime.utcnow()-timedelta(seconds=30)
+        db.add(Setting(key='backup_chat_id',value='-1234'))
+    status=await error_backup.diagnostics(s)
+    assert status['pending']==1 and status['oldest']
+    deliver=AsyncMock()
+    monkeypatch.setattr(error_backup,'_deliver',deliver)
+    await error_backup.retry_errors(bot,s)
+    deliver.assert_not_awaited()
+    async with s() as db:
+        assert (await db.get(ErrorRetry,ticket)).attempts==1

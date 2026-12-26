@@ -107,6 +107,7 @@ internal object BankParser {
         "saman" to Pattern.compile("^(?:واریز مبلغ +"+N+" *ریال|[^\\n]{1,60}، +"+N+" +ریال به حساب شما نشست[.]?) *$", Pattern.MULTILINE),
     )
     fun known(bank:String)=bank in banks
+    fun supportsPreview(bank:String,version:Int)=version==1 && bank in previews
     @JvmStatic fun senderHint(title:String)=if(title.matches(Regex("[+0-9۰-۹٠-٩]+"))) NotificationParser.normalize(title) else title
     @JvmStatic fun conflicts(host:String,project:String,card:Json,otherHost:String,otherProject:String,other:Json)=
         card.str("suffix")==other.str("suffix") && (host!=otherHost || project!=otherProject || card.str("card_id")!=other.str("card_id"))

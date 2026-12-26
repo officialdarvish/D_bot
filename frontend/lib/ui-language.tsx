@@ -81,7 +81,7 @@ const EN_FA: Record<string, string> = {
   'System': 'سیستم',
   'Service Types': 'نوع سرویس‌ها',
   'Test Account': 'اکانت تست',
-  'Profile OpenVPN': 'پروفایل OpenVPN',
+  'OpenVPN profiles': 'پروفایل OpenVPN',
   'Plans': 'پلن‌ها',
   'Payments': 'پرداخت‌ها',
   'Discount Codes': 'کدهای تخفیف',
@@ -883,7 +883,7 @@ const EN_FA: Record<string, string> = {
 };
 
 Object.assign(EN_FA, {"Path": "مسیر", "URL": "نشانی", "reseller": "نمایندگی", "public": "عمومی", "custom": "سفارشی", "ALL": "همه", "pasarguard": "پاسارگارد", "xui": "سنایی", "mikrotik": "میکروتیک","servers": "سرور", "categories": "دسته‌بندی", "accounts": "حساب", "rows": "ردیف", "selected": "انتخاب‌شده", "days": "روز", "total": "مجموع", "Scope": "دامنه نمایش", "Sender": "ارسال‌کننده", "Target": "مقصد", "Sales PDF cycle": "دوره گزارش فروش PDF", "Purchases": "خریدها", "Wallet": "کیف پول", "Joined": "تاریخ عضویت", "Test validates the bot token, confirms admin status for channels/groups, checks send permission, and creates a brand-new Telegram message on every click.": "تست، توکن ربات، دسترسی مدیریت کانال یا گروه و مجوز ارسال را بررسی می‌کند و با هر کلیک یک پیام جدید در تلگرام می‌فرستد.","plans": "پلن", "resellers": "نماینده", "codes": "کد", "profiles": "پروفایل", "operations": "عملیات", "matching items": "مورد مطابق", "Inbound mode": "حالت اینباند", "MINI APP": "مینی‌اپ", "Wallet:": "کیف پول:", "Backup restored": "بکاپ بازیابی شد", "Select at least one server for this reseller.": "حداقل یک سرور برای این نماینده انتخاب کنید.",
-  "Resseller Map and options": "نقشه و تنظیمات نمایندگی",
+  "Reseller panel sales": "فروش پنل نمایندگی",
   "Initial sale price, PAYG wallet tariffs, user limits, server, and reseller panel orders.": "روش‌های فروش نمایندگی، تعرفه‌ها، محدودیت‌ها، سرورها و سفارش‌های پنل نمایندگی.",
   "Auto update every 5 seconds": "به‌روزرسانی خودکار هر ۵ ثانیه",
   "Retrying…": "در حال تلاش مجدد…",

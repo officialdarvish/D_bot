@@ -20,6 +20,8 @@ internal data class Screen(
     val image:Bitmap?=null,val imageError:Boolean=false,val online:Boolean?=null,val queued:Int=0,
     val nearLimit:Boolean=false,val missed:Int=0,val invalid:Int=0,val lastUpload:Long=0,
     val warning:Boolean=false,val live:Boolean=false,val demo:Boolean=false,val adding:Boolean=false,
+    val blocked:Boolean=false,val archived:List<String> = emptyList(),
+    val pollAt:Long=0,val pollOk:Boolean=false,val lastSuccess:Long=0,val missedFrom:Long=0,val missedUntil:Long=0,
     val saved:Boolean=false
 ) {
     val profile get()=profiles.firstOrNull{it.id==id}
@@ -97,13 +99,21 @@ internal class ReceiptModel(app:Application):AndroidViewModel(app) {
     private fun stopMonitor(){ctx.stopService(Intent(ctx,ReceiptMonitor::class.java))}
     fun pair(raw:String)=write(reset=true) {
         val link=Link(raw.trim())
-        val result=Panel.request(link.host,"","POST","/pair",json("code" to link.code))
+        val id=vault.requestId(link)
+        fun request(check:Boolean)=Panel.request(link.host,"","POST","/pair",json("code" to link.code),id,check)
+        val first=request(true)
+        // Older panels return the final credential in the first response.
+        val result=if(first.optBoolean("preview") && !first.has("token")) {
+            vault.checkConnection(first,link.host)
+            request(false)
+        } else first
         vault.connect(result,link.host)
         stopMonitor()
         RestoreJobs.schedule(ctx)
         ""
     }
     fun select(id:String)=write(reset=true){vault.select(id);stopMonitor();""}
+    fun quarantine()=write(reset=true){vault.quarantine(it.id);stopMonitor();""}
     fun disconnect()=write(reset=true){vault.disconnect(it.id);stopMonitor();""}
     private fun active(s:Screen):Json {
         val snapshot=vault.snapshot()
@@ -196,6 +206,16 @@ internal class ReceiptModel(app:Application):AndroidViewModel(app) {
                 val p=if(id.isEmpty())null else target(rows,id,base.child)
                 val related=rows.filter{it.uid==id || it.str("_parent")==id}
                 val s=base.copy(profiles=profiles,id=id,queued=related.sumOf{it.rows("_queue").size},
+                    blocked=related.any{it.str("_sync")=="access" && it.rows("_queue").isNotEmpty()},
+                    archived=data.rows("_held").map { row ->
+                        val queue=row.rows("events")
+                        row.str("project")+" • "+row.str("host")+" • "+queue.size+" • "+
+                            queue.first().str("transaction_at")+" – "+queue.last().str("transaction_at")
+                    },
+                    missedFrom=related.map{it.optLong("_missedFrom")}.filter{it>0}.minOrNull()?:0,
+                    missedUntil=related.maxOfOrNull{it.optLong("_missedUntil")}?:0,
+                    pollAt=p?.optLong("_pollAt")?:0,pollOk=p?.optBoolean("_pollOk")==true,
+                    lastSuccess=p?.optLong("_lastSuccess")?:0,
                     nearLimit=related.any{it.rows("_queue").size>=450},
                     missed=related.sumOf{it.optInt("_unaccepted")},
                     invalid=related.sumOf{it.optInt("_invalid")},

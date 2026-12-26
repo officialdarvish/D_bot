@@ -87,8 +87,8 @@ test('Offline VPS worker gives an actionable error instead of a silently disable
  let posts=0;
  global.fetch=async(url)=>String(url).endsWith('/admin/update/start')?(posts++,response({detail:'VPS updater is offline'},409)):response(updateInfo(false));
  await render(React.createElement(SystemUpdate));await click('Details and update');
- assert.ok(text().includes('sudo dbot update'));assert.equal(button('Confirm and update VPS').disabled,false);
- await click('Confirm and update VPS');assert.equal(posts,1);assert.ok(document.querySelector('[role="alert"]'));assert.ok(text().includes('VPS updater is offline'));
+ assert.ok(text().includes('sudo dbot update'));assert.equal(button('Confirm and update VPS').disabled,true);
+ assert.equal(posts,0);assert.ok(text().includes('Check VPS connection'));
  assert.ok(!text().includes('sent to the VPS; queued'));assert.ok(document.querySelector('[role="dialog"]'));
 });
 

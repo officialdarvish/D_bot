@@ -1578,19 +1578,15 @@ async def backup_send(callback: CallbackQuery):
     try:
         # Use the same portable v4 exporter as the web panel. This keeps every
         # database table and every encrypted credential cross-installation safe.
-        from app.api.admin_web import _write_backup_file, _backup_filename, _backup_recovery_document
+        from app.api.admin_web import _write_backup_file, _backup_filename
 
         path = await _write_backup_file()
         filename = _backup_filename(path)
-        keys = _backup_recovery_document(path, filename)
-        if keys is not None:
-            await callback.message.answer_document(BufferedInputFile(keys, filename='dbot-recovery-keys.json'),
-                caption='🔑 فهرست کامل کلیدهای بازیابی D BOT؛ محرمانه است. نسخه آفلاین نگه دارید.')
         await callback.message.answer_document(
             FSInputFile(path, filename=filename),
             caption=(
                 '📦 بک‌آپ پرتابل D BOT آماده شد.\n\n'
-                '✅ حالت حفاظت مطابق تنظیمات وب‌پنل\n'
+                '✅ در حالت کلید خصوصی، فهرست کلیدها را جداگانه از وب‌پنل بگیرید و آفلاین نگه دارید.\n'
                 'در حالت AES، برای بازیابی رمز زمان ساخت بکاپ لازم است.'
             ),
         )

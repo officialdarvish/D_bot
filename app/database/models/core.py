@@ -251,6 +251,7 @@ class ResellerAccessRequest(Base):
 class PasarGuardPanelOrder(Base):
     """Card-to-card order for a restricted PasarGuard dashboard login."""
     __tablename__ = 'pasarguard_panel_orders'
+    delivery_started: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey('users.id'), index=True)
     server_id: Mapped[int] = mapped_column(ForeignKey('servers.id'), index=True)
@@ -356,6 +357,7 @@ def stamp_settlement(mapper, connection, order):
 
 class WalletTransaction(Base):
     __tablename__ = 'wallet_transactions'
+    operation_id: Mapped[str | None] = mapped_column(String(96), nullable=True, unique=True, index=True)
     commission_order_id: Mapped[int | None] = mapped_column(Integer, nullable=True, unique=True, index=True)
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey('users.id'))

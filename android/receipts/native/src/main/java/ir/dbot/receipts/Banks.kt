@@ -133,6 +133,16 @@ import java.time.ZoneId
             Hint(s.t("برای تنظیم منبع از پنل استفاده کنید.","Configure this source in the panel."))
             return@Block
         }
+        if(a.optInt("registry_version")!=REGISTRY_VERSION) {
+            Hint(s.t("نسخه فهرست منابع ناسازگار است. رسید را دستی بررسی کنید.",
+                "Unsupported registry version. Review the receipt manually."))
+            return@Block
+        }
+        Hint(if(BankParser.supportsPreview(a.str("bank_id"),a.optInt("template_version")))
+            s.t("الگوی اولیهٔ بانک موجود است. تشخیص نمونه، واریز را اثبات نمی‌کند.",
+                "Bank preview available. A recognized sample does not prove a deposit.")
+            else s.t("فقط شناسایی عمومی فعال است. الگوی اختصاصی تأیید نشده است.",
+                "Generic discovery only. No validated bank-specific template."))
         Hint(s.t("نمونه‌گیری فقط در این صفحه تا پنج دقیقه انجام می‌شود. از یک واریز واقعی استفاده کنید. شمارهٔ گزارش‌شده به‌تنهایی معتبر نیست.",
             "Sample one real deposit on this screen for up to five minutes. Reported senders are not trusted automatically."))
         if(!waiting) {
@@ -152,6 +162,8 @@ import java.time.ZoneId
                 Text(item.title+"  •  "+item.pkg)
                 if(item.reported)Hint(s.t("در فهرست گزارش‌شده","Reported candidate"))
                 if(item.amount!=null)Text(s.money(item.amount)+"  "+item.time)
+                if(item.complete)Hint(s.t("اطلاعات نمونه کامل است. آن را با گردش حساب تطبیق دهید.",
+                    "Sample fields complete. Check the transaction against your statement."))
                 if(!item.complete)Hint(s.t("نمونه ناقص است. این نمونه برای تأیید خودکار کافی نیست.","Incomplete sample. Insufficient for automatic approval."))
                 Action(s.t("تطبیق با گردش حساب","Compare with statement"),!s.loading,true){confirm=item}
             }

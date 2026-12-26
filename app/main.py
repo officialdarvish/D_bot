@@ -443,6 +443,20 @@ async def main():
     from app.services.error_backup import retry_errors
     scheduler.add_job(retry_errors, 'interval', minutes=1, args=[bot], id='retry_errors', max_instances=1)
 
+    async def track_poll(make_request, bot, method):
+        from aiogram.methods import GetUpdates
+        import time
+        response = await make_request(bot, method)
+        if isinstance(method, GetUpdates):
+            # Empty polls are also successes. Never retry a Telegram request on telemetry failure.
+            try:
+                await redis.set('dbot:bot:poll', str(int(time.time())), ex=120)
+            except Exception as exc:
+                logging.getLogger(__name__).debug('Poll telemetry unavailable (%s)',type(exc).__name__)
+        return response
+
+    bot.session.middleware(track_poll)
+
     async def signal_ready():
         from app.services.web_update import local_manifest
         await redis.set('dbot:bot:ready', str(local_manifest()['build']), ex=90)
@@ -456,7 +470,7 @@ async def main():
         connection_revision_watcher(dp, str(connection_config.get('revision') or ''))
     )
     try:
-        await bot.delete_webhook(drop_pending_updates=True)
+        await bot.delete_webhook(drop_pending_updates=False)
         await dp.start_polling(bot)
     finally:
         connection_watch_task.cancel()

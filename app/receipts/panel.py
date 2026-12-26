@@ -143,12 +143,17 @@ async def licence_config(request: Request):
     configured = activation_configured()
     license_info = await status()
     paired = []
+    names = {}
     if settings.RECEIPTS_ENABLED and license_info.get('state') == 'active':
         async with SessionLocal() as session:
             paired = list(await session.scalars(select(ReceiptCredential.actor).where(
                 ReceiptCredential.role == 'review', ReceiptCredential.actor.in_(settings.staff_ids),
                 ReceiptCredential.revoked.is_(False), ReceiptCredential.expires_at > now_utc()).distinct()))
-    return no_store(paired_reviewers=paired, default_reviewer=primary_reviewer(), reviewers=sorted(settings.staff_ids), license=license_info, live_enabled=settings.RECEIPTS_ENABLED,
+            from app.database.models import User
+            people = (await session.execute(select(User.telegram_id, User.full_name).where(
+                User.telegram_id.in_(settings.staff_ids)))).all()
+            names = {str(uid): name[:60] for uid, name in people if name}
+    return no_store(reviewer_names=names, owner_reviewers=settings.owner_ids, paired_reviewers=paired, default_reviewer=primary_reviewer(), reviewers=sorted(settings.staff_ids), license=license_info, live_enabled=settings.RECEIPTS_ENABLED,
                     panel_ready=issue is None, panel_issue=issue, activation_configured=configured,
                     issuer_issue=None if configured else ('invalid' if settings.RECEIPTS_LICENSE_URL.strip() else 'missing'),
                     purchase_url='https://t.me/officialdarvish_bot')

@@ -232,11 +232,11 @@ def _session_csrf_token(request: Request) -> str:
     return str(_sessions[token].get('csrf') or '')
 
 
-def _verify_csrf(request: Request) -> None:
+def _verify_csrf(request: Request, supplied: str = '') -> None:
     # HTML form posts and JS actions must carry a session-bound token. GET read-only
     # requests are protected by SameSite=Strict + same-origin checks in _auth_user.
     expected = _session_csrf_token(request)
-    supplied = request.headers.get('x-csrf-token') or request.query_params.get('csrf') or ''
+    supplied = request.headers.get('x-csrf-token') or supplied or ''
     if expected and hmac.compare_digest(expected, supplied):
         return
     raise HTTPException(status_code=403, detail='CSRF validation failed')
@@ -344,7 +344,10 @@ async def _auth_user(request: Request) -> str:
             raise HTTPException(status_code=401, detail='Website credentials changed; login again')
         raise HTTPException(status_code=303, headers={'Location': _with_web_prefix(request, '/login?updated=1')})
     if request.method.upper() in {'POST', 'PUT', 'PATCH', 'DELETE'}:
-        _verify_csrf(request)
+        field = ''
+        if request.url.path.endswith(('/setup/save', '/logout')) and request.method == 'POST':
+            field = str((await request.form()).get('csrf') or '')
+        _verify_csrf(request, field)
     from app.services.features import require_feature
     if '/openvpn-profiles' in request.url.path:await require_feature('openvpn')
     if any(x in request.url.path for x in ('/resellers','/pasarguard-panel-sales')):await require_feature('resellers')
@@ -1604,7 +1607,7 @@ const DBOT_I18N={};
 function setLang(lang){localStorage.setItem('dbot_lang',lang);document.documentElement.lang=lang==='en'?'en':'fa';document.documentElement.dir=lang==='en'?'ltr':'rtl';document.querySelectorAll('[data-fa]').forEach(el=>{let v=el.getAttribute(lang==='en'?'data-en':'data-fa'); if(v) el.textContent=v});document.querySelectorAll('[data-fa-placeholder]').forEach(el=>{let v=el.getAttribute(lang==='en'?'data-en-placeholder':'data-fa-placeholder'); if(v) el.placeholder=v}); if(lang==='en'){document.querySelectorAll('body *').forEach(el=>{if(el.children.length===0){let t=(el.textContent||'').trim(); if(DBOT_I18N[t]) el.textContent=DBOT_I18N[t];}})} }
 function setTheme(t){document.body.dataset.theme=t;localStorage.setItem('dbot_theme',t);document.querySelectorAll('[data-theme-btn]').forEach(b=>b.classList.toggle('primary',b.dataset.themeBtn===t));}
 /* submit handled by dbot v1.3.11 patch */
-document.addEventListener('click',e=>{let a=e.target.closest('a[data-action]');if(a){e.preventDefault();callAction(a.href)}});
+// data-action links are handled once by the delegated handler below.
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){document.querySelectorAll('.modal.open').forEach(m=>m.classList.remove('open'))}});
 document.addEventListener('DOMContentLoaded',()=>{
   setLang(localStorage.getItem('dbot_lang')||'en');
@@ -2309,11 +2312,21 @@ async def do_login(request: Request, username: str = Form(...), password: str = 
     return res
 
 
-@router.get('/logout')
-async def logout(request: Request, timeout: int = 0):
+@router.get('/logout', response_class=HTMLResponse)
+async def logout_confirmation(request: Request, _: str = Depends(_auth_user)):
+    # Bookmarks and old panels can open the form, but GET must not destroy the session.
+    action = e(_with_web_prefix(request, '/logout'))
+    csrf = e(_session_csrf_token(request))
+    return HTMLResponse(f'<form method="post" action="{action}"><input type="hidden" name="csrf" value="{csrf}">'
+                        '<button type="submit">خروج / Log out</button></form>', headers={'Cache-Control':'no-store'})
+
+
+@router.post('/logout')
+async def logout(request: Request, timeout: int = 0, _: str = Depends(_auth_user)):
     token = request.cookies.get('dbot_admin_token')
     if token: _sessions.pop(token, None)
-    res = RedirectResponse(_with_web_prefix(request, '/login' + ('?timeout=1' if timeout else '')), status_code=303)
+    target = _with_web_prefix(request, '/login' + ('?timeout=1' if timeout else ''))
+    res = JSONResponse({'ok': True}) if is_ajax(request) else RedirectResponse(target, status_code=303)
     res.delete_cookie('dbot_admin_token')
     res.delete_cookie('dbot_csrf_token')
     return res
@@ -2324,7 +2337,7 @@ from app.services.setup_theme import SETUP_WIZARD_CSS, panel_stylesheets
 def _setup_wizard_html(request: Request, values: dict[str, str], error: str = '') -> str:
     force_enabled = values.get('force_join_enabled', '0') == '1'
     rules_enabled = values.get('rules_enabled', '0') == '1'
-    action = _with_web_prefix(request, '/setup/save') + '?csrf=' + e(_session_csrf_token(request))
+    action = _with_web_prefix(request, '/setup/save')
     error_html = f'<div class="setup-feedback" data-state="error" role="alert">{e(error)}</div>' if error else ''
     channel_checked_yes = 'checked' if force_enabled else ''
     channel_checked_no = 'checked' if not force_enabled else ''
@@ -2335,7 +2348,7 @@ def _setup_wizard_html(request: Request, values: dict[str, str], error: str = ''
     return f'''<!doctype html><html lang="en" dir="ltr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Wizard Setup D Bot</title>{panel_stylesheets()}<style>{SETUP_WIZARD_CSS}</style></head><body class="setup-page">
 <header class="setup-topbar"><div class="setup-brand"><span class="setup-brand-mark" aria-hidden="true">D</span><bdi>D Bot Panel</bdi></div></header>
 <main class="setup-shell"><section class="setup-card" aria-labelledby="setup-title"><h1 id="setup-title">Wizard Setup D Bot</h1><p class="muted setup-intro">These settings are saved directly to the database and are the same values used by the Telegram bot. Until this wizard is completed, admins are redirected to this page.</p>{error_html}
-<form method="post" action="{action}"><div class="steps">
+<form method="post" action="{action}"><input type="hidden" name="csrf" value="{e(_session_csrf_token(request))}"><div class="steps">
 <section class="step"><h2>1) Required Channel Membership</h2><div class="yesno"><label><input type="radio" name="force_join_enabled" value="1" {channel_checked_yes} onchange="syncConditional()"> Yes, enable it</label><label><input type="radio" name="force_join_enabled" value="0" {channel_checked_no} onchange="syncConditional()"> No</label></div><div id="channelFields" class="conditional{channel_hidden}"><label>Channel address<input name="channel_url" dir="ltr" value="{e(values.get('channel_url',''))}" placeholder="@channel, -100..., or https://t.me/channel"></label><div class="note">When enabled, the bot must be an administrator of this channel so it can verify user membership.</div></div></section>
 <section class="step"><h2>2) Usage Rules</h2><div class="yesno"><label><input type="radio" name="rules_enabled" value="1" {rules_checked_yes} onchange="syncConditional()"> Yes, show rules</label><label><input type="radio" name="rules_enabled" value="0" {rules_checked_no} onchange="syncConditional()"> No</label></div><div id="rulesFields" class="conditional{rules_hidden}"><label>Rules text<textarea name="rules_text" dir="auto">{e(values.get('rules_text', RULES_TEXT_DEFAULT))}</textarea></label></div></section>
 <section class="step"><h2>3) Bot and Home Page Information</h2><div class="grid"><label>Admin / support Telegram username<input required placeholder="@your_support" name="support_username" dir="ltr" value="{e(values.get('support_username',''))}"></label><label class="full">Description<textarea name="admin_description" dir="auto">{e(values.get('admin_description','VPN management bot'))}</textarea></label><label class="full">Home page text<textarea name="welcome_text" dir="auto" required>{e(values.get('welcome_text', WELCOME_TEXT_DEFAULT))}</textarea></label></div></section>
@@ -2566,7 +2579,14 @@ async def disk_cleanup_run(_: str = Depends(_auth_user)):
 @router.get('/admin/api/v2/resources')
 async def live_resources_api(_: str = Depends(_auth_user)):
     # Resource polling must not rerun sales/order queries every five seconds.
-    return JSONResponse({'ok': True, 'resources': _resource_stats(),
+    from redis.asyncio import Redis
+    link = 'unknown'
+    try:
+        async with Redis.from_url(settings.REDIS_URL,socket_timeout=1,socket_connect_timeout=1) as redis:
+            link='online' if await redis.get('dbot:bot:poll') else 'stale'
+    except Exception:
+        pass
+    return JSONResponse({'ok': True, 'resources': _resource_stats(), 'telegram_poll':link,
                          'updated_at': datetime.utcnow().isoformat() + 'Z'},
                         headers={'Cache-Control': 'no-store'})
 
@@ -2842,7 +2862,6 @@ async def st_edit(request: Request, key: str = Form(...), name: str = Form(...),
         await s.commit()
     return ok(request, '/admin/service-types', 'Service type saved')
 @router.post('/admin/service-types/delete')
-@router.get('/admin/service-types/delete')
 async def st_del(request: Request, key: str, _: str = Depends(_auth_user)):
     async with SessionLocal() as s:
         obj=await s.get(Setting,key)
@@ -2860,7 +2879,6 @@ async def st_del(request: Request, key: str, _: str = Depends(_auth_user)):
     return ok(request, '/admin/service-types', 'Done')
 
 @router.post('/admin/service-types/toggle')
-@router.get('/admin/service-types/toggle')
 async def st_toggle(request: Request, key: str, _: str = Depends(_auth_user)):
     async with SessionLocal() as s:
         obj = await s.get(Setting, key)
@@ -3701,7 +3719,6 @@ async def server_edit(request: Request, sid:int, name:str=Form(...), scope:str=F
             return fail(request, 'Server updated, but panel test/inbound sync failed. Check server logs.')
     return ok(request, '/admin/servers', f'Server updated and {len(new_ids)} inbound(s) synchronized')
 @router.post('/admin/servers/{sid}/refresh')
-@router.get('/admin/servers/{sid}/refresh')
 async def server_refresh(request: Request, sid:int, _: str = Depends(_auth_user)):
     async with SessionLocal() as s:
         srv=await s.get(Server,sid)
@@ -3774,7 +3791,6 @@ async def server_refresh(request: Request, sid:int, _: str = Depends(_auth_user)
             return fail(request, 'Panel connection/inbound refresh failed: ' + (err or 'Unknown error'))
     return ok(request, '/admin/servers', f'Connection OK. {len(new_ids)} inbound(s) synchronized')
 @router.post('/admin/servers/{sid}/duplicate')
-@router.get('/admin/servers/{sid}/duplicate')
 async def server_dup(request: Request, sid:int, _: str = Depends(_auth_user)):
     async with SessionLocal() as s:
         srv=await s.get(Server,sid)
@@ -3783,7 +3799,6 @@ async def server_dup(request: Request, sid:int, _: str = Depends(_auth_user)):
         s.add(Server(name=f'{srv.name} 2',server_type=srv.server_type,panel_url=srv.panel_url,subscription_url=srv.subscription_url,username=srv.username,password_encrypted=srv.password_encrypted,category_id=srv.category_id,is_active=srv.is_active,meta=meta)); await s.commit()
     return ok(request, '/admin/servers', 'Done')
 @router.post('/admin/servers/{sid}/delete')
-@router.get('/admin/servers/{sid}/delete')
 async def server_delete(request: Request, sid:int, _: str = Depends(_auth_user)):
     async with SessionLocal() as s:
         srv=await s.get(Server,sid)
@@ -4042,7 +4057,6 @@ async def cat_edit(request: Request, cid:int, _: str = Depends(_auth_user)):
     return ok(request, '/admin/categories', 'Category saved')
 
 @router.post('/admin/categories/{cid}/delete')
-@router.get('/admin/categories/{cid}/delete')
 async def cat_del(request: Request, cid:int, _: str = Depends(_auth_user)):
     async with SessionLocal() as s:
         obj=await s.get(ServerCategory,cid)
@@ -4387,7 +4401,6 @@ async def plan_edit(request: Request, pid:int, title:str=Form(...), volume_gb:in
         schedule_pasarguard_plan_hwid_limit_sync(pid)
     return ok(request, '/admin/plans', 'Plan updated; HWID policy is syncing to active services' if new_hwid_limit != old_hwid_limit else 'Plan updated')
 @router.post('/admin/plans/{pid}/delete')
-@router.get('/admin/plans/{pid}/delete')
 async def plan_del(request: Request, pid:int, _: str = Depends(_auth_user)):
     async with SessionLocal() as s:
         obj=await s.get(Plan,pid)
@@ -4464,7 +4477,6 @@ async def reseller_plan_edit(request: Request, pid:int, title:str=Form(...), vol
     return ok(request, '/admin/plans', 'Reseller plan updated')
 
 @router.post('/admin/plans/reseller/{pid}/delete')
-@router.get('/admin/plans/reseller/{pid}/delete')
 async def reseller_plan_del(request: Request, pid:int, _: str = Depends(_auth_user)):
     async with SessionLocal() as s:
         obj=await s.get(ResellerPackage,pid)
@@ -4553,7 +4565,6 @@ async def pay_edit(request: Request, pid:int, card_number:str=Form(...), owner_n
             obj.card_number=card_number; obj.owner_name=owner_name; obj.reviewer_telegram_id=(reviewer_telegram_id if reviewer_telegram_id > 0 else None); obj.server_type=server_type; obj.server_id=server_id or None; await s.commit()
     return ok(request, '/admin/payments', 'Payment account updated')
 @router.post('/admin/payments/{pid}/delete')
-@router.get('/admin/payments/{pid}/delete')
 async def pay_del(request: Request, pid:int, _: str = Depends(_auth_user)):
     async with SessionLocal() as s:
         obj=await s.get(PaymentCard,pid)
@@ -4644,7 +4655,7 @@ async def resellers(request: Request, _: str = Depends(_auth_user)):
             days='-' if not r.expires_at else max(0,(r.expires_at-datetime.utcnow()).days)
             expiry_value = r.expires_at.date().isoformat() if r.expires_at else ''
             edit='<form method="post" action="/admin/resellers/'+str(r.id)+'/edit" class="formgrid">'+field('total_gb','Total GB','number',int((r.total_bytes or 0)/1024**3))+field('expires_at','Expiry date','date',expiry_value)+'<div class="full muted">Used and Reserved are calculated automatically. Total GB is the reseller current sellable volume.</div><div class="full"><button class="btn primary">Save</button></div></form>'
-            cards+=f"""<div class="card"><h3>🤝 {e(u.full_name or u.username or u.telegram_id)}</h3><p class="muted">ID: {u.telegram_id}</p><div class="kvs"><div class="kv"><span>Total / sellable</span><b>{gb(r.total_bytes)}</b></div><div class="kv"><span>Used</span><b>{gb(r.used_bytes)}</b></div><div class="kv"><span>Reserved / remaining</span><b>{gb(r.reserved_bytes)} / {gb(remain)}</b></div><div class="kv"><span>Remaining days</span><b>{days}</b></div></div><a class="btn success" href="/admin/resellers/{r.id}/refresh">Refresh Stats</a><button class="btn" onclick="openModal('resEdit{r.id}')">Edit</button><button class="btn danger" onclick="askDelete('/admin/resellers/{r.id}/delete')">Delete</button></div>"""+modal('resEdit'+str(r.id),'Edit resellers','Edit Reseller',edit)
+            cards+=f"""<div class="card"><h3>🤝 {e(u.full_name or u.username or u.telegram_id)}</h3><p class="muted">ID: {u.telegram_id}</p><div class="kvs"><div class="kv"><span>Total / sellable</span><b>{gb(r.total_bytes)}</b></div><div class="kv"><span>Used</span><b>{gb(r.used_bytes)}</b></div><div class="kv"><span>Reserved / remaining</span><b>{gb(r.reserved_bytes)} / {gb(remain)}</b></div><div class="kv"><span>Remaining days</span><b>{days}</b></div></div><a class="btn success" data-action="1" href="/admin/resellers/{r.id}/refresh">Refresh Stats</a><button class="btn" onclick="openModal('resEdit{r.id}')">Edit</button><button class="btn danger" onclick="askDelete('/admin/resellers/{r.id}/delete')">Delete</button></div>"""+modal('resEdit'+str(r.id),'Edit resellers','Edit Reseller',edit)
         await s.commit()
     add_form='<form method="post" action="/admin/resellers/add" class="formgrid">'+field('telegram_id','Telegram numeric ID','number')+field('full_name','Full name','text')+field('username','Telegram username','text')+field('total_gb','Total GB','number',0)+field('days','Remaining days','number',30)+'<div class="full"><button class="btn primary">Save</button></div></form>'
     return layout('Resellers','Resellers','<div class="headrow"><h2>Resellers</h2><button class="btn primary" onclick="openModal(\'resAdd\')">+ Add Reseller</button></div>'+modal('resAdd','Add Reseller','Add Reseller',add_form)+'<div class="gridcards">'+cards+'</div>','/admin/resellers', request=request)
@@ -4694,7 +4705,6 @@ async def reseller_add(request: Request, telegram_id:int=Form(...), full_name:st
     return ok(request, '/admin/resellers', 'Reseller added')
 
 @router.post('/admin/resellers/{rid}/delete')
-@router.get('/admin/resellers/{rid}/delete')
 async def reseller_delete(request: Request, rid:int, _: str = Depends(_auth_user)):
     async with SessionLocal() as s:
         obj=await s.get(ResellerAccount,rid,with_for_update=True)
@@ -5107,31 +5117,6 @@ def _backup_filename(path: str, prefix: str = 'dbot_backup') -> str:
     return f'{prefix}_{datetime.utcnow().strftime("%Y%m%d_%H%M%S")}{Path(path).suffix}'
 
 
-def _backup_recovery_document(path: str, filename: str = '') -> bytes | None:
-    with open(path, 'rb') as stream:
-        header = stream.read(HEADER_SIZE)
-        if not header.startswith(MAGIC + bytes([VERSION])):
-            return None
-        stream.seek(0)
-        digest = hashlib.file_digest(stream, 'sha256').hexdigest()
-    return recovery_bundle(backup_name=filename or Path(path).name, backup_sha256=digest)
-
-
-async def _telegram_send_recovery_keys(token: str, chat_id: str, destination: str = 'channel', *, document: bytes | None = None) -> dict:
-    document = document if document is not None else recovery_bundle()
-    path = ''
-    try:
-        with temporary_artifact(delete=False, suffix='.json') as stream:
-            stream.write(document)
-            path = stream.name
-        return await _telegram_send_backup(token, chat_id, path, destination,
-            caption='🔑 D BOT recovery keys · Sensitive: keep an offline copy. Anyone with these keys and the backup can restore it.',
-            filename='dbot-recovery-keys.json', content_type='application/json')
-    finally:
-        if path:
-            Path(path).unlink(missing_ok=True)
-
-
 async def _telegram_token(
     settings_map: dict[str, str] | None = None,
     supplied: str = '',
@@ -5314,11 +5299,6 @@ async def _telegram_send_backup(
         return {'ok': False, 'admin_ok': False, 'message': 'Backup destination is not configured'}
     if destination in {'channel', 'group'} and is_private_invite_link(chat_id):
         return {'ok': False, 'admin_ok': False, 'message': private_target_help()}
-    document = _backup_recovery_document(path, filename)
-    if document is not None:
-        result = await _telegram_send_recovery_keys(token, chat_id, destination, document=document)
-        if not result.get('ok'):
-            return {**result, 'message': 'Recovery key delivery failed; backup was not sent. ' + str(result.get('message') or '')}
     from app.services.telegram_connection import get_connection_config, prepare_runtime_connection, build_telegram_session
     try:
         config = await get_connection_config(include_secrets=True)
@@ -5562,7 +5542,6 @@ async def backup_test(
 
 
 @router.post('/admin/backup/run')
-@router.get('/admin/backup/run')
 async def backup_run(request: Request, _: str = Depends(_auth_user)):
     m = await _settings_map()
     destination = (m.get('backup_destination') or 'channel').strip()
@@ -5611,18 +5590,6 @@ async def backup_download(_: str = Depends(_auth_user)):
         path = await _write_backup_file()
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=f'Backup failed: {exc}') from exc
-    values = await _settings_map()
-    if values.get('backup_protection_mode') == 'private':
-        destination = str(values.get('backup_destination') or 'channel')
-        target = _effective_backup_chat_id(destination, str(values.get('backup_chat_id') or ''), values)
-        try:
-            result = await _telegram_send_recovery_keys(await _telegram_token(values), target, destination,
-                document=_backup_recovery_document(path, _backup_filename(path)))
-            if not result.get('ok'):
-                raise ValueError('Recovery key delivery failed. Check the backup destination and retry.')
-        except Exception:
-            Path(path).unlink(missing_ok=True)
-            raise HTTPException(status_code=400, detail='Recovery key delivery failed. Check the backup destination and retry.')
     return FileResponse(
         path,
         media_type='application/json' if path.endswith('.json') else 'application/octet-stream',
@@ -5671,15 +5638,13 @@ async def backup_protection_save(request: Request, mode: str = Form(...), aes_pa
                 # Check that an existing secret is actually usable, not just present.
                 validate_password(backup_password(current))
         if mode == 'private':
-            destination = str(current.get('backup_destination') or 'channel')
-            target = _effective_backup_chat_id(destination, str(current.get('backup_chat_id') or current.get('backup_channel') or ''), current)
-            result = await _telegram_send_recovery_keys(await _telegram_token(current), target, destination)
-            if not result.get('ok'):
-                raise ValueError('Recovery keys could not be sent. Configure and test the backup destination first.')
+            if str((await request.form()).get('offline_confirmed','')) != '1':
+                return fail(request, 'Save a separate offline recovery key list before enabling private backups.')
+            recovery_bundle()  # Confirm the existing keyring remains readable.
     except (ValueError, OSError) as exc:
         return fail(request, str(exc))
     await _save_settings_map(values)
-    return ok(request, '/admin/backup', 'Backup protection saved. Recovery keys sent.' if mode == 'private' else 'Backup protection saved.')
+    return ok(request, '/admin/backup', 'Backup protection saved.')
 
 
 @router.post('/admin/backup/restore')
@@ -5974,7 +5939,6 @@ async def test_account_save(
 
 
 @router.post('/admin/test-account/reset-usages')
-@router.get('/admin/test-account/reset-usages')
 async def test_account_reset_usages(request: Request, _: str = Depends(_auth_user)):
     async with SessionLocal() as s:
         await s.execute(delete(TestAccountUsage))
@@ -5983,7 +5947,6 @@ async def test_account_reset_usages(request: Request, _: str = Depends(_auth_use
 
 
 @router.post('/admin/test-account/delete-usage')
-@router.get('/admin/test-account/delete-usage')
 async def test_account_delete_usage(request: Request, telegram_id: str = '', _: str = Depends(_auth_user)):
     raw = str(telegram_id or '').strip()
     if not raw:
@@ -6553,7 +6516,7 @@ async def api_v2_dashboard(start_date: str | None = None, end_date: str | None =
     span_days = DASHBOARD_REVENUE_CYCLE_DAYS
     today = now.replace(hour=0, minute=0, second=0, microsecond=0)
     yesterday = today - timedelta(days=1)
-    paid_statuses = {'paid', 'approved', 'completed'}
+    from app.services.sales_report import paid_sale, sale_time
     async with SessionLocal() as s:
         anchor = await _revenue_cycle_anchor(s, now)
         start_dt, cycle_end = revenue_cycle(anchor, now)
@@ -6565,9 +6528,11 @@ async def api_v2_dashboard(start_date: str | None = None, end_date: str | None =
             return func.coalesce(func.sum(case((condition, value), else_=0)), 0)
         active_period = (Order.created_at >= start_dt) & (Order.created_at < end_dt)
         previous_period = (Order.created_at >= previous_start) & (Order.created_at < previous_end)
-        paid = Order.status.in_(paid_statuses)
+        paid = paid_sale()
+        when = sale_time()
         sales, prev_sales, today_orders, previous_orders, total_orders, completed_orders = (await s.execute(select(
-            summed(paid & active_period, Order.amount_irt), summed(paid & previous_period, Order.amount_irt),
+            summed(paid & (when >= start_dt) & (when < end_dt), Order.amount_irt),
+            summed(paid & (when >= previous_start) & (when < previous_end), Order.amount_irt),
             summed(active_period), summed(previous_period), func.count(Order.id), summed(paid),
         ))).one()
         users_total, users_today, users_yesterday, wallet_total = (await s.execute(select(
@@ -6583,12 +6548,12 @@ async def api_v2_dashboard(start_date: str | None = None, end_date: str | None =
             select(func.count(ResellerAccount.id)).scalar_subquery(),
             select(func.count(ClientService.id)).where(ClientService.is_active == True).scalar_subquery(),
         ))).one()
-        recent = (await s.execute(select(Order).where(Order.created_at >= start_dt, Order.created_at < end_dt, Order.receipt_file_id.is_not(None), Order.receipt_file_id != '').order_by(Order.id.desc()).limit(8))).scalars().all()
+        recent = (await s.execute(select(Order).where(Order.created_at >= start_dt, Order.created_at < end_dt).order_by(Order.id.desc()).limit(8))).scalars().all()
         user_ids = [o.user_id for o in recent]
         plan_ids = [o.plan_id for o in recent if o.plan_id]
         users = {u.id: u for u in (await s.execute(select(User).where(User.id.in_(user_ids)))).scalars().all()} if user_ids else {}
         plans = {p.id: p for p in (await s.execute(select(Plan).where(Plan.id.in_(plan_ids)))).scalars().all()} if plan_ids else {}
-        rows = (await s.execute(select(func.date(func.coalesce(Order.paid_at, Order.created_at)), func.coalesce(func.sum(Order.amount_irt), 0)).where(~Order.payment_method.startswith('wallet_topup:'), Order.status.in_(paid_statuses), func.coalesce(Order.paid_at, Order.created_at) >= start_dt, func.coalesce(Order.paid_at, Order.created_at) < end_dt).group_by(func.date(func.coalesce(Order.paid_at, Order.created_at))).order_by(func.date(func.coalesce(Order.paid_at, Order.created_at))))).all()
+        rows = (await s.execute(select(func.date(func.coalesce(Order.paid_at, Order.created_at)), func.coalesce(func.sum(Order.amount_irt), 0)).where(paid, when >= start_dt, when < end_dt).group_by(func.date(func.coalesce(Order.paid_at, Order.created_at))).order_by(func.date(func.coalesce(Order.paid_at, Order.created_at))))).all()
         mapped = {str(d): int(v or 0) for d, v in rows}
         chart_data = []
         for i in range(min(span_days, (now.date() - start_dt.date()).days + 1)):
@@ -6623,7 +6588,8 @@ async def api_v2_users(page:int=1, page_size:int=50, q:str='', _: str = Depends(
         total=await s.scalar(select(func.count()).select_from(stmt.subquery())) or 0
         users=(await s.execute(stmt.order_by(User.id.desc()).offset(offset).limit(page_size))).scalars().all()
         ids=[u.id for u in users]
-        purchases=dict((await s.execute(select(Order.user_id, func.count(Order.id)).where(Order.user_id.in_(ids)).group_by(Order.user_id))).all()) if ids else {}
+        from app.services.sales_report import paid_sale
+        purchases=dict((await s.execute(select(Order.user_id, func.count(Order.id)).where(Order.user_id.in_(ids),paid_sale()).group_by(Order.user_id))).all()) if ids else {}
         reseller_ids=set((await s.execute(select(ResellerAccount.user_id).where(ResellerAccount.user_id.in_(ids)))).scalars().all()) if ids else set()
     items=[]
     for u in users:
@@ -6874,7 +6840,6 @@ async def openvpn_profile_edit(request: Request, pid: int, name: str = Form(...)
     return ok(request, '/admin/openvpn-profiles', 'OpenVPN profile updated')
 
 @router.post('/admin/openvpn-profiles/{pid}/delete')
-@router.get('/admin/openvpn-profiles/{pid}/delete')
 async def openvpn_profile_delete(request: Request, pid: int, _: str = Depends(_auth_user)):
     async with SessionLocal() as s:
         p = await s.get(OpenVPNProfile, pid)
@@ -6884,7 +6849,6 @@ async def openvpn_profile_delete(request: Request, pid: int, _: str = Depends(_a
 
 
 @router.post('/admin/toggle/plans/{pid}')
-@router.get('/admin/toggle/plans/{pid}')
 async def toggle_public_plan(request: Request, pid: int, _: str = Depends(_auth_user)):
     async with SessionLocal() as s:
         plan = await s.get(Plan, pid)
@@ -6896,7 +6860,6 @@ async def toggle_public_plan(request: Request, pid: int, _: str = Depends(_auth_
     return ok(request, '/admin/plans', f'Plan {status}')
 
 @router.post('/admin/toggle/reseller-plans/{pid}')
-@router.get('/admin/toggle/reseller-plans/{pid}')
 async def toggle_reseller_plan(request: Request, pid: int, _: str = Depends(_auth_user)):
     async with SessionLocal() as s:
         plan = await s.get(ResellerPackage, pid)
@@ -6908,7 +6871,6 @@ async def toggle_reseller_plan(request: Request, pid: int, _: str = Depends(_aut
     return ok(request, '/admin/plans', f'Reseller plan {status}')
 
 @router.post('/admin/toggle/servers/{sid}')
-@router.get('/admin/toggle/servers/{sid}')
 async def toggle_server(request: Request, sid: int, _: str = Depends(_auth_user)):
     async with SessionLocal() as s:
         server = await s.get(Server, sid)
@@ -6927,7 +6889,6 @@ async def toggle_server(request: Request, sid: int, _: str = Depends(_auth_user)
     return ok(request, '/admin/servers', f'Server {status}')
 
 @router.post('/admin/toggle/categories/{cid}')
-@router.get('/admin/toggle/categories/{cid}')
 async def toggle_category(request: Request, cid: int, _: str = Depends(_auth_user)):
     async with SessionLocal() as s:
         category = await s.get(ServerCategory, cid)
@@ -6946,7 +6907,6 @@ async def toggle_category(request: Request, cid: int, _: str = Depends(_auth_use
     return ok(request, '/admin/categories', f'Category {status}')
 
 @router.post('/admin/toggle/openvpn-profiles/{pid}')
-@router.get('/admin/toggle/openvpn-profiles/{pid}')
 async def toggle_openvpn_profile(request: Request, pid: int, _: str = Depends(_auth_user)):
     async with SessionLocal() as s:
         profile = await s.get(OpenVPNProfile, pid)
@@ -7175,7 +7135,6 @@ async def api_v2_resellers(_: str = Depends(_auth_user)):
     return {'ok':True,'items':items}
 
 
-@router.get('/admin/resellers/{rid}/refresh')
 @router.post('/admin/resellers/{rid}/refresh')
 async def reseller_refresh_accounting(request: Request, rid: int, _: str = Depends(_auth_user)):
     """Refresh panel snapshots and rebuild all reseller counters safely.
@@ -7672,7 +7631,8 @@ async def upload_tutorial_video(request:Request,file:UploadFile=File(...),_:str=
 @router.get('/admin/api/v2/error-logs/settings')
 async def error_log_settings(_: str = Depends(_auth_user)):
     values = await _settings_map()
-    return {'ok': True, 'settings': {
+    from app.services.error_backup import diagnostics
+    return {'ok': True, 'queue':await diagnostics(SessionLocal), 'settings': {
         'mode': values.get('error_log_mode', 'backup'),
         'destination': values.get('error_log_destination', 'channel'),
         'chat_id': values.get('error_log_chat_id', ''),

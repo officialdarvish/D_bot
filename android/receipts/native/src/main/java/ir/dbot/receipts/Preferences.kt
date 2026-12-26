@@ -19,6 +19,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlinx.coroutines.delay
 
+private fun localTime(time:Long)=java.text.DateFormat.getDateTimeInstance().format(java.util.Date(time))
+
 @Composable internal fun Toggle(label:String,checked:Boolean,onChange:(Boolean)->Unit) {
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
         Text(label,Modifier.weight(1f))
@@ -26,6 +28,11 @@ import kotlinx.coroutines.delay
     }
 }
 @Composable internal fun Preferences(s:Screen,vm:ReceiptModel){
+    val context=LocalContext.current
+    val build=remember(context) { context.packageManager.getPackageInfo(context.packageName,0) }
+    @Suppress("DEPRECATION")
+    val code=if(Build.VERSION.SDK_INT>=28)build.longVersionCode else build.versionCode.toLong()
+    var quarantine by remember(s.id){mutableStateOf(false)}
     var disconnect by remember{mutableStateOf(false)}
     Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical=12.dp),verticalArrangement=Arrangement.spacedBy(Gap)){
         Block(s.t("ظاهر و زبان","Appearance")){
@@ -51,14 +58,28 @@ import kotlinx.coroutines.delay
                         (if(p.device)"•••• "+p.suffix else s.t("مدیر","Reviewer"))
                     Action((if(p.id==s.id)"✓  " else "")+label+"\n"+p.host,!s.loading && p.id!=s.id){vm.select(p.id)}
                 }
+                if(s.pollAt>0) {
+                    Hint(s.t("آخرین پایش زمان‌بندی‌شده","Last scheduled check")+" • "+localTime(s.pollAt)+
+                        if(s.pollOk)s.t(" • موفق"," • OK") else s.t(" • ناموفق"," • Failed"))
+                    if(!s.pollOk && s.lastSuccess>0) Hint(s.t("آخرین موفقیت ","Last success ")+localTime(s.lastSuccess))
+                } else Hint(s.t("هنوز پایش پس‌زمینه ثبت نشده است.","No background check recorded yet."))
+                if(s.blocked) Action(s.t("بایگانی صف و قطع اتصال","Archive queue and disconnect"),!s.loading){quarantine=true}
+                if(s.archived.isNotEmpty()) {
+                    Hint(s.t("صف‌های بایگانی‌شده برای بررسی دستی","Archived queues for manual review"))
+                    s.archived.forEach{Text(it)}
+                }
                 Action(s.t("افزودن اتصال","Add connection"),!s.loading,true){vm.add(true)}
                 Action(s.t("قطع اتصال فعلی","Disconnect current profile"),!s.loading && s.queued==0){disconnect=true}
             }
+            if(quarantine && s.blocked)Confirm(s,s.t("قطع اتصال مسدودشده؟","Disconnect blocked profile?"),
+                s.t("صف‌های وابسته فقط در این گوشی رمزگذاری و بایگانی می‌شوند. رسیدها را دستی بررسی کنید. به اتصال تازه منتقل نمی‌شوند.",
+                    "Related queues stay encrypted on this phone for manual reconciliation. They cannot be sent through a new connection."),
+                {quarantine=false}){quarantine=false;vm.quarantine()}
             if(disconnect)Confirm(s,s.t("قطع اتصال؟","Disconnect?"),s.t("اتصال محلی و منابع وابسته حذف می‌شوند. برای اتصال دوباره لینک تازه لازم است.",
                 "Removes the local profile and its linked sources. A fresh pairing link will be required."),{disconnect=false}){vm.disconnect()}
             Permissions(s,s.profile?.device==true)
         }
-        Hint("DApp 0.3.2 • B34\n© 2026 Darvish Style / D BOT")
+        Hint("DApp "+build.versionName+" • "+code+"\n© 2026 Darvish Style / D BOT")
     }
 }
 
@@ -71,6 +92,7 @@ import kotlinx.coroutines.delay
         "Since pairing, ${s.missed} not queued and ${s.invalid} invalid. Review manually."))
     if(s.lastUpload>0) Hint(s.t("آخرین ارسال موفق · ","Last upload · ")+
         java.text.DateFormat.getDateTimeInstance().format(java.util.Date(s.lastUpload)))
+    if(s.missedFrom>0)Hint(s.t("بازهٔ ثبت‌نشده ","Missed interval ")+localTime(s.missedFrom)+" – "+localTime(s.missedUntil))
     if(s.warning)Text(s.t("صف یا دسترسی دستگاه را بررسی کنید. موارد نامعتبر را دستی پیگیری کنید.",
         "Check upload status and device access. Review invalid events manually."),color=MaterialTheme.colorScheme.error)
     if(s.queued>0 || s.warning)Action(s.t("ارسال دوباره","Retry upload")){vm.retry()}

@@ -31,16 +31,27 @@ async def remember(factory, bot, order, chat_id, sent, *, detail=False):
         return
     if getattr(getattr(sent, 'chat', None), 'id', chat_id) != chat_id:
         return
-    try:
-        async with factory.begin() as session:
-            await session.execute(conflict_safe_insert(session, Message).values(
-                order_id=order.id, bot_id=bot_id, chat_id=chat_id, message_id=mid,
-                file_digest=sha256(order.receipt_file_id.encode()).hexdigest(),
-                shown=order.status, due=now_utc(), is_detail=detail,
-            ).on_conflict_do_nothing())
-    except Exception as exc:
-        # Never resend the photo or tell the buyer the upload failed.
-        log.warning('Receipt message registration failed (%s)', type(exc).__name__)
+    for attempt in range(3):
+        try:
+            async with factory.begin() as session:
+                await session.execute(conflict_safe_insert(session, Message).values(
+                    order_id=order.id, bot_id=bot_id, chat_id=chat_id, message_id=mid,
+                    file_digest=sha256(order.receipt_file_id.encode()).hexdigest(),
+                    shown=order.status, due=now_utc(), is_detail=detail,
+                ).on_conflict_do_nothing())
+            return
+        except Exception as exc:
+            if attempt < 2:
+                await asyncio.sleep(.2 * (attempt + 1))
+                continue
+            log.error('Receipt status registration failed order=%d (%s)', order.id, type(exc).__name__)
+            # Do not leave live action buttons on an untracked photo.
+            try:
+                await bot.edit_message_reply_markup(chat_id=chat_id, message_id=mid,
+                    reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
+                        text='مشاهدهٔ وضعیت و بررسی', callback_data=f'pending_receipts:order:{order.id}')]]))
+            except Exception as edit_error:
+                log.warning('Receipt fallback unavailable order=%d (%s)', order.id, type(edit_error).__name__)
 
 
 def keyboard(status, oid):

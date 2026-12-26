@@ -1,10 +1,7 @@
 from __future__ import annotations
 from app.bot.ui_navigation import terminal_delivery
-from app.services.disk_cleanup import temporary_artifact
 
-import tempfile
-
-from aiogram.types import FSInputFile, InlineKeyboardMarkup, InlineKeyboardButton
+from aiogram.types import BufferedInputFile, InlineKeyboardMarkup, InlineKeyboardButton
 from sqlalchemy import select
 
 from app.database.session import SessionLocal
@@ -50,7 +47,7 @@ async def find_openvpn_profile(session, service: ClientService, server: Server |
 
 
 @terminal_delivery
-async def send_openvpn_profile_document(bot, chat_id: int, service_id: int, caption: str | None = None, reply_markup: InlineKeyboardMarkup | None = None) -> bool:
+async def send_openvpn_profile_document(bot, chat_id: int, service_id: int, caption: str | None = None, reply_markup: InlineKeyboardMarkup | None = None):
     async with SessionLocal() as session:
         svc = await session.get(ClientService, int(service_id))
         if not svc:
@@ -60,15 +57,18 @@ async def send_openvpn_profile_document(bot, chat_id: int, service_id: int, capt
         prof = await find_openvpn_profile(session, svc, server, plan)
         if not prof:
             return False
-        path = temporary_artifact(delete=False, suffix='.ovpn').name
-        with open(path, 'w', encoding='utf-8') as f:
-            f.write(prof.content or '')
+        content = (prof.content or '').encode('utf-8')
+        if not content:
+            raise ValueError('Empty OpenVPN profile')
         file_name = prof.file_name or f'{prof.name}.ovpn'
-    await bot.send_document(
+    result = await bot.send_document(
         chat_id,
-        FSInputFile(path, filename=file_name),
+        BufferedInputFile(content, filename=file_name),
         caption=caption or OPENVPN_PROFILE_CAPTION,
         parse_mode='HTML',
         reply_markup=config_restart_keyboard(reply_markup or profile_home_keyboard()),
     )
-    return True
+    mid = getattr(result, 'message_id', None)
+    if type(mid) is not int or mid <= 0:
+        raise RuntimeError('No attachment acknowledgement')
+    return result

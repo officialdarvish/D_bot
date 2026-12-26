@@ -29,7 +29,8 @@ def test_setup_title_navigation_and_sensitive_fields(monkeypatch):
     for name in ('setupBack','setupNext','setupFinish','setupProgress','setupLanguage','setupStepTitle'):
         assert page.count(f'id="{name}"')==1
     assert 'A &lt; B' not in page and 'name="bot_name"' not in page
-    assert '/private/setup/save?csrf=' in page
+    assert '/private/setup/save' in page and '?csrf=' not in page
+    assert 'type="hidden" name="csrf"' in page
     assert 'data-server="password"' in page and 'name="password"' not in page
     assert 'data-setup-restore="aes_password"' in page
     assert '/private/setup/options/discounts' in page

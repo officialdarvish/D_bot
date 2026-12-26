@@ -225,8 +225,8 @@ const navGroups: { label: string; items: { key: SectionKey; title: string; href:
       { key: 'payments', title: 'Payments', href: '/admin/payments', icon: CreditCard },
       { key: 'discounts', title: 'Discount Codes', href: '/admin/discounts', icon: Tag },
       { key: 'test-account', title: 'Test Account', href: '/admin/test-account', icon: ShieldCheck },
-      { key: 'openvpn-profiles', title: 'Profile OpenVPN', href: '/admin/openvpn-profiles', icon: FileText },
-      { key: 'pasarguard-panel-sales', title: 'Resseller Map and options', href: '/admin/pasarguard-panel-sales', icon: Wallet }
+      { key: 'openvpn-profiles', title: 'OpenVPN profiles', href: '/admin/openvpn-profiles', icon: FileText },
+      { key: 'pasarguard-panel-sales', title: 'Reseller panel sales', href: '/admin/pasarguard-panel-sales', icon: Wallet }
     ]
   },
   { label: 'Users', items: [{ key: 'users', title: 'Users', href: '/admin/users', icon: Users }, { key: 'resellers', title: 'Resellers', href: '/admin/resellers', icon: UserCog }] },
@@ -242,8 +242,8 @@ const sectionTitles: Record<SectionKey, { title: string; subtitle: string }> = {
   dashboard: { title: 'Dashboard', subtitle: '' },
   'service-types': { title: 'Service Types', subtitle: 'Create and manage the service categories visible inside the bot.' },
   'test-account': { title: 'Test Account', subtitle: 'Configure the trial account users can receive from the Telegram bot.' },
-  'openvpn-profiles': { title: 'Profile OpenVPN', subtitle: 'Upload, edit, view and bind .ovpn server profiles for MikroTik / Custom plans.' },
-  'pasarguard-panel-sales': { title: 'Resseller Map and options', subtitle: 'Initial sale price, PAYG wallet tariffs, user limits, server, and reseller panel orders.' },
+  'openvpn-profiles': { title: 'OpenVPN profiles', subtitle: 'Upload, edit, view and bind .ovpn server profiles for MikroTik / Custom plans.' },
+  'pasarguard-panel-sales': { title: 'Reseller panel sales', subtitle: 'Initial sale price, PAYG wallet tariffs, user limits, server, and reseller panel orders.' },
   plans: { title: 'Plans', subtitle: 'Public plans and reseller packages with real server bindings.' },
   payments: { title: 'Payments', subtitle: 'Card-to-card and account destinations for public and reseller payments.' },
   discounts: { title: 'Discount Codes', subtitle: 'Percentage and fixed Toman discount codes with per-user limits.' },
@@ -442,12 +442,25 @@ export function AdminDashboard({ initialSection }: { initialSection: SectionKey 
 
   async function runAction(path: string, message = 'Action completed') {
     const discountDelete = /^\/admin\/discounts\/\d+\/delete$/.test(path);
+    const fa = document.documentElement.lang === 'fa';
+    const target = new URL(path, window.location.origin);
+    const parts = target.pathname.split('/').filter(p => p && !['admin', 'toggle', 'delete'].includes(p));
+    const key = parts.includes('reseller') ? 'reseller-plans' : parts[0];
+    const entities:Record<string,[string,string]> = {
+      'openvpn-profiles':['پروفایل OpenVPN', 'OpenVPN profile'], servers:['سرور','server'],
+      categories:['دسته‌بندی','category'], plans:['تعرفه','plan'], 'reseller-plans':['تعرفهٔ نمایندگی','reseller plan'],
+      payments:['کارت پرداخت','payment card'], resellers:['نماینده','reseller'], 'service-types':['نوع سرویس','service type'],
+    };
+    const label = entities[key]?.[fa ? 0 : 1] || (fa ? 'مورد انتخاب‌شده' : 'selected item');
+    const id = target.searchParams.get('key') || parts.find(p => /^\d+$/.test(p)) || '';
+    const subject = label + (id ? ' #' + id : '');
     const confirmation = discountDelete
-      ? 'Delete this discount? Used codes will be archived to preserve order history.'
-      : 'Are you sure?';
-    if (!window.confirm(discountDelete && document.documentElement.lang === 'fa'
-      ? 'این کد حذف شود؟ در صورت وجود سابقه، تاریخچه سفارش‌ها در آرشیو حفظ می‌شود.'
-      : confirmation)) return;
+      ? (fa ? 'این کد حذف شود؟ در صورت وجود سابقه، تاریخچه سفارش‌ها در آرشیو حفظ می‌شود.'
+            : 'Delete this discount? Used codes will be archived to preserve order history.')
+      : target.pathname.endsWith('/delete')
+        ? (fa ? subject + ' حذف شود؟' : 'Delete ' + subject + '?')
+        : (fa ? 'وضعیت ' + subject + ' تغییر کند؟' : 'Change status of ' + subject + '?');
+    if (!window.confirm(confirmation)) return;
     try {
       const result = discountDelete ? await submitForm(path, {}) : await getAction(path);
       show(discountDelete ? result?.message || message : message, true);
@@ -490,7 +503,7 @@ export function AdminDashboard({ initialSection }: { initialSection: SectionKey 
         }}
       >
         <div className="sidebar-head">
-          <a className="brand" href={navPrefix + '/admin'} onClick={(event) => openSection({ key: 'dashboard', href: '/admin' }, event)}>
+          <a className="brand" aria-label="D BOT" href={navPrefix + '/admin'} onClick={(event) => openSection({ key: 'dashboard', href: '/admin' }, event)}>
             <div className="logo-mark"><span>D</span></div>
             <div className="brand-copy"><strong>D BOT</strong></div>
           </a>
@@ -577,14 +590,23 @@ function ProfileModal({ avatar, setAvatar, onClose, show }: { avatar: string; se
   function upload(file?: File | null) {
     if (!file) return;
     if (!file.type.startsWith('image/')) { show('Please choose an image file', false); return; }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const data = String(reader.result || '');
-      localStorage.setItem('dbot_admin_avatar', data);
-      setAvatar(data);
-      show('Profile photo updated', true);
+    const fa = document.documentElement.lang === 'fa';
+    const failed = () => show(fa?'ذخیرهٔ عکس ممکن نشد. تصویر یا فضای مرورگر را بررسی کنید.':'Could not save this image. Check the file and browser storage.',false);
+    if(file.size > 4*1024*1024){show(fa?'حداکثر حجم عکس ۴ مگابایت است.':'Choose an image up to 4 MB.',false);return;}
+    const url = URL.createObjectURL(file);
+    const image=new Image();
+    image.onerror=()=>{URL.revokeObjectURL(url);failed()};
+    image.onload=()=>{
+      try{
+        const canvas=document.createElement('canvas'),size=Math.min(image.width,image.height);
+        canvas.width=canvas.height=Math.min(320,size);
+        canvas.getContext('2d')!.drawImage(image,(image.width-size)/2,(image.height-size)/2,size,size,0,0,canvas.width,canvas.height);
+        const data=canvas.toDataURL('image/jpeg',.88);
+        localStorage.setItem('dbot_admin_avatar',data);
+        setAvatar(data);show('Profile photo updated',true);
+      }catch{failed()}finally{URL.revokeObjectURL(url)}
     };
-    reader.readAsDataURL(file);
+    image.src=url;
   }
   return (
     <AdminDialog label="Admin Profile" onClose={onClose}>
@@ -594,7 +616,16 @@ function ProfileModal({ avatar, setAvatar, onClose, show }: { avatar: string; se
         <p className="muted">Role: <b>Owner</b></p>
         <label className="btn primary file-btn"><Upload size={16} /> Upload profile image<input type="file" accept="image/*" onChange={(e) => upload(e.target.files?.[0])} /></label>
         <button className="btn" onClick={() => { localStorage.removeItem('dbot_admin_avatar'); setAvatar(''); show('Profile photo removed', true); }}>Remove photo</button>
-        <a className="btn danger" href={publicWebPath('/logout')}><LogOut size={16} /> Logout</a>
+        <button className="btn danger" type="button" onClick={async () => {
+          try { await getAction('/logout'); }
+          catch (err) {
+            if (!(err instanceof Error && err.message === 'AUTH_REQUIRED')) {
+              show(document.documentElement.lang === 'fa' ? 'خروج انجام نشد. دوباره تلاش کنید.' : 'Logout failed. Please retry.', false);
+              return;
+            }
+          }
+          window.location.assign(publicWebPath('/login'));
+        }}><LogOut size={16} /> Logout</button>
       </motion.div>
     </AdminDialog>
   );
@@ -626,15 +657,15 @@ function SectionRenderer(props: { features?: Record<string, boolean>; featuresEr
 
 function useApi<T>(path: string, reloadKey: number, setAuthRequired: (v: boolean) => void, backgroundRefresh = false) {
   const [data, setData] = useState<T | null>(null);
+  const [lastSuccess,setLastSuccess]=useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   useEffect(() => {
     let cancelled = false;
     const controller = new AbortController();
-    if (!backgroundRefresh) setLoading(true);
-    setError('');
+    if (!backgroundRefresh) {setLoading(true);setError('');}
     fetchJson<T>(path, controller.signal)
-      .then((json) => { if (!cancelled) setData(json); })
+      .then((json) => { if (!cancelled) {setData(json);setError('');setLastSuccess(new Date().toLocaleTimeString());} })
       .catch((err) => {
         if (cancelled || controller.signal.aborted) return;
         const msg = err instanceof Error ? err.message : String(err);
@@ -644,14 +675,14 @@ function useApi<T>(path: string, reloadKey: number, setAuthRequired: (v: boolean
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; controller.abort(); };
   }, [path, reloadKey, setAuthRequired, backgroundRefresh]);
-  return { data, loading, error, setData };
+  return { data, loading, error, setData, lastSuccess };
 }
 
 function DashboardSection({ reloadKey, setAuthRequired, show }: any) {
   const {language, t} = useUiLanguage();
   const [resetting, setResetting] = useState(false);
   const [refreshCycle, setRefreshCycle] = useState(0);
-  const { data, loading, error } = useApi<DashboardApi>('/admin/api/v2/dashboard', reloadKey + refreshCycle, setAuthRequired, true);
+  const { data, loading, error, lastSuccess } = useApi<DashboardApi>('/admin/api/v2/dashboard', reloadKey + refreshCycle, setAuthRequired, true);
   useEffect(() => {
     const interval = window.setInterval(() => {
       if (document.visibilityState !== 'hidden') setRefreshCycle((v) => v + 1);
@@ -659,7 +690,7 @@ function DashboardSection({ reloadKey, setAuthRequired, show }: any) {
     return () => window.clearInterval(interval);
   }, []);
   const rawChartData = data?.chart_ranges?.[0]?.data || [];
-  const chartData = rawChartData;
+  const chartData = rawChartData.map(row=>({...row,label:new Date(row.date+'T00:00:00Z').toLocaleDateString(language==='fa'?'fa-IR':'en-US',{day:'numeric',month:'short',timeZone:'UTC'})}));
   const chartTicks = Array.from(new Set([...chartData.filter((_, index) => index % 3 === 0).map((row) => row.label), ...(chartData.length ? [chartData[chartData.length - 1].label] : [])]));
   const stats = data?.stats || {};
   if (loading) return <SkeletonGrid />;
@@ -669,11 +700,12 @@ function DashboardSection({ reloadKey, setAuthRequired, show }: any) {
   const statCards = [
     { label: 'Total Revenue', value: toman(displaySales), trend: displayTrend, icon: Gauge, cls: 'purple' },
     { label: 'New Orders', value: money(stats.today_orders), trend: stats.orders_change, icon: ShoppingCart, cls: 'blue' },
-    { label: 'Total Users', value: money(stats.users_total), trend: stats.users_change, icon: Users, cls: 'green' },
-    { label: 'Active Services', value: money(stats.active_services), trend: stats.conversion_rate, icon: Server, cls: 'cyan' }
+    { label: 'Total Users', value: money(stats.users_total), trend: stats.users_change, comparison: language==='fa'?'ثبت‌نام امروز نسبت به دیروز':'Signups today vs yesterday', icon: Users, cls: 'green' },
+    { label: 'Active Services', value: money(stats.active_services), trend: null, icon: Server, cls: 'cyan' }
   ];
   return (
     <>
+      {error&&<div className="settings-error" role="alert">{language==='fa'?'اطلاعات قدیمی است. آخرین دریافت موفق ':'Data may be stale. Last success '}{lastSuccess} <button type="button" className="btn" onClick={()=>setRefreshCycle(x=>x+1)}>{language==='fa'?'تلاش دوباره':'Retry'}</button></div>}
       <div className="cards4">
         {statCards.map((card, index) => <StatCard key={card.label} {...card} index={index} />)}
       </div>
@@ -699,16 +731,17 @@ function DashboardSection({ reloadKey, setAuthRequired, show }: any) {
   );
 }
 
-function StatCard({ label, value, trend, icon: Icon, cls, index }: any) {
+function StatCard({ label, value, trend, comparison, icon: Icon, cls, index }: any) {
   return (
     <motion.div className={`card stat-card ${cls}`} initial={{ opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: index * .06 }}>
-      <div className="stat-head"><div><div className="stat-label">{label}</div><div className="stat-value">{value}</div><div className="stat-trend">{pct(trend)} <span className="muted">vs previous range</span></div></div><div className="stat-icon"><Icon size={22} /></div></div>
+      <div className="stat-head"><div><div className="stat-label">{label}</div><div className="stat-value">{value}</div>{trend!=null&&<div className="stat-trend">{pct(trend)} <span className="muted">{comparison||'vs previous range'}</span></div>}</div><div className="stat-icon"><Icon size={22} /></div></div>
     </motion.div>
   );
 }
 
 function SystemStatus({ resources, setAuthRequired }: { resources: ResourceMetric[]; setAuthRequired: (v: boolean) => void }) {
   const [rows, setRows] = useState<ResourceMetric[]>(resources || []);
+  const [telegram,setTelegram]=useState('unknown');
   const [lastUpdated, setLastUpdated] = useState('');
   const [stale, setStale] = useState(false);
   useEffect(() => {
@@ -725,9 +758,9 @@ function SystemStatus({ resources, setAuthRequired }: { resources: ResourceMetri
       pending = true;
       controller = new AbortController();
       try {
-        const result = await fetchJson<{ ok: boolean; resources: ResourceMetric[]; updated_at: string }>('/admin/api/v2/resources', controller.signal);
+        const result = await fetchJson<{ ok: boolean; resources: ResourceMetric[]; updated_at: string; telegram_poll?:string }>('/admin/api/v2/resources', controller.signal);
         if (active) {
-          setRows(result.resources);
+          setTelegram(result.telegram_poll||'unknown');setRows(result.resources);
           setLastUpdated(new Date(result.updated_at).toLocaleTimeString());
           setStale(false);
         }
@@ -750,14 +783,17 @@ function SystemStatus({ resources, setAuthRequired }: { resources: ResourceMetri
       controller?.abort();
     };
   }, [setAuthRequired]);
-  return <section className="panel system-status-wide"><div className="panel-head"><div><h2>System Status</h2><p className="muted system-status-subtitle">Auto update every 5 seconds{lastUpdated ? ` · ${lastUpdated}` : ''}</p></div><span className={`badge ${stale ? 'orange' : 'green'}`} role="status">{stale ? 'Retrying…' : 'Live'}</span></div><div className="progress-list system-status-list">{rows.map((r) => <div className={`progress-row ${r.cls}`} key={r.title}><div className="progress-name"><ResourceIcon title={r.title} /><span>{(/ram/i.test(r.title) ? 'RAM Usage' : /ssd|disk/i.test(r.title) ? 'Disk Usage' : /cpu/i.test(r.title) ? 'CPU Usage' : r.title)}</span></div><div className="progress-value-row"><div className="progress-track"><div className="progress-fill" style={{ width: `${Math.min(100, Math.max(0, Number(r.percent || 0)))}%` }} /></div><strong>{Math.round(Number(r.percent || 0))}%</strong></div><small className="system-resource-detail" dir="ltr">{r.detail || '—'}</small>{/ssd|disk/i.test(r.title)&&<DiskCleanup setAuthRequired={setAuthRequired} onClean={()=>{void fetchJson<{resources:ResourceMetric[]}>('/admin/api/v2/resources').then(d=>setRows(d.resources)).catch(()=>setStale(true))}} />}</div>)}</div></section>;
+  return <section className="panel system-status-wide"><div className="panel-head"><div><h2>System Status</h2><p className="muted">Telegram · {telegram==='online'?'Connected':telegram==='stale'?'No recent response':'Unknown'}</p><p className="muted system-status-subtitle">Auto update every 5 seconds{lastUpdated ? ` · ${lastUpdated}` : ''}</p></div><span className={`badge ${stale ? 'orange' : 'green'}`} role="status">{stale ? 'Retrying…' : 'Live'}</span></div><div className="progress-list system-status-list">{rows.map((r) => <div className={`progress-row ${r.cls}`} key={r.title}><div className="progress-name"><ResourceIcon title={r.title} /><span>{(/ram/i.test(r.title) ? 'RAM Usage' : /ssd|disk/i.test(r.title) ? 'Disk Usage' : /cpu/i.test(r.title) ? 'CPU Usage' : r.title)}</span></div><div className="progress-value-row"><div className="progress-track"><div className="progress-fill" style={{ width: `${Math.min(100, Math.max(0, Number(r.percent || 0)))}%` }} /></div><strong>{Math.round(Number(r.percent || 0))}%</strong></div><small className="system-resource-detail" dir="ltr">{r.detail || '—'}</small>{/ssd|disk/i.test(r.title)&&<DiskCleanup setAuthRequired={setAuthRequired} onClean={()=>{void fetchJson<{resources:ResourceMetric[]}>('/admin/api/v2/resources').then(d=>setRows(d.resources)).catch(()=>setStale(true))}} />}</div>)}</div></section>;
 }
 
 function RecentOrders({ orders }: { orders: OrderItem[] }) {
+  const fa=useUiLanguage().language==='fa';
+  if(!orders.length)return <section className="card"><h2>Recent Orders</h2><p className="muted">{fa?'سفارشی در این بازه ثبت نشده است.':'No orders in this period.'}</p></section>;
   return <section className="card table-card"><div className="panel-head"><h2>Recent Orders</h2></div><div className="table-scroll" tabIndex={0} role="region" aria-label="Scrollable table"><table><thead><tr><th>Order ID</th><th>User</th><th>Plan</th><th>Amount</th><th>Payment</th><th>Status</th><th>Date</th></tr></thead><tbody>{orders.map((o) => <tr key={o.id}><td className="text-violet-300">#ORD-{o.id}</td><td><div className="row-left"><span className="tiny-avatar">{firstLetter(o.user?.full_name || o.user?.username)}</span>{o.user?.full_name || o.user?.username || o.user?.telegram_id || '-'}</div></td><td>{orderPlanTitle(o)}</td><td>{toman(o.amount_irt)}</td><td>{paymentLabel(o.payment_method)}</td><td><span className={`badge ${statusClass(o.status)}`}>{o.status}</span></td><td>{shortDate(o.created_at)}</td></tr>)}</tbody></table></div></section>;
 }
 
 function UsersSection({ query, reloadKey, setAuthRequired }: any) {
+  const userFa=useUiLanguage().language==='fa';
   const [{ page, search }, setRequest] = useState({ page: 1, search: '' });
   const [historyUser, setHistoryUser] = useState<UserItem | null>(null);
   const pageSize = 100;
@@ -773,7 +809,7 @@ function UsersSection({ query, reloadKey, setAuthRequired }: any) {
   if (error || !data) return <EmptyState message={error || 'Users could not be loaded.'} />;
   const total = Number(data.total || data.items.length || 0);
   const totalPages = Math.max(1, Math.ceil(total / Number(data.page_size || pageSize)));
-  const table = <DataTable title={`Users (${money(total)})`} columns={['User', 'Telegram ID', 'Reseller', 'Referral', 'Purchases', 'Wallet', 'Status', 'Joined', 'Actions']} rows={data.items.map((u) => [<div className="row-left" key="u"><span className="tiny-avatar">{firstLetter(u.full_name || u.username)}</span><div><b>{u.full_name || u.username || 'Unknown'}</b><div className="muted"><bdi dir="ltr">@{u.username || '-'}</bdi></div></div></div>, u.telegram_id, <span key="r" className={`status-icon ${u.is_reseller ? 'ok' : 'no'}`}>{u.is_reseller ? <CheckCircle2 size={18} /> : <XCircle size={18} />}</span>, u.referral_code || '-', u.purchases, toman(u.wallet_total), <span key="s" className={`badge ${u.is_blocked ? 'red' : 'green'}`}>{u.is_blocked ? 'Blocked' : 'Active'}</span>, shortDate(u.joined_at), <button key="list" className="btn mini" onClick={() => setHistoryUser(u)}>List</button>] )} />;
+  const table = <DataTable title={`Users (${money(total)})`} columns={['User', 'Telegram ID', 'Reseller', 'Referral', 'Purchases', 'Wallet', 'Status', 'Joined', userFa?'عملیات':'Actions']} rows={data.items.map((u) => [<div className="row-left" key="u"><span className="tiny-avatar">{firstLetter(u.full_name || u.username)}</span><div><b>{u.full_name || u.username || 'Unknown'}</b><div className="muted"><bdi dir="ltr">{u.username?'@'+u.username:(userFa?'بدون نام کاربری':'No username')}</bdi></div></div></div>, u.telegram_id, <span key="r" className={`status-icon ${u.is_reseller ? 'ok' : 'no'}`}>{u.is_reseller ? <CheckCircle2 size={18} /> : <XCircle size={18} />}</span>, u.referral_code || '-', u.purchases, toman(u.wallet_total), <span key="s" className={`badge ${u.is_blocked ? 'red' : 'green'}`}>{u.is_blocked ? 'Blocked' : 'Active'}</span>, shortDate(u.joined_at), <button key="list" className="btn mini" onClick={() => setHistoryUser(u)}>List</button>] )} />;
   return <>{historyUser && <UserHistory user={historyUser} onClose={() => setHistoryUser(null)} setAuthRequired={setAuthRequired}/ >}{table}{totalPages > 1 && <div className="pagination-card"><button className="btn" disabled={page <= 1} onClick={() => setRequest(current => ({ ...current, page: Math.max(1, current.page - 1) }))}>Previous</button><span className="badge">Page {page} / {totalPages}</span><button className="btn primary" disabled={page >= totalPages} onClick={() => setRequest(current => ({ ...current, page: Math.min(totalPages, current.page + 1) }))}>Next</button></div>}</>;
 }
 
@@ -815,6 +851,22 @@ function OpenVPNProfilesSection({ reloadKey, setAuthRequired, query, openModal, 
 }
 
 function ServersSection({ query, reloadKey, setAuthRequired, openModal, runAction, show }: any) {
+  const fa=useUiLanguage().language==='fa';
+  const [changing,setChanging]=useState(false);
+  async function changeServer(s:ServerItem,kind:'duplicate'|'delete'){
+    if(changing)return;
+    const name=s.display_name||s.name;
+    if(kind==='delete'&&!window.confirm(fa?'«'+name+'» غیرفعال و از فهرست حذف شود؟ سرویس‌ها، رسیدها و سوابق مالی حفظ می‌شوند.':'Deactivate and remove '+name+' from the list? Services, receipts and financial history will be retained.'))return;
+    setChanging(true);
+    try{
+      await getAction('/admin/servers/'+s.id+'/'+kind);
+      try{
+        const list=await fetchJson<ApiList<ServerItem>>('/admin/api/v2/servers');
+        setItems(list.items);show(kind==='delete'?(fa?'سرور از فهرست حذف شد.':'Server removed from list.'):(fa?'نسخهٔ جدید سرور ساخته شد.':'Server duplicated'),true);
+      }catch{show(fa?'درخواست انجام شد. فقط فهرست را تازه کنید.':'Action saved. Refresh the list only.',false)}
+    }catch(e){if((e as Error).message==='AUTH_REQUIRED')setAuthRequired(true);else show((e as Error).message,false)}
+    finally{setChanging(false)}
+  }
   const api = useApi<ApiList<ServerItem> & {connection_migration?:{merged:{canonical_id:number;alias_ids:number[]}[];conflicts:{server_ids:number[];reason:string}[]}}>('/admin/api/v2/servers', reloadKey, setAuthRequired);
   const [items, setItems] = useState<ServerItem[]>([]);
   const [refreshingId, setRefreshingId] = useState<number | null>(null);
@@ -887,8 +939,8 @@ function ServersSection({ query, reloadKey, setAuthRequired, openModal, runActio
         <button className="btn success" disabled={refreshingId === s.id} onClick={() => refreshOne(s.id)}><RefreshCw size={15} className={refreshingId === s.id ? 'spin' : ''} /> {refreshingId === s.id ? 'Testing' : 'Test & Update'}</button>
         <button className="btn" onClick={() => openModal(serverForm(s))}>Edit</button>
         <button className={(s.is_active ? 'btn danger' : 'btn success')} onClick={() => runAction(`/admin/toggle/servers/${s.id}`, s.is_active ? 'Server deactivated' : 'Server activated')}>{s.is_active ? 'Deactivate' : 'Activate'}</button>
-        <button className="btn" onClick={() => getAction(`/admin/servers/${s.id}/duplicate`).then(() => show('Server duplicated', true)).catch((e) => show(String(e), false))}>Duplicate</button>
-        <button className="btn danger" onClick={() => getAction(`/admin/servers/${s.id}/delete`).then(() => setItems((prev) => prev.filter((x) => x.id !== s.id))).catch((e) => show(String(e), false))}><Trash2 size={15} /> Delete</button>
+        <button className="btn" disabled={changing} onClick={()=>void changeServer(s,'duplicate')}>Duplicate</button>
+        <button className="btn danger" disabled={changing} onClick={()=>void changeServer(s,'delete')}><Trash2 size={15}/> {fa?'حذف از فهرست':'Remove from list'}</button>
       </>} />;
     })}</div>
   </>;

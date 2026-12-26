@@ -28,7 +28,7 @@ def save_values(**values):
 def test_all_three_modes_roundtrip_and_password_not_exported(backup_client, monkeypatch):
     client, _, _ = backup_client
     sender=AsyncMock(return_value={'ok':True})
-    monkeypatch.setattr(web,'_telegram_send_recovery_keys',sender)
+    monkeypatch.setattr(web,'_telegram_send_backup',sender)
     save_values(backup_destination='bot',backup_chat_id='123')
     normal=client.post('/admin/backup/protection',data={'mode':'normal'},headers=HEADERS)
     assert normal.status_code==200,normal.text
@@ -50,15 +50,13 @@ def test_all_three_modes_roundtrip_and_password_not_exported(backup_client, monk
     # Backup key and bot-token changes cannot prevent AES password recovery.
     monkeypatch.setattr(crypto.settings,'BACKUP_ENCRYPTION_KEY',new_key())
     assert crypto.decode_backup(raw,password=PASSWORD)['users'][0]['telegram_id']==123
-    result=client.post('/admin/backup/protection',data={'mode':'private'},headers=HEADERS)
+    result=client.post('/admin/backup/protection',data={'mode':'private','offline_confirmed':'1'},headers=HEADERS)
     assert result.status_code==200,result.text
-    sender.assert_awaited_once()
+    sender.assert_not_awaited()
     raw=client.get('/admin/backup/download').content
     assert raw.startswith(crypto.MAGIC+bytes([crypto.VERSION]))
-    assert sender.await_count==2
-    document=sender.await_args.kwargs['document']
-    bundle=json.loads(document)
-    assert bundle['backup_name'].endswith('.dbot') and len(bundle['backup_sha256'])==64
+    sender.assert_not_awaited()
+    document=client.get('/admin/backup/recovery-keys',headers=HEADERS).content
     assert crypto.decode_backup(raw,key=document.decode())['servers'][0]['name']=='Private Panel'
 
 
@@ -75,7 +73,6 @@ def test_no_aes_password_and_failed_key_delivery_fail_closed(backup_client,monke
     client,_,_=backup_client
     save_values(backup_protection_mode='normal',backup_destination='bot',backup_chat_id='123')
     assert client.post('/admin/backup/protection',data={'mode':'aes'},headers=HEADERS).status_code==400
-    monkeypatch.setattr(web,'_telegram_send_recovery_keys',AsyncMock(return_value={'ok':False}))
     assert client.post('/admin/backup/protection',data={'mode':'private'},headers=HEADERS).status_code==400
     assert asyncio.run(web._settings_map())['backup_protection_mode']=='normal'
     assert client.post('/admin/backup/protection',data={'mode':'bogus'},headers=HEADERS).status_code==400
@@ -139,7 +136,7 @@ def test_aes_tampering_never_releases_plaintext(key_store,offset):
 
 
 @pytest.mark.asyncio
-async def test_shared_sender_delivers_complete_key_list_then_backup_and_reports_key_failure(backup_client,monkeypatch):
+async def test_shared_sender_delivers_only_archive_and_reports_failure(backup_client,monkeypatch):
     path=await web._write_backup_file()
     requests=[];ok=True
     def transport(request):
@@ -149,14 +146,14 @@ async def test_shared_sender_delivers_complete_key_list_then_backup_and_reports_
     monkeypatch.setattr(httpx,'AsyncClient',lambda **kw:original(transport=httpx.MockTransport(transport),**kw))
     try:
         result=await web._telegram_send_backup('fake-token','123',path,'bot',filename='backup.dbot')
-        assert result['ok'] and len(requests)==2
-        assert b'dbot-recovery-keys.json' in requests[0]
-        assert crypto.installation_key().encode() in requests[0]
-        assert b'backup.dbot' in requests[1] and crypto.MAGIC in requests[1]
+        assert result['ok'] and len(requests)==1
+        assert b'dbot-recovery-keys.json' not in requests[0]
+        assert crypto.installation_key().encode() not in requests[0]
+        assert b'backup.dbot' in requests[0] and crypto.MAGIC in requests[0]
         requests.clear();ok=False
         result=await web._telegram_send_backup('fake-token','123',path,'bot',filename='backup.dbot')
         assert not result['ok'] and len(requests)==1
-        assert 'Recovery key delivery failed' in result['message']
+        assert crypto.installation_key().encode() not in requests[0]
     finally:Path(path).unlink()
 
 
@@ -237,10 +234,9 @@ async def test_secondary_bot_sends_key_list_and_database_backup(backup_client,mo
     router=secondary.build_backup_router()
     action=next(h.callback for h in router.callback_query.handlers if h.callback.__name__=='backup_now')
     await action(callback)
-    assert len(sent)==2
-    assert sent[0][0]=='dbot-recovery-keys.json'
-    assert sent[1][0].endswith('.dbot')
-    assert crypto.decode_backup(sent[1][1],key=sent[0][1].decode())['users'][0]['full_name']=='Private Customer'
+    assert len(sent)==1
+    assert sent[0][0].endswith('.dbot')
+    assert crypto.decode_backup(sent[0][1],key=crypto.recovery_bundle().decode())['users'][0]['full_name']=='Private Customer'
 
 
 @pytest.mark.asyncio
@@ -287,9 +283,9 @@ async def test_scheduled_private_backup_keeps_old_key_and_delivers_restorable_do
     original=httpx.AsyncClient
     monkeypatch.setattr(httpx,'AsyncClient',lambda **kw:original(transport=httpx.MockTransport(transport),**kw))
     await deliver_scheduled_backup()
-    assert len(requests)==2 and b'dbot-recovery-keys.json' in requests[0]
-    assert b'.dbot' in requests[1] and crypto.MAGIC in requests[1]
-    raw=requests[1][requests[1].index(crypto.MAGIC):].rsplit(b'\r\n--',1)[0]
+    assert len(requests)==1 and b'dbot-recovery-keys.json' not in requests[0]
+    assert b'.dbot' in requests[0] and crypto.MAGIC in requests[0]
+    raw=requests[0][requests[0].index(crypto.MAGIC):].rsplit(b'\r\n--',1)[0]
     assert crypto.decode_backup(raw)['users'][0]['wallet_balance']==500
     assert key_store.read_bytes()==old_key
     assert crypto.decode_backup(before)=={'example':'previous'}

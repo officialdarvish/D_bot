@@ -406,7 +406,7 @@ EOFENV
   chmod 600 "${APP_DIR}/.env"
 
   ok ".env created successfully."
-  info "Anonymous installation count: HTTPS to count.botgiftshop.ir; random identity every 5 minutes. Set DBOT_COUNTER_ENABLED=false in .env to opt out. See README."
+  info "Anonymous installation count: HTTPS to count.botgiftshop.ir; one persistent random installation ID sent every 5 minutes. Set DBOT_COUNTER_ENABLED=false in .env to opt out. See README."
   echo
   echo "================================================"
   echo "D Bot configuration summary"
@@ -475,12 +475,8 @@ ensure_runtime_scripts(){
 }
 
 get_project(){
-  if [ -d "${OLD_APP_DIR:-}" ] && [ "$OLD_APP_DIR" != "$APP_DIR" ]; then
-  warn "Removing old install path: ${OLD_APP_DIR}"
-  rm -rf "$OLD_APP_DIR"
-fi
-
-info "Preparing install path: ${APP_DIR}"
+  info "Preparing install path: $APP_DIR"
+  [ ! -L "$APP_DIR" ] || fail "Installation path cannot be a symbolic link."
   mkdir -p "$APP_DIR"
 
   local script_dir
@@ -490,16 +486,18 @@ info "Preparing install path: ${APP_DIR}"
   if [ -f "${script_dir}/docker-compose.yml" ] && [ -d "${script_dir}/app" ]; then
     info "Local project files detected. Copying files..."
     if [ "$script_dir" != "$APP_DIR" ]; then
-      rsync -a --delete --exclude '.git' --exclude '.env' --exclude 'postgres_data' --exclude 'backups' "${script_dir}/" "${APP_DIR}/"
+      [ ! -f "$APP_DIR/docker-compose.yml" ] || fail "Existing installation found. Use dbot update or review the source manually."
+      rsync -a --exclude '.git' --exclude '.env' --exclude 'postgres_data' --exclude 'backups' "${script_dir}/" "${APP_DIR}/"
     fi
   else
     # D Bot-like remote install: clone repo automatically.
     info "Downloading project from: ${REPO_URL}"
     if [ -d "${APP_DIR}/.git" ]; then
-      git -C "$APP_DIR" fetch origin "$BRANCH"
-      git -C "$APP_DIR" reset --hard "origin/${BRANCH}"
+      git -C "$APP_DIR" -c core.fileMode=false diff --quiet HEAD -- || fail "Tracked changes found. Review before updating."
+      git -C "$APP_DIR" fetch origin "$BRANCH" || fail "Fetch failed. Existing source retained."
+      git -C "$APP_DIR" merge --ff-only FETCH_HEAD || fail "Cannot fast-forward the existing checkout."
     else
-      rm -rf "${APP_DIR:?}/"*
+      # Git refuses an occupied destination without deleting existing data.
       git clone --depth 1 --branch "$BRANCH" "$REPO_URL" "$APP_DIR"
     fi
   fi
@@ -652,6 +650,7 @@ start_app(){
   fi
   bash scripts/verify-volumes.sh || fail "D Bot volume verification failed. Installation stopped."
   echo
+  python3 scripts/check-ready.py "$API_PORT" || fail "Version or readiness verification failed. Check bot, API, database and Redis."
   ok "D Bot containers were built and started."
   echo
   cat <<'EOF'

@@ -8,7 +8,7 @@ export function DiskCleanup({setAuthRequired,onClean}:{setAuthRequired:(v:boolea
   if(busy)return;setBusy(true);setMessage('');
   try{
    const preview=await fetchJson<{files:number;bytes:number}>('/admin/api/v2/disk-cleanup');
-   if(!preview.files){setMessage(s('No temporary files older than 7 days or temporary backups older than 24 hours.','فایل موقت بیش از ۷ روز یا بکاپ موقت بیش از ۲۴ ساعت وجود ندارد.'));return}
+   if(!preview.files){setMessage(s('Host SQL backups are counted separately by maintenance. ','بکاپ‌های SQL میزبان جداگانه در گزارش نگهداری شمارش می‌شوند. ')+s('No temporary files older than 7 days or temporary backups older than 24 hours.','فایل موقت بیش از ۷ روز یا بکاپ موقت بیش از ۲۴ ساعت وجود ندارد.'));return}
    const amount=(preview.bytes/1024**2).toFixed(2);
    if(!window.confirm(s(`Delete ${preview.files} temporary files (${amount} MB)? Temporary files must be older than 7 days; temporary backups older than 24 hours. Database records, stored backups and encryption keys are preserved.`,`آیا ${preview.files} فایل موقت (${amount} مگابایت) حذف شود؟ فایل عادی باید بیش از ۷ روز و بکاپ موقت بیش از ۲۴ ساعت عمر داشته باشد. اطلاعات دیتابیس، بکاپ‌های ذخیره‌شده و کلیدهای رمزنگاری حفظ می‌شوند.`)))return;
    const result=await submitForm('/admin/api/v2/disk-cleanup',{});

@@ -958,14 +958,14 @@ backup_app(){ (
   umask 077
   cd_app
   load_env
-  local stamp work final partial key_file key_exclude mode keys_file keys_partial
+  local stamp work final partial key_file key_exclude mode
   stamp="$(date +%Y%m%d_%H%M%S)"
   mkdir -p "$APP_DIR/backups"
   work="$(mktemp -d "$APP_DIR/backups/.backup-work-XXXXXXXX")"
   mode="$($COMPOSE exec -T api python scripts/backup_crypto_cli.py mode)"
   case "$mode" in normal) final="$APP_DIR/backups/dbot-backup-$stamp.tar.gz" ;; private|aes) final="$APP_DIR/backups/dbot-backup-$stamp.dbot" ;; *) echo "Invalid backup mode" >&2; exit 1 ;; esac
   partial="$final.partial"
-  trap 'rm -rf -- "$work"; rm -f -- "$partial" "${keys_partial:-}"' EXIT
+  trap 'rm -rf -- "$work"; rm -f -- "$partial"' EXIT
   # Refuse a plaintext fallback when API/key storage is unavailable.
   # The mode command also checks that an AES password is available.
   echo "Creating database backup..."
@@ -983,11 +983,7 @@ backup_app(){ (
   fi
   tar -C "$work" -czf - . | $COMPOSE exec -T api python scripts/backup_crypto_cli.py encrypt --mode "$mode" > "$partial"
   if [ "$mode" = private ]; then
-    keys_file="$APP_DIR/backups/dbot-recovery-keys-$stamp.json"
-    keys_partial="$keys_file.partial"
-    $COMPOSE exec -T api python scripts/backup_crypto_cli.py recovery-keys > "$keys_partial"
-    mv -- "$keys_partial" "$keys_file"
-    echo "Recovery key list: $keys_file (sensitive; save an offline copy)"
+    echo "Keep the recovery key list offline. Download it separately from the owner web panel."
   fi
   mv -- "$partial" "$final"
   echo "Backup created ($mode): $final"
@@ -1026,18 +1022,40 @@ wait_for_api_health(){
   return 1
 }
 
+prepare_update(){
+  local private target
+  private="$(python3 - <<'LOCK'
+from pathlib import Path
+import hashlib,stat
+root=Path('/var/lib/dbot-web-updater')
+for directory in (root,root/hashlib.sha256(str(Path.cwd().resolve()).encode()).hexdigest()[:20]):
+    directory.mkdir(mode=0o700,exist_ok=True)
+    info=directory.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid!=0 or info.st_mode&0o022:
+        raise SystemExit('Unsafe updater lock directory')
+print(directory)
+LOCK
+)" || return 1
+  command -v flock >/dev/null || { echo 'Install util-linux to lock updates.' >&2; return 1; }
+  [ ! -L "$private/operation.lock" ] || return 1
+  umask 077
+  exec 9>>"$private/operation.lock" || return 1
+  flock -n 9 || { echo 'Another D BOT operation is in progress.' >&2; return 1; }
+  umask 022
+  [ -d .git ] || { echo 'Missing Git checkout. Update stopped.' >&2; return 1; }
+  git -c core.fileMode=false diff --quiet HEAD -- || { echo 'Tracked local edits detected. Update stopped.' >&2; return 1; }
+  echo "Fetching latest source from GitHub..."
+  git fetch origin main || { echo 'Fetch failed. Existing source retained.' >&2; return 1; }
+  target="$(git rev-parse --verify 'FETCH_HEAD^{commit}')" || return 1
+  git merge-base --is-ancestor HEAD "$target" || { echo 'Divergent history. Review manually.' >&2; return 1; }
+  git -c core.fileMode=false checkout --detach "$target" || return 1
+  echo "Selected commit $target"
+}
+
 update_app(){
+ (
   cd_app
-  ENV_BACKUP=""
-  if [ -f .env ]; then ENV_BACKUP="$(mktemp)"; cp .env "$ENV_BACKUP"; fi
-  if [ -d .git ]; then
-    echo "Fetching latest source from GitHub..."
-    git fetch origin main || echo "Git fetch failed. Rebuilding current local source..."
-    if git rev-parse --verify origin/main >/dev/null 2>&1; then git reset --hard origin/main; fi
-  else
-    echo "Git repository not found. Rebuilding current local source..."
-  fi
-  if [ -n "$ENV_BACKUP" ] && [ -f "$ENV_BACKUP" ]; then cp "$ENV_BACKUP" .env; chmod 600 .env; rm -f "$ENV_BACKUP"; fi
+  prepare_update || return 1
 
   # Refresh the host-side CLI immediately from the source that was just pulled.
   # This is intentionally done before Docker rebuilds, so `dbot`/`dbot menu`
@@ -1073,8 +1091,10 @@ update_app(){
     }
   fi
   bash "$APP_DIR/scripts/verify-volumes.sh" || return 1
+  python3 "$APP_DIR/scripts/check-ready.py" "$(get_env_value API_PORT)" || return 1
   bash "$APP_DIR/scripts/install-web-updater.sh" --after-check || return 1
   echo -e "${C_GREEN}Service Types API verification passed.${C_NC}"
+ )
 }
 
 uninstall_app(){

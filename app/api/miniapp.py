@@ -161,7 +161,7 @@ async def panel_snapshot(session,user):
 
 
 @router.get('/session')
-async def snapshot(user=Depends(customer)):
+async def snapshot(user=Depends(customer),before:int=0):
     names = ('buy', 'my_services', 'wallet_topup', 'account', 'tickets', 'convert', 'test_account', 'reseller_request', 'panel_sales', 'tutorials', 'rules')
     button_values = {name: await get_user_button(name) for name in names}
     buttons = {name: value[1] for name, value in button_values.items()}
@@ -192,7 +192,7 @@ async def snapshot(user=Depends(customer)):
                 services.extend(await panel_configurations(session, user))
         if buttons['account']:
             from app.api.miniapp_checkout import submitted_order_clause
-            rows = (await session.execute(select(Order).where(Order.user_id == user.id,submitted_order_clause()).order_by(Order.id.desc()).limit(20))).scalars().all()
+            rows = (await session.execute(select(Order).where(Order.user_id == user.id,submitted_order_clause(),Order.id<before if before else True).order_by(Order.id.desc()).limit(20))).scalars().all()
             orders = [dict(id=o.id, amount=int(o.amount_irt or 0), status=o.status, created_at=o.created_at.isoformat()+'Z') for o in rows]
     return dict(config=config, text_overrides=text_overrides, reseller=reseller, panels=panels, user=dict(can_transfer_ownership=user.telegram_id in settings.admin_ids,name=user.full_name or 'دوست عزیز', telegram_id=user.telegram_id, username=user.username,
                          balance=int(user.wallet_balance or 0) if buttons['account'] else None), services=services, orders=orders, buttons=buttons,

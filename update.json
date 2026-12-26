@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "version": "1.5.0",
-  "build": 39,
+  "build": 40,
   "channel": "main",
   "notes": {
-    "fa": "اصلاح امن دسترسی Volumeهای قدیمی برای کاربر 10001 و رفع خطای قفل بکاپ. در نصب، آپدیت CLI و پنل، دسترسی API و ربات قبل از اعلام موفقیت بررسی می‌شود. کلیدهای قبلی و دسترسی فقط‌خواندنی لایسنس در ربات حفظ می‌شوند.",
-    "en": "Repair legacy Docker volume permissions for UID 10001, including the backup lock. Verify API and bot access during installation, CLI and panel updates. Preserve existing keys and the bot's read-only receipt licence mount."
+    "fa": "جلوگیری از تکرار اعتبار و ارسال، بهبود بررسی رسید و تیکت، اصلاح آمار و آپدیت. کلید بازیابی بکاپ خصوصی را جدا از وب‌پنل دریافت و آفلاین نگهداری کنید.",
+    "en": "Deduplicate wallet adjustments and deliveries, improve receipts, ticket handling, reporting and updates. Download private backup recovery keys separately from the web panel and keep them offline."
   }
 }

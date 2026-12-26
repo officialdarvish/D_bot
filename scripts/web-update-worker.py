@@ -209,7 +209,10 @@ def process_update():
                     retained_image='dbot-recovery-api:'+job['id'].replace('-',''))
                 if (APP/'scripts/verify-volumes.sh').is_file():
                     verify_volumes()
-                recovered=healthy()
+                prior = json.loads((APP/'update.json').read_text()) if (APP/'update.json').is_file() else None
+                recovered=healthy(prior)
+                if prior is None and recovered:
+                    print('Legacy rollback: API health only. Build could not be verified.',file=sys.stderr)
             except Exception:
                 traceback.print_exc();recovered=False
                 append_job_log(traceback.format_exc().encode())

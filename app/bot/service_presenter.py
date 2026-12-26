@@ -385,7 +385,9 @@ async def send_service_info(
                     int(service_id),
                     caption=None,
                 )
-            except Exception:
-                pass
+            except Exception as exc:
+                from app.services.order_work import PartialDelivery
+                logging.getLogger(__name__).warning('Profile delivery pending service=%s type=%s', service_id, type(exc).__name__)
+                return PartialDelivery(sent)
     # Report the last Telegram acknowledgement. A Happ warning is not delivery.
     return False if happ_delivery_failed else sent

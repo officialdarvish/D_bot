@@ -40,6 +40,7 @@ class DepositListener:NotificationListenerService() {
             posted.notification.flags and Notification.FLAG_GROUP_SUMMARY!=0) return
         runCatching { worker.execute {
             try {
+                if(!Routing.acceptsPackage(applicationContext,posted.packageName)) return@execute
                 val extras=posted.notification.extras
                 val title=extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: return@execute
                 Routing.receive(applicationContext,posted.packageName,title,posted.postTime) {
@@ -112,7 +113,8 @@ class HeartbeatJob:NetworkJob() {
                 p.optJSONObject("account")?.has("bank_id")==true -> "/bank-sources"
                 else -> continue
             }
-            runCatching { p.call(path) }
+            val ok=runCatching { p.call(path) }.isSuccess
+            runCatching { Vault(this).poll(p,ok) }
         }
         currentCoroutineContext().ensureActive()
         val next=if(id==5814)5815 else 5814
@@ -124,7 +126,7 @@ internal enum class Outcome { ACK, INVALID, REFRESH, RETRY }
 internal fun outcome(reply:Json?,error:Failure?):Outcome=when {
     error==null -> if(reply?.opt("accepted")==true) Outcome.ACK else Outcome.RETRY
     error.license.isNotEmpty() || error.status in listOf(401,403) -> Outcome.REFRESH
-    error.status in listOf(409,422) -> Outcome.INVALID
+    error.status in listOf(400,409,413,415,422) -> Outcome.INVALID
     else -> Outcome.RETRY
 }
 

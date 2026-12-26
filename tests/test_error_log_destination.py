@@ -14,6 +14,7 @@ from app.core.config import settings
 def routing(monkeypatch):
  monkeypatch.setattr(settings,'FERNET_KEY',Fernet.generate_key().decode())
  monkeypatch.setattr(settings,'BOT_TOKEN','123456:MAIN_TOKEN_FOR_TESTING_123456789')
+ monkeypatch.setattr(error_backup,'diagnostics',AsyncMock(return_value={'pending':0,'worker':{},'api':{}}))
  current={};writes=[]
  monkeypatch.setattr(admin_web,'_settings_map',AsyncMock(side_effect=lambda:dict(current)))
  async def save(v):writes.append(v);current.update(v)

@@ -19,6 +19,13 @@ router = Router()
 logger = logging.getLogger(__name__)
 
 
+async def _notify(bot, uid, text, reply_markup):
+    # Stay below Telegram's UTF-16 limit even for emoji-only messages.
+    for offset in range(0, len(text), 1950):
+        await bot.send_message(uid, text[offset:offset+1950], parse_mode=None,
+                               reply_markup=reply_markup if offset+1950 >= len(text) else None)
+
+
 def ticket_actions(tid: int, prefix: str = 'ticket_user') -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [
@@ -79,7 +86,7 @@ async def _owned_ticket(session, telegram_id: int, tid: int) -> tuple[User | Non
     user = await _user_for_telegram(session, telegram_id)
     if not user:
         return None, None
-    ticket = await session.get(Ticket, tid)
+    ticket = await session.get(Ticket, tid, with_for_update=True)
     if not ticket or ticket.user_id != user.id:
         return user, None
     return user, ticket
@@ -196,19 +203,26 @@ async def ticket_save(message: Message, state: FSMContext):
         f'🆔 یوزرنیم: {message.from_user.username or "ندارد"}\n\n'
         f'متن:\n{body}'
     )
+    delivered = False
     for aid in settings.admin_ids:
         try:
-            await message.bot.send_message(aid, text, reply_markup=admin_actions(tid))
+            await _notify(message.bot, aid, text, reply_markup=admin_actions(tid))
+            delivered = True
         except Exception:
             logger.exception('Failed to deliver new ticket #%s notification to admin %s', tid, aid)
 
     await state.clear()
-    await ui_message(message, f'✅ تیکت #{tid} ثبت شد و برای مدیر ارسال شد.')
+    status = (f'✅ تیکت #{tid} ثبت شد و برای مدیر ارسال شد.' if delivered else
+              f'📨 تیکت #{tid} ثبت شد. ارسال اعلان به مدیر تأیید نشد.')
+    await ui_message(message, status, reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text='مشاهدهٔ تیکت',callback_data=f'ticket:view:{tid}')]]))
     await send_home(message.bot, message.from_user.id, message.from_user.id in settings.admin_ids)
 
 
+@router.callback_query(F.data.regexp(r'^ticket:list:\d{1,8}$'))
 @router.callback_query(F.data == 'ticket:list')
 async def ticket_list(callback: CallbackQuery, state: FSMContext):
+    page = int(callback.data.split(':')[2]) if callback.data.count(':')==2 else 0
     await state.clear()
     async with SessionLocal() as session:
         user = await _user_for_telegram(session, callback.from_user.id)
@@ -217,7 +231,7 @@ async def ticket_list(callback: CallbackQuery, state: FSMContext):
             return
         tickets = (
             await session.execute(
-                select(Ticket).where(Ticket.user_id == user.id).order_by(Ticket.id.desc())
+                select(Ticket).where(Ticket.user_id == user.id).order_by(Ticket.id.desc()).offset(page*10).limit(11)
             )
         ).scalars().all()
 
@@ -228,8 +242,12 @@ async def ticket_list(callback: CallbackQuery, state: FSMContext):
 
     rows = [[InlineKeyboardButton(
         text=f'#{t.id} - {t.subject} - {"باز ✅" if t.status == "open" else "بسته 🔒"}',
-        callback_data=f'ticket:view:{t.id}',
-    )] for t in tickets]
+        callback_data=f'ticket:view:{t.id}' if not page else f'ticket:history:{page}:0:0:{t.id}',
+    )] for t in tickets[:10]]
+    nav = []
+    if page: nav.append(InlineKeyboardButton(text='جدیدتر', callback_data=f'ticket:list:{page-1}'))
+    if len(tickets)>10: nav.append(InlineKeyboardButton(text='قدیمی‌تر', callback_data=f'ticket:list:{page+1}'))
+    if nav: rows.append(nav)
     rows.append([InlineKeyboardButton(text='🔙 بازگشت', callback_data='menu:tickets')])
     await edit_or_answer(
         callback,
@@ -239,6 +257,7 @@ async def ticket_list(callback: CallbackQuery, state: FSMContext):
     await callback.answer()
 
 
+@router.callback_query(F.data.regexp(r'^ticket:history:\d{1,8}:\d{1,8}:\d{1,5}:\d{1,12}$'))
 @router.callback_query(F.data.startswith('ticket:view:'))
 async def ticket_view(callback: CallbackQuery, state: FSMContext):
     await state.clear()
@@ -252,28 +271,27 @@ async def ticket_view(callback: CallbackQuery, state: FSMContext):
         if not ticket:
             await callback.answer('تیکت پیدا نشد یا متعلق به حساب شما نیست.', show_alert=True)
             return
-        msgs = (
-            await session.execute(
-                select(TicketMessage)
-                .where(TicketMessage.ticket_id == tid)
-                .order_by(TicketMessage.id.asc())
-            )
-        ).scalars().all()
+        history = callback.data.startswith('ticket:history:')
+        page, offset, part = map(int,callback.data.split(':')[2:5]) if history else (0,0,0)
+        msgs = (await session.scalars(select(TicketMessage).where(TicketMessage.ticket_id == tid)
+                .order_by(TicketMessage.id.desc()).offset(offset).limit(11))).all()
 
-    lines = [
-        f'📨 تیکت #{ticket.id}',
-        f'موضوع: {ticket.subject}',
-        f'وضعیت: {"باز ✅" if ticket.status == "open" else "بسته 🔒"}',
-        '',
-    ]
-    for item in msgs[-10:]:
-        who = 'شما' if item.sender_type == 'user' else 'مدیر'
-        lines.append(f'{who}: {item.message}')
-
-    kb = ticket_actions(tid) if ticket.status == 'open' else InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text='🔙 بازگشت', callback_data='ticket:list')]
-    ])
-    await edit_or_answer(callback, '\n'.join(lines), reply_markup=kb)
+    header = f'📨 تیکت #{ticket.id}\nموضوع: {ticket.subject}\nوضعیت: {"باز ✅" if ticket.status=="open" else "بسته 🔒"}\n'
+    content = '\n'.join(('شما' if item.sender_type=='user' else 'مدیر')+': '+item.message
+                        for item in reversed(msgs[:10]))
+    pieces = [content[i:i+1650] for i in range(0,len(content),1650)] or ['']
+    part = min(part,len(pieces)-1)
+    def jump(label, pos, piece):
+        return InlineKeyboardButton(text=label,callback_data=f'ticket:history:{page}:{pos}:{piece}:{tid}')
+    nav = []
+    if part: nav.append(jump('قبلی',offset,part-1))
+    elif len(msgs)>10: nav.append(jump('پیام‌های قدیمی‌تر',offset+10,0))
+    if part+1<len(pieces): nav.append(jump('بعدی',offset,part+1))
+    elif offset: nav.append(jump('پیام‌های جدیدتر',max(0,offset-10),0))
+    rows = ticket_actions(tid).inline_keyboard[:-1] if ticket.status=='open' else []
+    if nav: rows.append(nav)
+    rows.append([InlineKeyboardButton(text='🔙 بازگشت به فهرست',callback_data=f'ticket:list:{page}' if page else 'ticket:list')])
+    await edit_or_answer(callback,header+pieces[part],parse_mode=None,reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
     await callback.answer()
 
 
@@ -320,7 +338,7 @@ async def admin_reply_start(callback: CallbackQuery, state: FSMContext):
         return
 
     async with SessionLocal() as session:
-        ticket = await session.get(Ticket, tid)
+        ticket = await session.get(Ticket, tid, with_for_update=True)
         if not ticket:
             await callback.answer('تیکت پیدا نشد.', show_alert=True)
             return
@@ -361,7 +379,7 @@ async def ticket_reply_save(message: Message, state: FSMContext):
         return
 
     async with SessionLocal() as session:
-        ticket = await session.get(Ticket, tid)
+        ticket = await session.get(Ticket, tid, with_for_update=True)
         if not ticket or ticket.status != 'open':
             await state.clear()
             await ui_message(message, 'تیکت پیدا نشد یا بسته شده است.')
@@ -402,7 +420,7 @@ async def ticket_reply_save(message: Message, state: FSMContext):
     if role == 'admin':
         delivered = True
         try:
-            await message.bot.send_message(
+            await _notify(message.bot,
                 owner_telegram_id,
                 f'📨 پاسخ مدیر به تیکت #{tid}:\n\n{reply_text}',
                 reply_markup=ticket_actions(tid),
@@ -425,7 +443,7 @@ async def ticket_reply_save(message: Message, state: FSMContext):
     delivered_count = 0
     for aid in settings.admin_ids:
         try:
-            await message.bot.send_message(
+            await _notify(message.bot,
                 aid,
                 f'📨 پاسخ کاربر به تیکت #{tid}:\n\n{reply_text}',
                 reply_markup=admin_actions(tid),
@@ -458,7 +476,7 @@ async def close_ticket(callback: CallbackQuery, state: FSMContext):
 
     async with SessionLocal() as session:
         if is_admin_action:
-            ticket = await session.get(Ticket, tid)
+            ticket = await session.get(Ticket, tid, with_for_update=True)
             if not ticket:
                 await callback.answer('تیکت پیدا نشد.', show_alert=True)
                 return
