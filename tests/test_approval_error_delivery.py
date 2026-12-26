@@ -215,3 +215,36 @@ async def test_duplicate_suppression_allows_retry_after_failure(monkeypatch):
         handler.emit(record)
         await asyncio.gather(*list(error_backup._tasks))
     assert send.await_count == 2
+
+
+async def test_sanaei_approval_report_file_includes_safe_node_reason(monkeypatch, caplog):
+    from app.xui.client import _require_node_application, SanaeiNodeApplyUnconfirmed
+    monkeypatch.setattr(settings, 'OWNER_IDS', '99')
+    monkeypatch.setattr(admin_web, '_settings_map', AsyncMock(return_value={'backup_chat_id': '-100123'}))
+    monkeypatch.setattr(settings, 'BOT_TOKEN', '111111:test-main')
+    monkeypatch.setattr(error_backup, '_enqueue', AsyncMock(return_value=None))
+    upload = AsyncMock(return_value={'ok': True})
+    monkeypatch.setattr(error_backup, '_upload', upload)
+    bot = SimpleNamespace(send_message=AsyncMock())
+    response = {'success': True, 'msg': 'PRIVATE_PROVIDER_BODY', 'obj': {'nodePending': True, 'nodeResults': [
+        {'nodeId': 7, 'status': 'pending', 'reason': 'timeout'},
+        {'nodeId': 8, 'status': 'failed', 'reason': 'password=PRIVATE_REASON https://private.invalid'},
+    ]}}
+    with caplog.at_level(logging.ERROR):
+        try:
+            _require_node_application(response, 'POST', '/panel/api/clients/update/PRIVATE_CLIENT')
+        except SanaeiNodeApplyUnconfirmed as exc:
+            await error_reporting.report_bot_error(bot, exc, context='Background admin approval service provisioning failed order_id=1110')
+    upload.assert_awaited_once()
+    details = upload.await_args.args[4].decode()
+    assert 'order_id=1110' in details and 'Traceback:' in details
+    assert 'nodeId=7 status=pending reason=timeout' in details
+    assert 'nodeId=8 status=failed reason=unrecognized' in details
+    assert 'operation=update | method=POST' in details and 'PRIVATE' not in details
+    assert 'nodeId=7 status=pending reason=timeout' in caplog.text
+    assert 'PRIVATE' not in caplog.text
+    assert 'nodeId=7' not in bot.send_message.await_args.args[1]  # admin message stays concise
+    exc = error_backup._enqueue.await_args.kwargs['node_failure']
+    retry = error_backup._safe_summary('order_id=1110 PRIVATE_INPUT', 'fixture-ticket', node_failure=exc)
+    assert 'order_id=1110' in retry and 'nodeId=7 status=pending reason=timeout' in retry
+    assert 'PRIVATE' not in retry and len(retry) <= 250

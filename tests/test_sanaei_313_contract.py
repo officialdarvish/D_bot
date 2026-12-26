@@ -103,3 +103,55 @@ async def test_renewal_never_reconciles_pending_node_from_master_read(monkeypatc
         xui.attach_client.assert_not_awaited()
     if stage=="attach":
         xui.detach_client.assert_not_awaited()
+
+
+def test_node_diagnostic_uses_only_upstream_allowlisted_codes_and_ids():
+    from app.xui.client import _require_node_application
+    payload = {
+        'success': True,
+        'msg': 'PRIVATE_PANEL_MESSAGE https://secret.invalid',
+        'obj': {
+            'nodePending': True,
+            'nodeResults': [
+                {'nodeId': 7, 'status': 'pending', 'reason': 'timeout'},
+                {'nodeId': 8, 'status': 'failed', 'reason': 'local_save_failed'},
+                {'nodeId': 9, 'status': 'PRIVATE_STATUS', 'reason': 'PRIVATE_REASON'},
+                {'nodeId': 10, 'status': 'applied'},
+                'PRIVATE_ROW',
+            ],
+            'deleteOutcome': 'pending', 'deletePendingReason': 'child_delete_pending',
+        },
+    }
+    with pytest.raises(SanaeiNodeApplyUnconfirmed) as caught:
+        _require_node_application(payload, 'POST', '/panel/api/clients/update/PRIVATE_CLIENT?token=PRIVATE_TOKEN')
+    exc = caught.value
+    assert exc.nodes == (7, 8, 9)
+    assert 'timeout' not in str(exc)  # remains non-retryable
+    assert not XuiService()._is_transient_panel_error(exc)
+    detail = exc.diagnostic_log()
+    assert 'operation=update | method=POST | api_success=true | unconfirmed_nodes=7,8,9' in detail
+    assert 'obj.nodePending=true' in detail
+    assert 'nodeId=7 status=pending reason=timeout' in detail
+    assert 'nodeId=8 status=failed reason=local_save_failed' in detail
+    assert 'nodeId=9 status=unrecognized reason=unrecognized' in detail
+    assert 'status=invalid' in detail
+    assert 'deleteOutcome=pending deletePendingReason=child_delete_pending' in detail
+    assert 'PRIVATE' not in detail and 'https://' not in detail
+    assert 'nodeId=10' not in detail
+    assert 'nodeId=7 status=pending reason=timeout' in exc.diagnostic_summary()
+
+
+def test_node_diagnostic_is_bounded_and_reports_invalid_and_legacy_shapes():
+    from app.xui.client import _require_node_application
+    with pytest.raises(SanaeiNodeApplyUnconfirmed) as caught:
+        _require_node_application({'success': False, 'obj': {'nodePending': True, 'nodeResults': 'PRIVATE'},
+                                   'data': {'nodeResults': [{'nodeId': i, 'status': 'pending', 'reason': 'busy'} for i in range(1, 100)]}},
+                                  'POST', '/panel/api/clients/update/PRIVATE')
+    detail = caught.value.diagnostic_log()
+    assert 'api_success=false' in detail and 'obj.nodeResults=invalid_type' in detail
+    assert 'additional_diagnostics_omitted=' in detail and len(detail.splitlines()) <= 34
+    assert 'PRIVATE' not in detail
+    with pytest.raises(SanaeiNodeApplyUnconfirmed) as legacy:
+        _require_node_application({'obj': {'nodePending': True}}, 'POST', '/panel/api/clients/update/a')
+    assert 'unconfirmed_nodes=not_reported' in legacy.value.diagnostic_log()
+    assert 'obj.nodePending=true' in legacy.value.diagnostic_log()

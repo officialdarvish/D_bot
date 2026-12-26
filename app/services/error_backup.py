@@ -113,14 +113,14 @@ async def _send_with_retry(bot, bot_token, target, destination, payload, caption
         await asyncio.sleep(delay or 2 ** attempt)
 
 
-async def send_error_log(text, *, bot=None, test_backup=False):
+async def send_error_log(text, *, bot=None, test_backup=False, node_failure=None):
     """Return a safe delivery status. Never echo the Telegram body or credentials."""
     token = _delivering.set(True)
     ticket = None
     try:
         if not test_backup:
             try:
-                ticket = await asyncio.wait_for(_enqueue(text), timeout=1.5)
+                ticket = await asyncio.wait_for(_enqueue(text, node_failure=node_failure) if node_failure is not None else _enqueue(text), timeout=1.5)
             except Exception as exc:
                 logger.warning('No persistent diagnostic queue (%s)', type(exc).__name__)
         try:
@@ -192,16 +192,20 @@ def install_error_backup(bot=None):
         handler.bot = bot
 
 
-def _safe_summary(text, ticket):
+def _safe_summary(text, ticket, *, node_failure=None):
     order = re.search(r'\border_id=(\d{1,18})\b', text)
     stage = re.search(r'\bstage=(buyer_delivery|admin_menu|record_delivery)\b', text)
-    return (f'D BOT incident {ticket} UTC {datetime.utcnow().isoformat()}'
-            + (f' order_id={order[1]}' if order else '')
-            + (f' stage={stage[1]}' if stage else '')
-            + '\nDelivery delayed. Check the server log for this timestamp.')
+    summary = (f'D BOT incident {ticket} UTC {datetime.utcnow().isoformat()}'
+               + (f' order_id={order[1]}' if order else '')
+               + (f' stage={stage[1]}' if stage else ''))
+    from app.xui.client import SanaeiNodeApplyUnconfirmed
+    if isinstance(node_failure, SanaeiNodeApplyUnconfirmed):
+        summary += '\n' + node_failure.diagnostic_summary()
+    # The existing database column intentionally stores only compact safe summaries.
+    return (summary + '\nDelivery delayed. Check the server log for this timestamp.')[:250]
 
 
-async def _enqueue(text, factory=None):
+async def _enqueue(text, factory=None, *, node_failure=None):
     from app.database.session import SessionLocal
     from app.database.models.core import ErrorRetry
     from sqlalchemy import select
@@ -214,7 +218,7 @@ async def _enqueue(text, factory=None):
         if await s.scalar(select(ErrorRetry.id).offset(999).limit(1)):
             logger.warning('Diagnostic retry capacity reached')
             return None
-        s.add(ErrorRetry(id=ticket, summary=_safe_summary(text, ticket),
+        s.add(ErrorRetry(id=ticket, summary=_safe_summary(text, ticket, node_failure=node_failure),
                          due=now+timedelta(minutes=2), expires=now+timedelta(days=1)))
     return ticket
 

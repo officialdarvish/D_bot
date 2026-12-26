@@ -157,6 +157,8 @@ def _event_type_fa(event: Any) -> str:
 async def report_bot_error(bot: Any, exc: BaseException, context: str = '', event: Any = None) -> None:
     """Send admins a Persian, non-technical error report; keep raw details in server logs."""
     from app.services.network_errors import telegram_timeout
+    from app.xui.client import SanaeiNodeApplyUnconfirmed
+    node_failure = exc if isinstance(exc, SanaeiNodeApplyUnconfirmed) else None
     approval = context.startswith('Background admin approval ')
     delivery_note = 'جزئیات فنی و مسیر اجرای خطا فقط در لاگ سرور و فایل گزارش خطا (در صورت ارسال) قابل مشاهده است.'
     if approval:
@@ -169,8 +171,13 @@ async def report_bot_error(bot: Any, exc: BaseException, context: str = '', even
         if isinstance(exc, OSError) and exc.errno is not None:
             detail += f' errno={exc.errno}'
         detail += f'\n{_error_reason_fa(exc, allow_custom=False)}'
+        if node_failure is not None:
+            detail += '\n' + node_failure.diagnostic_log()
         logger.error('%s', detail, extra={'explicit_error_backup': True})
-        status = await send_error_log(detail, bot=bot)
+        if node_failure is not None:
+            status = await send_error_log(detail, bot=bot, node_failure=node_failure)
+        else:
+            status = await send_error_log(detail, bot=bot)
         delivery_note = {
             'queued': 'ارسال فایل تأیید نشد. خلاصهٔ خطا تا ۲۴ ساعت در صف تلاش مجدد است.',
             'sent': 'فایل گزارش فنی به مقصد لاگ خطا ارسال شد.',
@@ -182,7 +189,11 @@ async def report_bot_error(bot: Any, exc: BaseException, context: str = '', even
             delivery_note = f'سفارش #{match[1]} · {delivery_note}'
 
     else:
-        logger.error('Bot error | context=%s', context, exc_info=(type(exc), exc, exc.__traceback__))
+        if node_failure is not None:
+            logger.error('Bot error | context=%s\n%s', context, node_failure.diagnostic_log(),
+                         exc_info=(type(exc), exc, exc.__traceback__))
+        else:
+            logger.error('Bot error | context=%s', context, exc_info=(type(exc), exc, exc.__traceback__))
         if telegram_timeout(exc, context):
             return
 

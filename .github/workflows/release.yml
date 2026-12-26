@@ -106,7 +106,8 @@ jobs:
       needs.validate.outputs.tag != 'v1.5.0-build.34' &&
       needs.validate.outputs.tag != 'v1.5.0-build.35' &&
       needs.validate.outputs.tag != 'v1.5.0-build.36' &&
-      needs.validate.outputs.tag != 'v1.5.0-build.37'
+      needs.validate.outputs.tag != 'v1.5.0-build.37' &&
+      needs.validate.outputs.tag != 'v1.5.0-build.38'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

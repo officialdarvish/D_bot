@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "version": "1.5.0",
-  "build": 37,
+  "build": 38,
   "channel": "main",
   "notes": {
-    "fa": "اصلاح ثبت کیف پول و پورسانت، بازیابی سفارش‌های متوقف‌شده، پیگیری تحویل سرویس و بایگانی رسیدها. پیش از به‌روزرسانی از داده و کلیدها بکاپ بگیرید.",
-    "en": "Wallet and commission consistency, durable checkout recovery, delivery tracking and receipt archive. Back up the database and keys first."
+    "fa": "افزودن جزئیات ایمن پاسخ نودهای سنایی به فایل گزارش خطا، شامل عملیات، شناسه نود، وضعیت و کد علت در صورت اعلام پنل. منطق بررسی دستی و جلوگیری از تمدید تکراری بدون تغییر است.",
+    "en": "Add safe Sanaei node application diagnostics (operation, node ID, status and known reason code) to error log files. Manual reconciliation and duplicate-renewal protection are unchanged."
   }
 }

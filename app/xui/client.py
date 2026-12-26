@@ -22,6 +22,59 @@ SANAEI_MIN_API_VERSION = "3.8.0"
 SANAEI_TARGET_VERSION = "3.13.0"
 
 
+# Fixed enums from Sanaei v3.13.0 ClientNodeApplyResponse. Do not retain raw
+# provider messages, request URLs, client identities, or arbitrary reason text.
+_NODE_STATUSES = frozenset({"applied", "pending", "failed"})
+_NODE_REASONS = frozenset({"deferred", "downstream_pending", "timeout", "busy", "push_failed", "local_save_failed"})
+_DELETE_OUTCOMES = frozenset({"applied", "verified_absent", "pending"})
+_DELETE_REASONS = frozenset({"desired_record_present", "child_delete_pending", "legacy_membership", "runtime_remnant", "verification_unavailable"})
+_NODE_OPERATIONS = frozenset({"add", "update", "del", "attach", "detach", "externalLinks", "resetTraffic", "updateTraffic", "hwids", "groups", "bulkAdjust", "bulkEnable", "bulkDisable", "bulkDel", "bulkCreate", "bulkAttach", "bulkDetach", "bulkResetTraffic", "resetAllTraffics", "delDepleted", "delOrphans"})
+_MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+_NODE_DIAGNOSTIC_LIMIT = 32
+
+
+def _enum_for_log(value: Any, allowed: frozenset[str]) -> str:
+    if value is None or value == "":
+        return "not_reported"
+    return value if isinstance(value, str) and value in allowed else "unrecognized"
+
+
+def _node_id_for_log(value: Any) -> int | None:
+    try:
+        node_id = int(value)
+        return node_id if 0 < node_id <= 2**63 - 1 else None
+    except (ValueError, TypeError, OverflowError):
+        return None
+
+
+@dataclass(frozen=True, slots=True)
+class _NodeDiagnostic:
+    envelope: str
+    field: str
+    value: str = "not_reported"
+    node_id: int | None = None
+    reason: str = "not_reported"
+
+    def line(self) -> str:
+        # Only the constant envelope, field, safe enums and bounded numeric ID
+        # are formatted. Unknown upstream values are never copied to a report.
+        envelope = _enum_for_log(self.envelope, frozenset({"root", "obj", "data", "result"}))
+        if self.field == "nodeResult":
+            value = _enum_for_log(self.value, _NODE_STATUSES | {"invalid", "not_reported", "unrecognized"})
+            reason = _enum_for_log(self.reason, _NODE_REASONS | {"not_reported", "unrecognized"})
+            node_id = _node_id_for_log(self.node_id)
+            return f"{envelope}.nodeResults nodeId={node_id if node_id is not None else 'not_reported'} status={value} reason={reason}"
+        if self.field == "nodePending":
+            return f"{envelope}.nodePending=true"
+        if self.field == "nodeResults":
+            return f"{envelope}.nodeResults=invalid_type"
+        if self.field == "deleteOutcome":
+            value = _enum_for_log(self.value, _DELETE_OUTCOMES | {"unrecognized"})
+            reason = _enum_for_log(self.reason, _DELETE_REASONS | {"not_reported", "unrecognized"})
+            return f"{envelope}.deleteOutcome={value} deletePendingReason={reason}"
+        return f"{envelope}.diagnostic=unrecognized"
+
+
 class SanaeiNodeApplyUnconfirmed(RuntimeError):
     """The master may have committed a write but node application is not confirmed.
 
@@ -39,12 +92,40 @@ class SanaeiNodeApplyUnconfirmed(RuntimeError):
         "وضعیت واقعی کانفیگ روی همه نودها و پنل اصلی را بررسی کنید."
     )
 
-    def __init__(self, *, operation: str = "client write", nodes: Iterable[int] = ()) -> None:
-        self.operation = operation
+    def __init__(self, *, operation: str = "client write", nodes: Iterable[int] = (),
+                 method: str = "", api_success: bool | None = None,
+                 diagnostics: Iterable[_NodeDiagnostic] = (), omitted: int = 0) -> None:
+        self.operation = operation if operation in _NODE_OPERATIONS else "client write"
         self.nodes = tuple(sorted(set(nodes)))
-        # No raw response, credentials, or reason string (e.g. timeout) in the
-        # exception; higher layers must not mistake a node failure for a transport retry.
-        super().__init__(f"3x-ui node application unconfirmed: {operation}; nodes={self.nodes}")
+        self.method = method if method in _MUTATING_METHODS else "not_reported"
+        self.api_success = api_success if type(api_success) is bool else None
+        self._diagnostics = tuple(diagnostics)[:_NODE_DIAGNOSTIC_LIMIT]
+        self._omitted = max(0, omitted)
+        # Keep the exception string unchanged in meaning. A node reason such as
+        # timeout must never be treated as a retryable transport exception.
+        super().__init__(f"3x-ui node application unconfirmed: {self.operation}; nodes={self.nodes}")
+
+    def diagnostic_log(self) -> str:
+        success = "not_reported" if self.api_success is None else str(self.api_success).lower()
+        ids = [str(n) for n in self.nodes[:_NODE_DIAGNOSTIC_LIMIT] if _node_id_for_log(n) is not None]
+        nodes = ",".join(ids) or "not_reported"
+        if len(self.nodes) > _NODE_DIAGNOSTIC_LIMIT:
+            nodes += ",..."
+        header = f"Sanaei node diagnostic | operation={self.operation} | method={self.method} | api_success={success} | unconfirmed_nodes={nodes}"
+        lines = [header, *(entry.line() for entry in self._diagnostics)]
+        if self._omitted:
+            lines.append(f"additional_diagnostics_omitted={self._omitted}")
+        if not self._diagnostics:
+            lines.append("node details not reported")
+        return "\n".join(lines)
+
+    def diagnostic_summary(self) -> str:
+        """Short, allowlisted incident detail for the existing 250-char retry row."""
+        lines = self.diagnostic_log().splitlines()
+        # Prefer an actual unconfirmed node over the aggregate pending flag.
+        detail = next((line for line in lines[1:] if ".nodeResults nodeId=" in line and "status=applied" not in line),
+                      lines[1] if len(lines) > 1 else "node details not reported")
+        return f"Sanaei {self.operation} | {detail}"
 
 
 def _require_node_application(data: Any, method: str, path: str) -> None:
@@ -53,42 +134,56 @@ def _require_node_application(data: Any, method: str, path: str) -> None:
     Absent fields are expected for standalone and older servers. Protobuf is
     explicitly negotiated by node peers only; this client requests JSON.
     """
-    if method.upper() not in {"POST", "PUT", "PATCH", "DELETE"} or not isinstance(data, dict):
+    method = method.upper()
+    if method not in _MUTATING_METHODS or not isinstance(data, dict):
         return
     nodes: set[int] = set()
     unconfirmed = False
+    diagnostics: list[_NodeDiagnostic] = []
+    omitted = 0
+
+    def remember(entry: _NodeDiagnostic) -> None:
+        nonlocal omitted
+        if len(diagnostics) < _NODE_DIAGNOSTIC_LIMIT:
+            diagnostics.append(entry)
+        else:
+            omitted += 1
+
     # The official envelope is obj. Also tolerate direct/legacy response shapes.
-    for obj in (data, *(data.get(key) for key in ("obj", "data", "result"))):
+    for envelope, obj in (("root", data), *((key, data.get(key)) for key in ("obj", "data", "result"))):
         if not isinstance(obj, dict):
             continue
         pending = obj.get("nodePending")
         if pending is True or pending == 1 or str(pending).strip().lower() == "true":
             unconfirmed = True
+            remember(_NodeDiagnostic(envelope, "nodePending"))
         outcome = obj.get("deleteOutcome")
         if outcome not in (None, "", "applied", "verified_absent"):
             unconfirmed = True
+            remember(_NodeDiagnostic(envelope, "deleteOutcome", _enum_for_log(outcome, _DELETE_OUTCOMES),
+                                     reason=_enum_for_log(obj.get("deletePendingReason"), _DELETE_REASONS)))
         results = obj.get("nodeResults")
         if results is not None and not isinstance(results, list):
             unconfirmed = True
+            remember(_NodeDiagnostic(envelope, "nodeResults"))
         for row in results if isinstance(results, list) else ():
-            if not isinstance(row, dict) or row.get("status") != "applied":
+            if not isinstance(row, dict):
                 unconfirmed = True
-                if isinstance(row, dict):
-                    try:
-                        node_id = int(row.get("nodeId"))
-                        if node_id > 0:
-                            nodes.add(node_id)
-                    except (ValueError, TypeError):
-                        pass
+                remember(_NodeDiagnostic(envelope, "nodeResult", "invalid"))
+                continue
+            node_id = _node_id_for_log(row.get("nodeId"))
+            if row.get("status") != "applied":
+                unconfirmed = True
+                if node_id is not None:
+                    nodes.add(node_id)
+                remember(_NodeDiagnostic(envelope, "nodeResult", _enum_for_log(row.get("status"), _NODE_STATUSES),
+                                         node_id, _enum_for_log(row.get("reason"), _NODE_REASONS)))
     if unconfirmed:
         # Only the constant operation family is reported, not path parameters.
         tail = path.split("/panel/api/clients/", 1)[-1].split("?", 1)[0].split("/")
         action = tail[-1] if tail[-1] in {"attach", "detach", "externalLinks"} else tail[0]
-        if action not in {"add", "update", "del", "attach", "detach", "externalLinks", "resetTraffic", "updateTraffic", "hwids", "groups", "bulkAdjust", "bulkEnable", "bulkDisable", "bulkDel", "bulkCreate", "bulkAttach", "bulkDetach", "bulkResetTraffic", "resetAllTraffics", "delDepleted", "delOrphans"}:
-            action = "client write"
-        raise SanaeiNodeApplyUnconfirmed(operation=action, nodes=nodes)
-
-
+        raise SanaeiNodeApplyUnconfirmed(operation=action, nodes=nodes, method=method,
+                                         api_success=data.get("success"), diagnostics=diagnostics, omitted=omitted)
 
 
 @dataclass(slots=True)
