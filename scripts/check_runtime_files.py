@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 
 REQUIRED = {
+    'scripts/volume_access.py': {'check', 'check_mount', 'managed_file', 'write_probe'},
     'app/database/transaction_retry.py': {'is_deadlock', 'run_snapshot_transaction'},
     'app/services/reseller_service.py': {'lock_reseller_accounting', 'apply_reseller_usage_delta', 'reconcile_reseller_accounting'},
     'app/services/panel_snapshot.py': {'parse_panel_expiry', 'apply_panel_expiry', 'refresh_panel_snapshot', 'verified_panel_snapshot'},

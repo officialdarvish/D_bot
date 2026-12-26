@@ -50,6 +50,10 @@ def append_job_log(payload):
 
 def run(args,**kwargs):
     env={**os.environ,'COMPOSE_PARALLEL_LIMIT':'1'}
+    # A rollback must also run the retained API image for volume-init.
+    retained=kwargs.pop('retained_image',None)
+    if retained:
+        env['DBOT_IMAGE']=retained
     timeout=kwargs.pop('timeout',1800)
     if JOB_LOG is None or kwargs.get('capture_output'):
         return subprocess.run(args,cwd=APP,check=True,timeout=timeout,env=env,**kwargs)
@@ -71,6 +75,8 @@ def failure_reason(exc):
                 if stat.S_ISREG(os.fstat(source.fileno()).st_mode):
                     source.seek(0,2);size=source.tell();source.seek(max(0,size-65536));text=source.read(65536).decode('utf8','replace').lower()
         except OSError:pass
+    if 'dbot_volume_error ' in text or 'volume-init' in text and 'complete successfully' in text:
+        return 'volume_access','Volume access failed. Inspect DBOT_VOLUME_ERROR / دسترسی به فضای ذخیره‌سازی تأیید نشد. گزارش به‌روزرسانی را بررسی کنید.'
     if getattr(exc,'returncode',None)==137 or any(t in text for t in ('out of memory','cannot allocate memory','heap limit')):return 'possible_memory_pressure','Memory pressure or process termination suspected / احتمال کمبود حافظه یا متوقف‌شدن پردازش'
     if 'no space left on device' in text:return 'disk_full','VPS disk is full / فضای دیسک VPS پر است'
     if any(t in text for t in ('could not resolve host','temporary failure in name resolution')):return 'dns_failure','VPS DNS lookup failed / ترجمه دامنه روی VPS ناموفق بود'
@@ -98,6 +104,10 @@ def write_env(content):
         with os.fdopen(fd,'w') as out:out.write(content);out.flush();os.fsync(out.fileno())
         os.replace(name,APP/'.env')
     finally:Path(name).unlink(missing_ok=True)
+def verify_volumes():
+    run(['bash','scripts/verify-volumes.sh'],timeout=90)
+
+
 def apply_runtime():
     desired=QUEUE/'desired-runtime.json'
     if not desired.exists():return
@@ -115,12 +125,15 @@ def apply_runtime():
             content=re.sub(r'^XRAY_SOURCE=.*$',line,old,flags=re.M) if existing else old.rstrip()+'\n'+line+'\n'
             write_env(content)
             run(['docker','compose','build'],timeout=3600);run(['docker','compose','up','-d'])
+            verify_volumes()
             if not healthy():raise RuntimeError('Optional runtime health check failed')
         write_json(applied,value)
         state({'id':value['id'],'kind':'runtime'},'completed',finished_at=time.time())
     except Exception:
         write_env(old)
-        try:run(['docker','compose','up','-d','--build'],timeout=3600)
+        try:
+            run(['docker','compose','up','-d','--build'],timeout=3600)
+            verify_volumes()
         finally:
             # Do not rebuild endlessly after a failed selection; the admin can submit again.
             write_json(applied,value)
@@ -173,6 +186,9 @@ def process_update():
         run(['git','-c','core.fileMode=false','checkout','--detach',sha])
         progress('building',backup=backup.name);run(['docker','compose','build'],timeout=3600)
         progress('restarting',backup=backup.name);run(['docker','compose','up','-d','--no-build','--pull','never'])
+        progress('checking_volumes',backup=backup.name)
+        verify_volumes()
+        progress('restarting',backup=backup.name)
         if not healthy(job):raise ValueError('New API health check failed')
         progress('refreshing_agent',backup=backup.name)
         installer=APP/'scripts/install-web-updater.sh'
@@ -181,12 +197,18 @@ def process_update():
     except Exception as exc:
         import traceback;traceback.print_exc()
         append_job_log(traceback.format_exc().encode())
+        if phase=='restarting':
+            try:run(['bash','scripts/verify-volumes.sh','--explain'],timeout=30)
+            except Exception:pass
         recovered=None
         if switched and previous:
             try:
                 run(['git','-c','core.fileMode=false','checkout','--detach',previous])
                 if recovery is None:raise ValueError('No retained recovery images')
-                run(['docker','compose','-f','docker-compose.yml','-f',str(recovery),'up','-d','--no-build','--pull','never'])
+                run(['docker','compose','-f','docker-compose.yml','-f',str(recovery),'up','-d','--no-build','--pull','never'],
+                    retained_image='dbot-recovery-api:'+job['id'].replace('-',''))
+                if (APP/'scripts/verify-volumes.sh').is_file():
+                    verify_volumes()
                 recovered=healthy()
             except Exception:
                 traceback.print_exc();recovered=False
@@ -196,6 +218,9 @@ def process_update():
                'Manifest mismatch':'Update manifest mismatch / مشخصات نسخه مطابقت ندارد',
                'New API health check failed':'New API health check failed / نسخه جدید سالم راه‌اندازی نشد'}
         reason,detail=failure_reason(exc)
+        if phase=='checking_volumes' and str(exc) not in known:
+            reason='volume_access'
+            detail='API or bot volume check failed / دسترسی ربات یا API به فضای ذخیره‌سازی تأیید نشد. گزارش به‌روزرسانی را بررسی کنید.'
         if str(exc) in known:reason=str(exc);detail=known[str(exc)]
         code=getattr(exc,'returncode',None)
         if code is not None:detail+=' (exit '+str(code)+')'

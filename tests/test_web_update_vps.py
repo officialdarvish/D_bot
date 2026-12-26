@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 import stat
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -60,18 +61,23 @@ def test_confirm_endpoint_queue_and_host_build_restart_complete(tmp_path,monkeyp
         backup=next(i for i,x in enumerate(calls) if x[:4]==['docker','compose','exec','-T'])
         switch=calls.index(['git','-c','core.fileMode=false','checkout','--detach',SHA])
         build=calls.index(['docker','compose','build']);restart=calls.index(['docker','compose','up','-d','--no-build','--pull','never'])
-        assert backup<switch<build<restart
+        assert backup<switch<build<restart<calls.index(['bash','scripts/verify-volumes.sh'])
         assert not any('shell' in str(x) for x in calls)
 
 
-@pytest.mark.parametrize('failure',['manifest','checkout','build','health'])
+@pytest.mark.parametrize('failure',['manifest','checkout','build','health','volume','retry_pass','retry_fail'])
 def test_host_failure_never_reports_success_and_retains_backup(tmp_path,monkeypatch,failure):
     worker=worker_at(tmp_path);queue=worker.QUEUE
     job={'id':'12345678-1234-1234-1234-123456789abc','commit':SHA,'version':'1.4.0','build':3}
     (queue/'request.json').write_text(json.dumps(job))
+    if failure.startswith('retry_'):
+        (tmp_path/'scripts').mkdir()
+        (tmp_path/'scripts'/'verify-volumes.sh').touch()
     calls=[]
+    retained=[]
     def run(args,**kwargs):
         calls.append(args)
+        if args[:3]==['docker','compose','-f']:retained.append(kwargs.get('retained_image'))
         if args[:4]==['docker','compose','ps','-q']:return SimpleNamespace(stdout='c'*64)
         if args[:2]==['docker','inspect']:return SimpleNamespace(stdout='sha256:'+'d'*64)
         if args[:3]==['git','rev-parse','FETCH_HEAD']:return SimpleNamespace(stdout=SHA)
@@ -80,6 +86,8 @@ def test_host_failure_never_reports_success_and_retains_backup(tmp_path,monkeypa
         if args[:4]==['git','-c','core.fileMode=false','status']:return SimpleNamespace(stdout='')
         if args[:4]==['docker','compose','exec','-T']:kwargs['stdout'].write(b'backup')
         if args==['git','-c','core.fileMode=false','checkout','--detach',SHA] and failure=='checkout':raise RuntimeError('mock partial checkout failed')
+        if args==['bash','scripts/verify-volumes.sh'] and (failure in ('volume','retry_fail') or failure=='retry_pass' and not retained):
+            raise subprocess.CalledProcessError(73,args)
         if args==['docker','compose','build'] and failure=='build':raise RuntimeError('mock build failed')
         return SimpleNamespace(stdout='')
     monkeypatch.setattr(worker,'run',run)
@@ -95,7 +103,12 @@ def test_host_failure_never_reports_success_and_retains_backup(tmp_path,monkeypa
         recovery=next(c for c in calls if c[:3]==['docker','compose','-f'])
         assert recovery[-5:]==['up','-d','--no-build','--pull','never']
         assert not any('--build' in c for c in calls)
-        assert state['recovery']=='restored'
+        assert retained==['dbot-recovery-api:'+job['id'].replace('-','')]
+        if failure.startswith('retry_'):
+            assert calls.count(['bash','scripts/verify-volumes.sh'])==2
+        if failure in ('volume','retry_pass','retry_fail'):
+            assert state['reason']=='volume_access' and state['phase']=='checking_volumes'
+        assert state['recovery']==('failed' if failure=='retry_fail' else 'restored')
         assert list(queue.glob('database-*.sql'))[0].read_bytes()==b'backup'
 
 

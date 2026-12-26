@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "version": "1.5.0",
-  "build": 38,
+  "build": 39,
   "channel": "main",
   "notes": {
-    "fa": "افزودن جزئیات ایمن پاسخ نودهای سنایی به فایل گزارش خطا، شامل عملیات، شناسه نود، وضعیت و کد علت در صورت اعلام پنل. منطق بررسی دستی و جلوگیری از تمدید تکراری بدون تغییر است.",
-    "en": "Add safe Sanaei node application diagnostics (operation, node ID, status and known reason code) to error log files. Manual reconciliation and duplicate-renewal protection are unchanged."
+    "fa": "اصلاح امن دسترسی Volumeهای قدیمی برای کاربر 10001 و رفع خطای قفل بکاپ. در نصب، آپدیت CLI و پنل، دسترسی API و ربات قبل از اعلام موفقیت بررسی می‌شود. کلیدهای قبلی و دسترسی فقط‌خواندنی لایسنس در ربات حفظ می‌شوند.",
+    "en": "Repair legacy Docker volume permissions for UID 10001, including the backup lock. Verify API and bot access during installation, CLI and panel updates. Preserve existing keys and the bot's read-only receipt licence mount."
   }
 }

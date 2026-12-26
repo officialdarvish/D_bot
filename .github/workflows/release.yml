@@ -86,6 +86,8 @@ jobs:
               for d in /app /tmp/dbot-artifacts /var/lib/dbot/backup /var/lib/dbot/installation /var/lib/dbot/receipt-license; do
                 touch "$d/.permission-test"
               done'
+      - name: Verify D BOT volume migration and backup continuity
+        run: bash tests/docker_volume_upgrade.sh
       - name: Package exact Git source and verified export
         run: python -m scripts.package_release --output-dir dist
       - uses: actions/upload-artifact@v4
@@ -107,7 +109,8 @@ jobs:
       needs.validate.outputs.tag != 'v1.5.0-build.35' &&
       needs.validate.outputs.tag != 'v1.5.0-build.36' &&
       needs.validate.outputs.tag != 'v1.5.0-build.37' &&
-      needs.validate.outputs.tag != 'v1.5.0-build.38'
+      needs.validate.outputs.tag != 'v1.5.0-build.38' &&
+      needs.validate.outputs.tag != 'v1.5.0-build.39'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

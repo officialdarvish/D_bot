@@ -34,6 +34,26 @@ services:
       timeout: 5s
       retries: 10
 
+  # Runs on every Compose deployment, including the first update from an older CLI/worker.
+  volume-init:
+    image: ${DBOT_IMAGE:-dbot-runtime:local}
+    pull_policy: never
+    logging: *dbot_logging
+    user: "0:0"
+    restart: "no"
+    network_mode: none
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    entrypoint: ["python", "-I", "-S", "-B", "/app/scripts/volume_access.py", "repair"]
+    command: []
+    volumes:
+      - backup_keys:/var/lib/dbot/backup
+      - receipt_license:/var/lib/dbot/receipt-license
+      - disposable_artifacts:/tmp/dbot-artifacts
+      - installation_identity:/var/lib/dbot/installation
+
   api:
     image: ${DBOT_IMAGE:-dbot-runtime:local}
     build:
@@ -51,6 +71,7 @@ services:
     environment:
       MALLOC_ARENA_MAX: ${MALLOC_ARENA_MAX:-2}
       DBOT_API_BIND_PREFIX: "${DBOT_API_BIND_PREFIX-127.0.0.1:}"
+    entrypoint: ["python", "-I", "-S", "-B", "/app/scripts/volume_access.py", "start", "api"]
     command: ["python", "-m", "app.core.api_start"]
     ports:
       # Host Nginx connects over loopback. Explicit custom bindings are preserved.
@@ -64,6 +85,8 @@ services:
       - backup_keys:/var/lib/dbot/backup
       - disposable_artifacts:/tmp/dbot-artifacts
     depends_on:
+      volume-init:
+        condition: service_completed_successfully
       db:
         condition: service_healthy
       redis:
@@ -83,6 +106,7 @@ services:
       - .env
     environment:
       MALLOC_ARENA_MAX: ${MALLOC_ARENA_MAX:-2}
+    entrypoint: ["python", "-I", "-S", "-B", "/app/scripts/volume_access.py", "start", "bot"]
     command: ["python", "-m", "app.main"]
     volumes:
       # Same read-only mount for service creation/renew/delete from the bot.
@@ -92,6 +116,8 @@ services:
       - backup_keys:/var/lib/dbot/backup
       - disposable_artifacts:/tmp/dbot-artifacts
     depends_on:
+      volume-init:
+        condition: service_completed_successfully
       db:
         condition: service_healthy
       redis:

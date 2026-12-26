@@ -48,7 +48,7 @@ export function SystemUpdate(){
   }catch(e){setError(e instanceof Error?e.message:String(e));await load(true)}
   finally{setBusy(false)}
  }
- const running=!!info&&['queued','checking','preparing_recovery','switching_source','backing_up','building','restarting','refreshing_agent'].includes(info.job.state);
+ const running=!!info&&['queued','checking','preparing_recovery','switching_source','backing_up','building','checking_volumes','restarting','refreshing_agent'].includes(info.job.state);
  useEffect(()=>{
   const refresh=()=>{if(!busy&&document.visibilityState!=='hidden')void load()};
   const timer=window.setInterval(refresh,running||open?5000:60000);
@@ -57,7 +57,7 @@ export function SystemUpdate(){
  },[load,running,open,busy]);
  const problem=error||fetchError||info?.check_error;
  const state=running?(fa?'در حال به‌روزرسانی':'Updating'):problem?(fa?'نیاز به بررسی':'Needs attention'):info?.available?(fa?'آپدیت جدید موجود است':'Update available'):info?(fa?'به‌روز است':'Up to date'):(fa?'در حال بررسی':'Checking');
- const jobLabels:Record<string,string>={switching_source:fa?'در حال تعویض سورس با نسخه تأییدشده':'Switching to the verified source',preparing_recovery:fa?'در حال نگهداری ایمیج سالم قبلی برای بازیابی':'Retaining healthy images for recovery',refreshing_agent:fa?'در حال به‌روزرسانی اجراکننده میزبان':'Refreshing the host worker',queued:fa?'درخواست تأیید و برای VPS ثبت شد؛ در صف اجرا است.':'Update confirmed and sent to the VPS; queued for execution.',checking:fa?'VPS در حال بررسی نسخه است.':'VPS is checking the update.',backing_up:fa?'VPS در حال پشتیبان‌گیری دیتابیس است.':'VPS is backing up the database.',building:fa?'VPS در حال ساخت نسخه جدید است.':'VPS is building the update.',restarting:fa?'VPS در حال راه‌اندازی مجدد ربات است.':'VPS is restarting the bot.',completed:fa?'آپدیت VPS کامل شد.':'VPS update completed.',failed:fa?'آپدیت VPS ناموفق بود.':'VPS update failed.'};
+ const jobLabels:Record<string,string>={checking_volumes:fa?'در حال بررسی دسترسی ربات و API به فضای ذخیره‌سازی':'Checking bot and API volume access',switching_source:fa?'در حال تعویض سورس با نسخه تأییدشده':'Switching to the verified source',preparing_recovery:fa?'در حال نگهداری ایمیج سالم قبلی برای بازیابی':'Retaining healthy images for recovery',refreshing_agent:fa?'در حال به‌روزرسانی اجراکننده میزبان':'Refreshing the host worker',queued:fa?'درخواست تأیید و برای VPS ثبت شد؛ در صف اجرا است.':'Update confirmed and sent to the VPS; queued for execution.',checking:fa?'VPS در حال بررسی نسخه است.':'VPS is checking the update.',backing_up:fa?'VPS در حال پشتیبان‌گیری دیتابیس است.':'VPS is backing up the database.',building:fa?'VPS در حال ساخت نسخه جدید است.':'VPS is building the update.',restarting:fa?'VPS در حال راه‌اندازی مجدد ربات است.':'VPS is restarting the bot.',completed:fa?'آپدیت VPS کامل شد.':'VPS update completed.',failed:fa?'آپدیت VPS ناموفق بود.':'VPS update failed.'};
  const hostMessages:Record<string,string>={worker_missing:fa?'اجراکننده آپدیت روی این VPS نصب یا فعال نشده است.':'The update worker has not been installed or enabled on this VPS.',worker_offline:fa?'ارتباط اجراکننده VPS قطع است.':'The VPS update worker is offline.',queue_not_writable:fa?'پنل به پوشه مشترک اجراکننده VPS دسترسی نوشتن ندارد.':'The panel cannot write to the shared VPS update directory.'};
  const confirmDisabled=busy||checking||running||!info?.available||!info?.commit||!!info?.check_error;
  return <section className="panel version-card" data-no-i18n="true" dir={fa?'rtl':'ltr'}>

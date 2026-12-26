@@ -52,14 +52,14 @@ def test_runtime_selection_is_allowlisted_and_skips_unchanged_build(tmp_path):
     (app/'.env').write_text('BOT_TOKEN=keep\nXRAY_SOURCE=disabled\n')
     value={'id':'a'*32,'xray':True};(queue/'desired-runtime.json').write_text(json.dumps(value))
     tree=ast.parse(Path('scripts/web-update-worker.py').read_text())
-    funcs=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in {'read_json','write_json','write_env','apply_runtime'}]
+    funcs=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in {'read_json','write_json','write_env','apply_runtime','verify_volumes'}]
     calls=[]
     ns=dict(os=os,stat=stat,tempfile=tempfile,json=json,Path=Path,QUEUE=queue,APP=app,re=re,time=time,state=lambda *a,**k:None,run=lambda *a,**k:calls.append(a[0]),healthy=lambda:True)
     exec(compile(ast.Module(body=funcs,type_ignores=[]),'worker','exec'),ns)
     ns['apply_runtime']();ns['apply_runtime']()
-    assert calls==[['docker','compose','build'],['docker','compose','up','-d']]
+    assert calls==[['docker','compose','build'],['docker','compose','up','-d'],['bash','scripts/verify-volumes.sh']]
     assert (app/'.env').read_text()=='BOT_TOKEN=keep\nXRAY_SOURCE=image\n'
     value['id']='b'*32;(queue/'desired-runtime.json').write_text(json.dumps(value));ns['apply_runtime']()
-    assert len(calls)==2
+    assert len(calls)==3
     value['xray']='image; touch /tmp/pwned';(queue/'desired-runtime.json').write_text(json.dumps(value))
     with pytest.raises(ValueError):ns['apply_runtime']()

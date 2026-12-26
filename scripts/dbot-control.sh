@@ -1048,10 +1048,11 @@ update_app(){
     install_manager_self
   fi
 
-  $COMPOSE up -d --build || { echo -e "${C_RED}Update build failed. Check the error above; update was not completed.${C_NC}"; return 1; }
+  $COMPOSE up -d --build || { bash scripts/verify-volumes.sh --explain || true; echo -e "${C_RED}Update build failed. Check the error above; update was not completed.${C_NC}"; return 1; }
 
   echo "Waiting for the API to become healthy..."
   if ! wait_for_api_health; then
+    bash scripts/verify-volumes.sh --explain || true
     echo -e "${C_RED}Update failed: API did not become healthy.${C_NC}"
     if $COMPOSE logs --tail=120 api 2>&1 | grep -q 'InvalidPasswordError'; then
       echo "PostgreSQL rejected the credentials. Run sudo dbot repair-db-auth."
@@ -1071,7 +1072,8 @@ update_app(){
       return 1
     }
   fi
-  bash "$APP_DIR/scripts/install-web-updater.sh"
+  bash "$APP_DIR/scripts/verify-volumes.sh" || return 1
+  bash "$APP_DIR/scripts/install-web-updater.sh" --after-check || return 1
   echo -e "${C_GREEN}Service Types API verification passed.${C_NC}"
 }
 

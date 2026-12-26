@@ -646,7 +646,11 @@ finalize_https_admin(){
 start_app(){
   cd "$APP_DIR"
   info "Building and starting Docker containers..."
-  $COMPOSE up -d --build
+  if ! $COMPOSE up -d --build; then
+    bash scripts/verify-volumes.sh --explain
+    fail "Docker startup failed. Check volume-init and the service logs before retrying."
+  fi
+  bash scripts/verify-volumes.sh || fail "D Bot volume verification failed. Installation stopped."
   echo
   ok "D Bot containers were built and started."
   echo
@@ -695,7 +699,7 @@ main(){
   write_config_env
   patch_compose
   create_manager_command
-  bash "$APP_DIR/scripts/install-web-updater.sh"
+  bash "$APP_DIR/scripts/install-web-updater.sh" --before-start
   start_app
   wait_for_api
   finalize_https_admin

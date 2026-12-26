@@ -269,3 +269,27 @@ async def test_bot_accepts_key_list_document_for_restore(backup_client,monkeypat
     importer.assert_awaited_once();message.delete.assert_awaited_once()
     assert await state.get_state() is None and not path.exists()
     await storage.close()
+
+
+@pytest.mark.asyncio
+async def test_scheduled_private_backup_keeps_old_key_and_delivers_restorable_document(backup_client,key_store,monkeypatch):
+    from app.jobs.backup_delivery import deliver_scheduled_backup
+    before=crypto.encode_backup({'example':'previous'})
+    crypto.recovery_keys()
+    old_key=key_store.read_bytes()
+    await web._save_settings_map({'backup_protection_mode':'private','backup_destination':'bot',
+        'backup_chat_id':'123','backup_schedule_enabled':'1','backup_schedule_anchor_at':'2020-01-01T00:00:00+00:00'})
+    monkeypatch.setattr(web,'_telegram_token',AsyncMock(return_value='fake'))
+    requests=[]
+    def transport(request):
+        requests.append(request.content)
+        return httpx.Response(200,json={'ok':True})
+    original=httpx.AsyncClient
+    monkeypatch.setattr(httpx,'AsyncClient',lambda **kw:original(transport=httpx.MockTransport(transport),**kw))
+    await deliver_scheduled_backup()
+    assert len(requests)==2 and b'dbot-recovery-keys.json' in requests[0]
+    assert b'.dbot' in requests[1] and crypto.MAGIC in requests[1]
+    raw=requests[1][requests[1].index(crypto.MAGIC):].rsplit(b'\r\n--',1)[0]
+    assert crypto.decode_backup(raw)['users'][0]['wallet_balance']==500
+    assert key_store.read_bytes()==old_key
+    assert crypto.decode_backup(before)=={'example':'previous'}

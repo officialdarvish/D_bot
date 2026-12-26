@@ -48,7 +48,7 @@ def _active_update_files():
             if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):return set()
             value=json.loads(stream.read(8192))
         if not isinstance(value,dict):return set()
-        if value.get('state') not in {'checking','preparing_recovery','switching_source','backing_up','building','restarting','refreshing_agent'}:return set()
+        if value.get('state') not in {'checking','preparing_recovery','switching_source','backing_up','building','checking_volumes','restarting','refreshing_agent'}:return set()
         names={Path(str(value.get('backup') or '')).name,'database-'+str(value.get('id',''))+'.sql'}
         if isinstance(value.get('started_at'),(int,float)):names.add('database-'+str(int(value['started_at']))+'.sql')
         return names

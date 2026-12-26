@@ -3,6 +3,12 @@ set -euo pipefail
 app_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 [ "$(id -u)" = 0 ] || { echo 'Web updater requires root installation'; exit 1; }
 command -v systemctl >/dev/null || { echo 'VPS web updater requires systemd'; exit 1; }
+# The already running build-38 CLI/worker calls this new file after switching
+# source. Check those deployments too. A fresh install has no running services yet.
+case "${1:-}" in
+  --before-start|--after-check) ;;
+  *) bash "$app_dir/scripts/verify-volumes.sh" ;;
+esac
 # Only the API group may submit jobs. Protect host-owned dumps and logs.
 [ ! -L "$app_dir/.web-update" ] || { echo 'Invalid update queue'; exit 1; }
 mkdir -p "$app_dir/.web-update" /usr/local/lib
