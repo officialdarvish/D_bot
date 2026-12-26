@@ -56,7 +56,12 @@ import java.time.ZoneId
             a.str("mode")=="suggest"->s.t("پیشنهادی","Suggest")
             else->s.t("دستی","Manual")
         }
-        Text(status,color=MaterialTheme.colorScheme.primary)
+        PulseTag(s,status,when{
+            a.optBoolean("paused")->PulseTone.WAITING
+            a.str("mode")=="auto"->PulseTone.GOOD
+            a.str("mode")=="suggest"->PulseTone.REVIEW
+            else->PulseTone.NEUTRAL
+        })
         Hint(s.t("سقف: ","Cap: ")+s.money(a.optLong("ceiling"))+" · "+s.num(a.optInt("match_seconds"))+s.t(" ثانیه"," s"))
         if(child!=null) Action(s.t("مدیریت منابع","Manage sources"),!s.loading,true){vm.page(Page.BANK,child=child.id)}
         else if(editable && a.optBoolean("receiver_available") && s.profiles.none{it.device && it.suffix==suffix}) {
@@ -117,11 +122,15 @@ import java.time.ZoneId
     }
     Block(a.str("bank_id")+"  •••• "+a.str("suffix")){
         for(row in a.rows("sources")){
-            Text(row.str("notification_title"))
-            Hint(row.str("app_package"))
             val end=row.optLong("valid_until")
-            Hint(if(end<=System.currentTimeMillis()/1000)s.t("منقضی","Expired")
-                else s.t("اعتبار تا ","Valid until ")+Instant.ofEpochSecond(end).atZone(ZoneId.systemDefault()).toLocalDate())
+            val valid=end>System.currentTimeMillis()/1000
+            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                Text(row.str("notification_title"),Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
+                PulseTag(s,if(valid)s.t("ثبت‌شده","Registered") else s.t("منقضی","Expired"),
+                    if(valid)PulseTone.INFO else PulseTone.ERROR)
+            }
+            Hint(row.str("app_package"))
+            if(valid)Hint(s.t("اعتبار تا ","Valid until ")+Instant.ofEpochSecond(end).atZone(ZoneId.systemDefault()).toLocalDate())
             Action(s.t("حذف منبع","Remove source"),!s.loading){remove=row.getString("source_id")}
             HorizontalDivider()
         }

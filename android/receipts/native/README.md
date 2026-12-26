@@ -1,4 +1,4 @@
-# DApp 0.3.3 • Build 41
+# DApp 0.3.4 • APK versionCode 32
 
 © 2026 Darvish Bot Owner / Darvish Style • D BOT. The repository LICENSE and DESIGN_COPYRIGHT.md apply. Gradle Wrapper and AndroidX retain their respective licences.
 
@@ -20,7 +20,7 @@ Sign on the trusted owner host only. Supply DBOT_RELEASE_KEYSTORE, DBOT_RELEASE_
 bash sign-release.sh "$PWD/DApp-B41.apk"
 ```
 
-The unsigned file cannot be installed. The user distribution consists of one signed APK. The application ID is ir.dbot.receipts, versionCode 31, minimum API 26, target 35. Compose brings AndroidX graphics path native code, packaged for ARM64, ARMv7, x86 and x86_64. The older zero-native-library guard is intentionally confined to the previous implementation.
+Pulse Cyan is an APK-only presentation update; D BOT server Build 41 and the D Licence integration remain unchanged. The unsigned file cannot be installed. The user distribution consists of one signed APK. The application ID is ir.dbot.receipts, versionCode 32, minimum API 26, target 35. Compose brings AndroidX graphics path native code, packaged for ARM64, ARMv7, x86 and x86_64. The older zero-native-library guard is intentionally confined to the previous implementation.
 
 ## Migration and parity map
 
@@ -63,7 +63,7 @@ Use `adb shell uiautomator dump /data/local/tmp/ui.xml` and `adb exec-out cat /d
 
 ## D BOT Build 41 compatibility
 
-The native project keeps application ID ir.dbot.receipts, version 0.3.3 and the existing Keystore aliases. This source uses versionCode 31. Verify the owner certificate and installed version code before an in-place upgrade. An unsigned build is for inspection only.
+The native project keeps application ID ir.dbot.receipts, version 0.3.4 and the existing Keystore aliases. This source uses versionCode 32. Verify the owner certificate and installed version code before an in-place upgrade. An unsigned build is for inspection only.
 
 - Pairing uses the existing signed POST /pair. The encrypted vault retains a random request ID and a digest of the submitted link. The initial request sets X-DBot-Pair-Check and X-DBot-Pair-Request. Older servers may issue the credential immediately. Updated D BOT checks the local profile constraints before final issuance. If the reply is lost, submit the same link on the same device within two minutes and before link expiry. Every attempt requires a fresh proof. Do not log request headers, links or credentials.
 - Retry the existing profile after restoring access. When the original credential cannot be recovered, an explicit archive action preserves pending events locally without the token. Reconcile archived events manually. Never move a queue to a different profile by matching the card suffix.

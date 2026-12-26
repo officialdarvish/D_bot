@@ -23,32 +23,44 @@ import androidx.compose.ui.window.Dialog
     val amounts=s.payload.optJSONArray("confirmed_hourly_irt")
     val hour=s.payload.optInt("local_hour",-1)
     val counts=s.payload.optJSONObject("counts") ?: Json()
-    val values=if(amounts?.length()==24 && hour in 0..23)
-        (0..hour).runningFold(0L){sum,i->sum+amounts.optLong(i)} else emptyList()
-    val progress by animateFloatAsState(if(values.isEmpty())0f else 1f,tween(550),label="revenue")
-    Column(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(Color(0xFF14366D),Color(0xFF085EA5),
-        Color(0xFF086674))),RoundedCornerShape(26.dp)).padding(20.dp),verticalArrangement=Arrangement.spacedBy(9.dp)){
-        Text(s.t("تأییدشدهٔ امروز","Approved today"),color=Color(0xFFD6EBFF))
-        Text(values.lastOrNull()?.let{s.money(it)} ?: s.num(counts.optInt("confirmed")),color=Color.White,
-            style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
-        if(values.size>1)Canvas(Modifier.fillMaxWidth().height(78.dp)){
-            for(i in 0..3) drawLine(Color.White.copy(alpha=.15f),Offset(0f,size.height*i/3),Offset(size.width,size.height*i/3))
-            val high=maxOf(1L,values.last())
-            fun point(i:Int)=Offset(size.width*i/values.lastIndex,size.height*(.94f-.87f*progress*values[i].toFloat()/high))
-            for(i in 1..values.lastIndex)drawLine(Color(0xFF78F7E5),point(i-1),point(i),3.dp.toPx(),StrokeCap.Round)
-            drawCircle(Color.White,4.dp.toPx(),point(values.lastIndex))
+    val total=dashboardTotal(s.payload)
+    val values=if(total!=null && amounts!=null) (0..hour).runningFold(0L){sum,i->sum+amounts.optLong(i)} else emptyList()
+    Block{
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+            Text(s.t("تأییدشدهٔ امروز","Approved today"),style=MaterialTheme.typography.titleSmall)
+            PulseTag(s,s.t("امروز","Today"),PulseTone.INFO)
         }
-        Text(s.num(s.payload.str("day"))+"  "+s.payload.str("timezone"),color=Color.White)
+        Text(total?.let{s.money(it)} ?: "—",color=MaterialTheme.colorScheme.primary,
+            style=MaterialTheme.typography.headlineMedium)
+        val lineColor=MaterialTheme.colorScheme.primary
+        val gridColor=MaterialTheme.colorScheme.outlineVariant
+        if(values.size>1)Canvas(Modifier.fillMaxWidth().height(62.dp)){
+            for(i in 0..3) drawLine(gridColor,Offset(0f,size.height*i/3),Offset(size.width,size.height*i/3))
+            val high=maxOf(1L,values.last())
+            fun point(i:Int)=Offset(size.width*i/values.lastIndex,size.height*(.94f-.87f*values[i].toFloat()/high))
+            for(i in 1..values.lastIndex)drawLine(lineColor,point(i-1),point(i),2.dp.toPx(),StrokeCap.Round)
+            drawCircle(lineColor,3.dp.toPx(),point(values.lastIndex))
+        }
+        Hint(s.num(s.payload.str("day"))+"  "+s.payload.str("timezone"))
     }
-    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+    Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
         for(status in listOf("confirmed","review","waiting")){
-            Surface(onClick={vm.page(Page.ORDERS,status)},modifier=Modifier.weight(1f),shape=Shape,color=MaterialTheme.colorScheme.surface){
-                Column(Modifier.padding(12.dp)){
-                    Text(s.num(counts.optInt(status)),style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
+            Surface(onClick={vm.page(Page.ORDERS,status)},modifier=Modifier.weight(1f).heightIn(min=64.dp),
+                shape=Shape,color=MaterialTheme.colorScheme.surface,
+                border=BorderStroke(.7.dp,MaterialTheme.colorScheme.outlineVariant)){
+                Column(Modifier.padding(9.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
+                    PulseDot(s,receiptTone(status))
+                    Text(if(counts.has(status))s.num(counts.optInt(status)) else "—",style=MaterialTheme.typography.headlineSmall)
                     Hint(s.status(status))
                 }
             }
         }
+    }
+    if(!s.demo)Block(s.t("منابع بانکی","Bank sources")){
+        val applicable=s.profiles.any{it.device && it.host==s.profile?.host && it.project==s.profile?.project}
+        Hint(if(applicable)s.t("مجوز و منابع هر کارت را بررسی کنید.","Check access and sources for each card.")
+            else s.t("گیرنده بانکی متصل نیست. بررسی دستی در دسترس است.","No bank receiver connected. Manual review is available."))
+        MenuRow(s.t("مدیریت منابع","Manage sources")){vm.page(Page.BANK)}
     }
 }
 
@@ -59,7 +71,7 @@ import androidx.compose.ui.window.Dialog
     LazyColumn(verticalArrangement=Arrangement.spacedBy(Gap),contentPadding=PaddingValues(vertical=12.dp)){
         if(home) {
             item{Dashboard(s,vm)}
-            item{Text(s.t("آخرین رسیدها","Latest receipts"),style=MaterialTheme.typography.titleLarge)}
+            item{SectionLink(s.t("آخرین رسیدها","Latest receipts"),s.t("همه","View all")){vm.page(Page.ORDERS)}}
         } else {
             item{Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 OutlinedTextField(search,{search=NotificationParser.normalize(it).take(64)},Modifier.weight(1f),
@@ -76,21 +88,24 @@ import androidx.compose.ui.window.Dialog
         if(rows.isEmpty() && !s.loading && s.error==0)item { Block{Hint(s.t("رسیدی در این فهرست نیست.","No receipts in this view."))} }
         items(if(home)rows.take(5) else rows){ row ->
             val status=row.str("status")
-            val tone=when(status){"confirmed"->if(s.dark)Color(0xFF60DEBB) else Color(0xFF006453)
-                "rejected"->MaterialTheme.colorScheme.error
-                else->MaterialTheme.colorScheme.primary}
-            Surface(onClick={vm.detail(row.str("id"))},shape=Shape,modifier=Modifier.fillMaxWidth()){
-                Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-                    Row(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
-                        Box(Modifier.size(9.dp).background(tone,RoundedCornerShape(8.dp)))
-                        Text(s.status(status),color=tone,modifier=Modifier.weight(1f))
-                        Hint("#"+row.str("id"))
+            Surface(onClick={vm.detail(row.str("id"))},shape=Shape,modifier=Modifier.fillMaxWidth().heightIn(min=62.dp),
+                border=BorderStroke(.7.dp,MaterialTheme.colorScheme.outlineVariant)){
+                Row(Modifier.padding(10.dp),horizontalArrangement=Arrangement.spacedBy(8.dp),
+                    verticalAlignment=Alignment.CenterVertically){
+                    PulseDot(s,receiptTone(status))
+                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
+                        Text("#"+row.str("id"),style=MaterialTheme.typography.titleSmall)
+                        Hint(listOf(row.str(if(s.fa)"bank_fa" else "bank_id"),row.str("license_name"),
+                            s.num(row.str("submitted"))).filter{it.isNotBlank()}.joinToString(" · "))
                     }
-                    Text(s.money(row.optLong("amount")),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
-                    Hint(listOf(row.str(if(s.fa)"bank_fa" else "bank_id"),row.str("license_name"),s.num(row.str("submitted"))).filter{it.isNotBlank()}.joinToString("  ·  "))
+                    Column(horizontalAlignment=Alignment.End,verticalArrangement=Arrangement.spacedBy(3.dp)){
+                        Text(if(row.isNull("amount"))"—" else s.money(row.optLong("amount")),style=MaterialTheme.typography.titleSmall)
+                        PulseTag(s,s.status(status),receiptTone(status))
+                    }
                 }
             }
         }
+
         item{
             if(home)Action(s.t("تاریخچهٔ تراکنش‌ها","Transaction history")){vm.page(Page.ORDERS)}
             else Row(horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically){
@@ -132,15 +147,18 @@ private fun Screen.reason(value:String)=when(value) {
     var decision by remember(item.str("approval_snapshot"),item.optLong("amount")){mutableStateOf<Boolean?>(null)}
     Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical=10.dp),verticalArrangement=Arrangement.spacedBy(Gap)) {
         Block("#"+s.detail+"  ·  "+s.status(item.str("status"))){
-            Text(s.money(item.optLong("amount")),style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
-            Hint(listOf(item.str("license_name"),item.str(if(s.fa)"bank_fa" else "bank_id"),"•••• "+item.str("suffix"),item.str("submitted")).filter{it.isNotBlank()}.joinToString("  ·  "))
+            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                Text(s.money(item.optLong("amount")),Modifier.weight(1f),style=MaterialTheme.typography.headlineMedium)
+                PulseTag(s,s.status(item.str("status")),receiptTone(item.str("status")))
+            }
+            Hint(listOf(item.str("license_name"),item.str(if(s.fa)"bank_fa" else "bank_id"),item.str("suffix").takeIf{it.isNotBlank()}?.let{"•••• "+it}.orEmpty(),item.str("submitted")).filter{it.isNotBlank()}.joinToString("  ·  "))
             if(item.str("confirmed_at").isNotEmpty())Hint(s.t("تأیید در ","Confirmed at ")+item.str("confirmed_at"))
             if(item.opt("buyer_notified")==false) Hint(s.t("اطلاع‌رسانی به خریدار هنوز ثبت نشده است.","Buyer notification pending."))
             if(item.str("approval_state") in listOf("attention","running","cancelled","queued")) Hint(s.status(item.str("approval_state")))
         }
         if(s.image!=null) {
             val image=s.image.asImageBitmap()
-            Image(image,s.t("تصویر رسید","Receipt"),Modifier.fillMaxWidth().heightIn(max=360.dp).clickable{zoom=true})
+            Image(image,s.t("تصویر رسید","Receipt"),Modifier.fillMaxWidth().heightIn(max=180.dp).clickable{zoom=true})
             if(zoom) Dialog(onDismissRequest={zoom=false}) {
                 var scale by remember{mutableFloatStateOf(1f)}
                 var offset by remember{mutableStateOf(Offset.Zero)}
@@ -163,11 +181,14 @@ private fun Screen.reason(value:String)=when(value) {
                     .filter{it.isNotEmpty()}.joinToString("  ·  "))
             }
             Hint(s.reason(item.str("reason")))
+            Hint(s.t("اصالت واریز مستقلاً استعلام نشده است.","Settlement has not been independently verified."))
         }
         if(!s.demo && item.str("approval_snapshot").isNotEmpty() && item.str("case_status")!="open" && s.online==true &&
             (!item.optBoolean("has_image") || s.image!=null)){
-            Action(s.t("تأیید پرداخت","Approve payment"),!s.loading,true){decision=true}
-            Action(s.t("رد رسید","Reject receipt"),!s.loading){decision=false}
+            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                Action(s.t("تأیید پرداخت","Approve payment"),!s.loading,true,Modifier.weight(1f)){decision=true}
+                Action(s.t("رد رسید","Reject receipt"),!s.loading,false,Modifier.weight(1f)){decision=false}
+            }
             decision?.let { accept ->
                 Confirm(s,if(accept)s.t("تأیید و تحویل","Approve and deliver") else s.t("رد رسید","Reject receipt"),
                     s.profile?.host.orEmpty()+"\n#"+s.detail+" • "+s.money(item.getLong("amount"))+"\n"+

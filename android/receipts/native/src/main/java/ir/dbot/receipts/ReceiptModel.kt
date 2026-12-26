@@ -22,7 +22,7 @@ internal data class Screen(
     val warning:Boolean=false,val live:Boolean=false,val demo:Boolean=false,val adding:Boolean=false,
     val paused:Boolean=false,val blocked:Boolean=false,val archived:List<String> = emptyList(),
     val pollAt:Long=0,val pollOk:Boolean=false,val lastSuccess:Long=0,val missedFrom:Long=0,val missedUntil:Long=0,
-    val saved:Boolean=false
+    val saved:Boolean=false,val themeMode:String=if(dark)"dark" else "light"
 ) {
     val profile get()=profiles.firstOrNull{it.id==id}
     val receiver get()=profile?.device==true || child.isNotBlank()
@@ -59,16 +59,25 @@ private fun decode(bytes:ByteArray):Bitmap? {
 internal class ReceiptModel(app:Application):AndroidViewModel(app) {
     private val vault=Vault(app)
     private val prefs=app.getSharedPreferences("appearance",Context.MODE_PRIVATE)
-    private val mutable=MutableStateFlow(Screen(fa=prefs.getBoolean("fa",true),dark=prefs.getBoolean("dark",true)))
+    private val mutable=MutableStateFlow(Screen(fa=prefs.getBoolean("fa",true),dark=prefs.getBoolean("dark",true),
+        themeMode=prefs.getString("themeMode",null)?.takeIf{it in setOf("dark","light","system")}
+            ?: if(prefs.getBoolean("dark",true))"dark" else "light"))
     val state=mutable.asStateFlow()
     private var task:Job?=null
     private var writing=false
     private val ctx get()=getApplication<Application>()
     init { load(Screen(),reset=true) }
 
-    fun appearance(fa:Boolean,dark:Boolean) {
-        prefs.edit().putBoolean("fa",fa).putBoolean("dark",dark).apply()
-        mutable.update{it.copy(fa=fa,dark=dark)}
+    fun language(fa:Boolean) {
+        prefs.edit().putBoolean("fa",fa).apply()
+        mutable.update{it.copy(fa=fa)}
+    }
+    fun theme(mode:String) {
+        require(mode in setOf("system","dark","light"))
+        // Retain the old dark flag for compatibility with the earlier APK.
+        val dark=if(mode=="system")state.value.dark else mode=="dark"
+        prefs.edit().putString("themeMode",mode).putBoolean("dark",dark).apply()
+        mutable.update{it.copy(dark=dark,themeMode=mode)}
     }
     fun clearError(){mutable.update{it.copy(error=0,saved=false)}}
     fun refresh(silent:Boolean=false){
@@ -190,7 +199,7 @@ internal class ReceiptModel(app:Application):AndroidViewModel(app) {
     }
     private fun load(next:Screen,reset:Boolean=false,quiet:Boolean=false,saved:Boolean=false) {
         task?.cancel()
-        val base=next.copy(fa=state.value.fa,dark=state.value.dark,loading=!quiet,error=0,saved=saved,
+        val base=next.copy(fa=state.value.fa,dark=state.value.dark,themeMode=state.value.themeMode,loading=!quiet,error=0,saved=saved,
             payload=if(quiet)next.payload else Json(),image=if(quiet)next.image else null,imageError=false)
         mutable.value=base
         task=viewModelScope.launch {
@@ -225,7 +234,7 @@ internal class ReceiptModel(app:Application):AndroidViewModel(app) {
                     warning=related.any{it.str("_warning").isNotEmpty() || it.str("_sync").isNotEmpty()},
                     live=p?.optBoolean("live_approval")==true,
                     page=if(p?.str("role")=="device" && base.page!=Page.SETTINGS)Page.BANK else base.page)
-                mutable.update{current -> s.copy(loading=p!=null && !quiet,fa=current.fa,dark=current.dark)}
+                mutable.update{current -> s.copy(loading=p!=null && !quiet,fa=current.fa,dark=current.dark,themeMode=current.themeMode)}
                 if(p==null)return@launch
                 if(s.receiver && s.page==Page.BANK) mutable.update{it.copy(payload=p.getJSONObject("account"))}
                 val result=withContext(Dispatchers.IO) {

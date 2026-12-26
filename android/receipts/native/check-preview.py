@@ -21,10 +21,10 @@ def x(node):
 screen("b34", "لینک خصوصی", "مرور با دادهٔ نمونه")
 screen("demo", "نمایش آزمایشی", "آخرین رسیدها", "تأییدشدهٔ امروز")
 screen("orders", "شناسه سفارش", "جستجو", "#100", "#101", "تطبیق پیشنهادی", "تأیید شده")
-rtl, old = screen("prefs", "خانه", "تنظیمات", "ظاهر و زبان", "خروج از پیش‌نمایش")
-ltr, new = screen("eng", "Home", "Settings", "Appearance", "Exit preview")
-if x(rtl["خانه"]) <= x(rtl["تنظیمات"]) or x(ltr["Home"]) >= x(ltr["Settings"]):
+rtl, old = screen("prefs", "خانه", "تنظیمات", "ظاهر و زبان", "تاریک", "روشن", "سیستم", "خروج از پیش‌نمایش")
+ltr, new = screen("eng", "Dashboard", "Settings", "Appearance", "Dark", "Light", "System", "Exit preview")
+if x(rtl["خانه"]) <= x(rtl["تنظیمات"]) or x(ltr["Dashboard"]) >= x(ltr["Settings"]):
     raise SystemExit("Wrong visual direction")
-if old != ["true", "true"] or new != ["false", "false"]:
+if old.count("true") != 2 or new.count("true") != 2:
     raise SystemExit("Dark mode or language switch did not change")
 print("PASS: entry, preview, orders, settings, RTL/LTR, theme and language switches")

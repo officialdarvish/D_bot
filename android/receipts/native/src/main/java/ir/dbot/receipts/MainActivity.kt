@@ -83,43 +83,25 @@ internal fun Screen.problem()=when(license){
     }
 }
 
-internal val Gap=12.dp
-internal val Shape=RoundedCornerShape(22.dp)
-@Composable internal fun Block(title:String="",content:@Composable ColumnScope.()->Unit) {
-    Surface(Modifier.fillMaxWidth(),color=MaterialTheme.colorScheme.surface,shape=Shape,
-        border=BorderStroke(1.dp,MaterialTheme.colorScheme.outlineVariant.copy(alpha=.45f))) {
-        Column(Modifier.padding(17.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
-            if(title.isNotEmpty()) Text(title,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
-            content()
-        }
-    }
-}
-@Composable internal fun Hint(text:String) {
-    Text(text,style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
-}
-@Composable internal fun Action(label:String,enabled:Boolean=true,primary:Boolean=false,onClick:()->Unit) {
-    val mod=Modifier.fillMaxWidth().heightIn(min=48.dp)
-    if(primary) Button(onClick,mod,enabled=enabled,shape=RoundedCornerShape(14.dp)){Text(label)}
-    else OutlinedButton(onClick,mod,enabled=enabled,shape=RoundedCornerShape(14.dp)){Text(label)}
-}
 @Composable internal fun Confirm(s:Screen,title:String,body:String,cancel:()->Unit,accept:()->Unit) {
     AlertDialog(onDismissRequest=cancel,title={Text(title)},text={Text(body,Modifier.verticalScroll(rememberScrollState()))},
         confirmButton={Button(onClick={cancel();accept()}){Text(s.t("تأیید","Confirm"))}},
         dismissButton={TextButton(onClick=cancel){Text(s.t("انصراف","Cancel"))}})
 }
 @Composable internal fun Brand(s:Screen,sub:String){
-    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
-        Image(painterResource(R.drawable.emblem),null,Modifier.size(46.dp).clip(RoundedCornerShape(14.dp)))
-        Column(Modifier.weight(1f)){
-            Text("DApp",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Black)
-            Hint(sub)
-        }
+    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
+        horizontalArrangement=Arrangement.spacedBy(8.dp)){
+        Image(painterResource(R.drawable.emblem),null,Modifier.size(28.dp).clip(RoundedCornerShape(7.dp)))
+        Text("DApp",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Black)
+        Box(Modifier.height(18.dp).width(1.dp).background(MaterialTheme.colorScheme.outlineVariant))
+        Text(sub,modifier=Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium,
+            maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
     }
 }
 private fun Screen.title(p:Page)=when(p){
-    Page.HOME->t("خانه","Home")
+    Page.HOME->t("خانه","Dashboard")
     Page.ORDERS->t("رسیدها","Receipts")
-    Page.BANK->t("بانک","Banks")
+    Page.BANK->t("منابع","Sources")
     Page.SETTINGS->t("تنظیمات","Settings")
 }
 private fun Screen.back(vm:ReceiptModel) {
@@ -143,14 +125,18 @@ private val navIcons=Page.entries.map { page ->
     }.build()
 }
 
+internal enum class SettingsPane { MAIN, CONNECTIONS, PERMISSIONS }
+
 @Composable internal fun DApp(vm:ReceiptModel) {
-    val s by vm.state.collectAsStateWithLifecycle()
-    val scheme=if(s.dark)darkColorScheme(primary=Color(0xFF91C8FF),background=Color(0xFF09121E),surface=Color(0xFF112136),
-        surfaceContainer=Color(0xFF101D2E),secondaryContainer=Color(0xFF224972),onSecondaryContainer=Color.White,
-        onSurfaceVariant=Color(0xFFB2C4DC),outlineVariant=Color(0xFF426184))
-        else lightColorScheme(primary=Color(0xFF1059AE),background=Color(0xFFF1F6FC),surface=Color.White,
-            surfaceContainer=Color.White,secondaryContainer=Color(0xFFD6E8FF),onSecondaryContainer=Color(0xFF053973))
+    val state by vm.state.collectAsStateWithLifecycle()
+    val systemDark=isSystemInDarkTheme()
+    val s=state.copy(dark=when(state.themeMode){"system"->systemDark;"light"->false;else->true})
+    val scheme=pulseScheme(s.dark)
     val owner=LocalLifecycleOwner.current
+    var pane by remember(s.id){mutableStateOf(SettingsPane.MAIN)}
+    var showMenu by remember{mutableStateOf(false)}
+    fun settings(next:SettingsPane){pane=next;vm.page(Page.SETTINGS)}
+    fun nav(next:Page){pane=SettingsPane.MAIN;vm.page(next)}
     LaunchedEffect(s.dark){
         val style=if(s.dark)SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
             else SystemBarStyle.light(android.graphics.Color.TRANSPARENT,android.graphics.Color.BLACK)
@@ -164,58 +150,87 @@ private val navIcons=Page.entries.map { page ->
         }
     }
     CompositionLocalProvider(LocalLayoutDirection provides if(s.fa) LayoutDirection.Rtl else LayoutDirection.Ltr) {
-        MaterialTheme(colorScheme=scheme) {
+        MaterialTheme(colorScheme=scheme,typography=PulseTypography) {
             val paired=s.id.isNotEmpty() && !s.adding
             val sub=s.detail.isNotEmpty() || s.child.isNotBlank() || s.adding
-            BackHandler(sub || (paired && s.page!=if(s.profile?.device==true)Page.BANK else Page.HOME)){s.back(vm)}
-            Scaffold(bottomBar={
-                if(paired && !sub)NavigationBar {
-                    Page.entries.filter{ s.profile?.device!=true || it==Page.BANK || it==Page.SETTINGS }.forEach { p ->
-                        NavigationBarItem(selected=p==s.page,onClick={vm.page(p)},icon={ Icon(navIcons[p.ordinal],null) },label={Text(s.title(p))})
+            val subSettings=paired && s.page==Page.SETTINGS && pane!=SettingsPane.MAIN
+            fun goBack(){if(subSettings && !s.adding)pane=SettingsPane.MAIN else s.back(vm)}
+            BackHandler(sub || subSettings || (paired && s.page!=if(s.profile?.device==true)Page.BANK else Page.HOME)){goBack()}
+            Scaffold(containerColor=scheme.background,bottomBar={
+                if(paired && !sub) Surface(color=scheme.surfaceContainer){
+                    Column(Modifier.navigationBarsPadding()){
+                        HorizontalDivider(color=scheme.outlineVariant)
+                        Row(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=4.dp),horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+                            Page.entries.filter{ s.profile?.device!=true || it==Page.BANK || it==Page.SETTINGS }.forEach { p ->
+                                val selected=p==s.page
+                                Surface(onClick={nav(p)},modifier=Modifier.weight(1f).heightIn(min=52.dp),
+                                    color=if(selected)scheme.secondaryContainer else Color.Transparent,
+                                    contentColor=if(selected)scheme.primary else scheme.onSurfaceVariant,shape=RoundedCornerShape(10.dp)){
+                                    Column(Modifier.padding(horizontal=3.dp,vertical=5.dp),horizontalAlignment=Alignment.CenterHorizontally,
+                                        verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                                        Icon(navIcons[p.ordinal],null,Modifier.size(21.dp))
+                                        Text(s.title(p),style=MaterialTheme.typography.labelSmall,maxLines=2,
+                                            textAlign=androidx.compose.ui.text.style.TextAlign.Center)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }) { padding ->
-                Column(Modifier.fillMaxSize().padding(padding).imePadding().padding(horizontal=16.dp)){
-                    Row(Modifier.fillMaxWidth().padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically) {
-                        if(sub) TextButton(onClick={s.back(vm)}){Text(s.t("بازگشت","Back"))}
-                        Box(Modifier.weight(1f)){ Brand(s,when{
-                            s.demo->s.t("نمایش آزمایشی","Preview")
-                            !paired->s.t("اتصال امن","Secure pairing")
-                            s.licence->"D Licence"
-                            else->"D BOT"
-                        }) }
-                        if(paired) TextButton(enabled=!s.loading,onClick={vm.refresh()}){Text(s.t("تازه‌سازی","Refresh"))}
-                        else TextButton(onClick={vm.appearance(!s.fa,s.dark)}){Text(s.t("EN","فارسی"))}
-                    }
-                    if(paired && !s.demo && s.page!=Page.SETTINGS) {
-                        Row(Modifier.fillMaxWidth().padding(bottom=6.dp),verticalAlignment=Alignment.CenterVertically) {
-                            Box(Modifier.size(8.dp).background(when(s.online){
-                                true->if(s.dark)Color(0xFF63DFC7) else Color(0xFF00765C)
-                                false->scheme.error
-                                else->scheme.outline
-                            },CircleShape))
-                            Spacer(Modifier.width(8.dp))
-                            Text(s.profile?.host.orEmpty(),style=MaterialTheme.typography.labelMedium,
-                                modifier=Modifier.weight(1f),maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                            Text(when(s.online){true->s.t("متصل","Connected"); false->s.t("تأیید نشده","Unverified")
-                                null->s.t("در حال اتصال","Connecting")},style=MaterialTheme.typography.labelMedium)
+                Column(Modifier.fillMaxSize().padding(padding).imePadding().padding(horizontal=12.dp)){
+                    Row(Modifier.fillMaxWidth().heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically) {
+                        if(sub || subSettings)TextButton(onClick={goBack()},contentPadding=PaddingValues(horizontal=5.dp)){
+                            Text(s.t("بازگشت","Back"))
                         }
+                        val title=when {
+                            s.detail.isNotEmpty()->s.t("رسید","Receipt")+" #"+s.num(s.detail)
+                            !paired->s.t("اتصال امن","Secure pairing")
+                            subSettings && pane==SettingsPane.CONNECTIONS->s.t("اتصال‌ها","Connections")
+                            subSettings && pane==SettingsPane.PERMISSIONS->s.t("مجوزها","Permissions")
+                            else->s.title(s.page)
+                        }
+                        Box(Modifier.weight(1f)){ Brand(s,title) }
+                        if(paired)Box{
+                            IconButton(onClick={showMenu=true}){Text("⋮",style=MaterialTheme.typography.headlineSmall)}
+                            DropdownMenu(showMenu,{showMenu=false}){
+                                DropdownMenuItem(text={Text(s.t("تازه‌سازی","Refresh"))},enabled=!s.loading,
+                                    onClick={showMenu=false;vm.refresh()})
+                                DropdownMenuItem(text={Text(s.t("مدیریت اتصال‌ها","Connections"))},onClick={showMenu=false;settings(SettingsPane.CONNECTIONS)})
+                                DropdownMenuItem(text={Text(s.t("دسترسی‌ها","Permissions"))},onClick={showMenu=false;settings(SettingsPane.PERMISSIONS)})
+                            }
+                        } else TextButton(onClick={vm.language(!s.fa)}){Text(s.t("EN","فارسی"))}
+                    }
+                    HorizontalDivider(color=scheme.outlineVariant)
+                    if(paired && !sub){
+                        Row(Modifier.fillMaxWidth().heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically,
+                            horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                            PulseDot(s,when{ s.demo->PulseTone.NEUTRAL;s.online==true->PulseTone.GOOD;s.online==false->PulseTone.WAITING;else->PulseTone.NEUTRAL})
+                            Text(when{ s.demo->s.t("نمایش آزمایشی","Preview")
+                                s.online==true->s.t("متصل","Connected")
+                                s.online==false->s.t("تأیید نشده","Unverified")
+                                else->s.t("بررسی اتصال","Checking") },style=MaterialTheme.typography.labelMedium)
+                            Text(if(s.demo)"" else if(s.licence)"D Licence" else "D BOT",Modifier.weight(1f),
+                                style=MaterialTheme.typography.bodySmall,maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            TextButton(onClick={settings(SettingsPane.CONNECTIONS)}){
+                                Text(s.num(s.profiles.count{it.parent.isEmpty()})+" "+s.t("پروفایل","profiles")+" ›")
+                            }
+                        }
+                        HorizontalDivider(color=scheme.outlineVariant)
                     }
                     if(s.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    if(s.error!=0 || s.saved) Surface(onClick=vm::clearError,shape=RoundedCornerShape(12.dp),
+                    if(s.error!=0 || s.saved) Surface(onClick=vm::clearError,shape=RoundedCornerShape(8.dp),
                         color=if(s.error!=0) scheme.errorContainer else scheme.primaryContainer){
-                        Text(if(s.error!=0)s.problem() else s.t("درخواست ثبت شد","Request accepted"),Modifier.fillMaxWidth().padding(12.dp))
+                        Text(if(s.error!=0)s.problem() else s.t("درخواست ثبت شد","Request accepted"),Modifier.fillMaxWidth().padding(10.dp),
+                            style=MaterialTheme.typography.bodySmall)
                     }
-                    key(s.id,s.page,s.detail,s.child,s.offset,s.filter,s.search,s.adding) {
-                        val entrance=remember { androidx.compose.animation.core.MutableTransitionState(false).apply { targetState=true } }
-                        AnimatedVisibility(visibleState=entrance,enter=fadeIn()+slideInVertically{it/30}) {
-                            when {
-                                !paired -> Pairing(s,vm)
-                                s.detail.isNotEmpty() -> Detail(s,vm)
-                                s.page==Page.SETTINGS -> Preferences(s,vm)
-                                s.page==Page.BANK -> Banks(s,vm)
-                                else -> Orders(s,vm)
-                            }
+                    key(s.id,s.page,s.detail,s.child,s.offset,s.filter,s.search,s.adding,pane) {
+                        when {
+                            !paired -> Pairing(s,vm)
+                            s.detail.isNotEmpty() -> Detail(s,vm)
+                            s.page==Page.SETTINGS -> Preferences(s,vm,pane){settings(it)}
+                            s.page==Page.BANK -> Banks(s,vm)
+                            else -> Orders(s,vm)
                         }
                     }
                 }
@@ -223,10 +238,9 @@ private val navIcons=Page.entries.map { page ->
         }
     }
 }
-
 @Composable private fun Pairing(s:Screen,vm:ReceiptModel){
     var link by remember{mutableStateOf("")}
-    Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical=16.dp),verticalArrangement=Arrangement.spacedBy(18.dp)){
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical=10.dp),verticalArrangement=Arrangement.spacedBy(Gap)){
         Text(s.t("رسیدها در یک نگاه","Receipts at a glance"),style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
         if(!s.adding) Welcome(s)
         Block(s.t("اتصال به پنل","Link a panel")){
@@ -237,6 +251,6 @@ private val navIcons=Page.entries.map { page ->
             Action(s.t("اتصال امن","Connect"),link.isNotBlank()&&!s.loading,true){vm.pair(link);link=""}
         }
         if(!s.adding)Action(s.t("مرور با دادهٔ نمونه","Browse sample data"),!s.loading){vm.demo(true)}
-        Hint("D BOT  •  Darvish Style   /   0.3.3   B41")
+        Hint("D BOT  •  Darvish Style   /   0.3.4 · APK 32")
     }
 }

@@ -28,7 +28,7 @@ private fun localTime(time:Long)=java.text.DateFormat.getDateTimeInstance().form
         Switch(checked,onChange)
     }
 }
-@Composable internal fun Preferences(s:Screen,vm:ReceiptModel){
+@Composable internal fun Preferences(s:Screen,vm:ReceiptModel,pane:SettingsPane,open:(SettingsPane)->Unit){
     val context=LocalContext.current
     val build=remember(context) { context.packageManager.getPackageInfo(context.packageName,0) }
     @Suppress("DEPRECATION")
@@ -36,12 +36,38 @@ private fun localTime(time:Long)=java.text.DateFormat.getDateTimeInstance().form
     var quarantine by remember(s.id){mutableStateOf(false)}
     var disconnect by remember{mutableStateOf(false)}
     Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical=12.dp),verticalArrangement=Arrangement.spacedBy(Gap)){
-        Block(s.t("ظاهر و زبان","Appearance")){
-            Toggle(s.t("حالت تاریک","Dark theme"),s.dark){vm.appearance(s.fa,it)}
-            Toggle("فارسی  /  English",s.fa){vm.appearance(it,s.dark)}
+        if(pane==SettingsPane.MAIN){
+            Block(s.t("ظاهر و زبان","Appearance")){
+                Text(s.t("تم","Theme"),style=MaterialTheme.typography.titleSmall)
+                Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(5.dp)){
+                    for((mode,label) in listOf("system" to s.t("سیستم","System"),"dark" to s.t("تاریک","Dark"),"light" to s.t("روشن","Light"))){
+                        FilterChip(s.themeMode==mode,{vm.theme(mode)},{Text(label)})
+                    }
+                }
+                Text(s.t("زبان","Language"),style=MaterialTheme.typography.titleSmall)
+                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    FilterChip(s.fa,{vm.language(true)},{Text("فارسی")})
+                    FilterChip(!s.fa,{vm.language(false)},{Text("English")})
+                }
+            }
+            if(s.demo)Action(s.t("خروج از پیش‌نمایش","Exit preview")){vm.demo(false)}
+            else Block{
+                MenuRow(s.t("اتصالات","Connections"),s.profile?.host.orEmpty()){open(SettingsPane.CONNECTIONS)}
+                HorizontalDivider()
+                MenuRow(s.t("دسترسی‌ها","Permissions"),s.t("پیامک، اعلان و باتری","SMS, notifications and battery")){open(SettingsPane.PERMISSIONS)}
+            }
         }
-        if(s.demo) Action(s.t("خروج از پیش‌نمایش","Exit preview")){vm.demo(false)}
-        else {
+        if(pane!=SettingsPane.MAIN && s.demo){
+            Block(s.t("پیش‌نمایش","Preview")){
+                PulseTag(s,s.t("بدون اتصال واقعی","No live connection"),PulseTone.NEUTRAL)
+                Hint(if(pane==SettingsPane.CONNECTIONS)s.t("برای مدیریت اتصال واقعی، از پیش‌نمایش خارج شوید و لینک پنل را وارد کنید.",
+                    "Exit preview and pair a panel to manage real connections.")
+                    else s.t("در پیش‌نمایش هیچ مجوز حساسی درخواست نمی‌شود. ابتدا به پنل متصل شوید.",
+                    "No sensitive permissions are requested in preview. Pair your panel first."))
+                Action(s.t("بازگشت به تنظیمات","Back to settings")){open(SettingsPane.MAIN)}
+            }
+        }
+        if(pane==SettingsPane.CONNECTIONS && !s.demo){
             Block(s.t("اتصال و لایسنس","Connection and licence")){
                 Text(s.profile?.host.orEmpty())
                 Hint(when(s.online){
@@ -57,7 +83,13 @@ private fun localTime(time:Long)=java.text.DateFormat.getDateTimeInstance().form
                 for(p in s.profiles.filter{it.parent.isEmpty()}){
                     val label=(if(p.project=="dbot")"D BOT" else "D Licence")+"  ·  "+
                         (if(p.device)"•••• "+p.suffix else s.t("مدیر","Reviewer"))
-                    Action((if(p.id==s.id)"✓  " else "")+label+"\n"+p.host,!s.loading && p.id!=s.id){vm.select(p.id)}
+                    if(p.id==s.id) {
+                        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                            Text(label,Modifier.weight(1f))
+                            PulseTag(s,s.t("انتخاب‌شده","Selected"),PulseTone.INFO)
+                        }
+                        Hint(p.host)
+                    } else MenuRow(label,p.host+" · "+s.t("برای بررسی انتخاب کنید","Select to check"),!s.loading){vm.select(p.id)}
                 }
                 if(s.pollAt>0) {
                     Hint(s.t("آخرین پایش زمان‌بندی‌شده","Last scheduled check")+" • "+localTime(s.pollAt)+
@@ -78,6 +110,14 @@ private fun localTime(time:Long)=java.text.DateFormat.getDateTimeInstance().form
                 {quarantine=false}){quarantine=false;vm.quarantine()}
             if(disconnect)Confirm(s,s.t("قطع اتصال؟","Disconnect?"),s.t("اتصال محلی و منابع وابسته حذف می‌شوند. برای اتصال دوباره لینک تازه لازم است.",
                 "Removes the local profile and its linked sources. A fresh pairing link will be required."),{disconnect=false}){vm.disconnect()}
+        }
+        if(pane==SettingsPane.PERMISSIONS && !s.demo){
+            if(!s.receiver)Block(s.t("دریافت واریز","Deposit capture")){
+                InfoRow(s.t("پیامک","SMS"),s.accessLabel(AccessUiState.NOT_REQUIRED))
+                InfoRow(s.t("اعلان بانکی","Bank notifications"),s.accessLabel(AccessUiState.NOT_REQUIRED))
+                Hint(s.t("نقش مدیر برای بررسی دستی به این مجوزها نیاز ندارد. منبع مخصوص کارت را در بخش منابع بانکی تنظیم کنید.",
+                    "Reviewers need no deposit access. Configure a card-specific receiver in Bank sources."))
+            }
             Permissions(s,s.profile?.device==true)
         }
         Hint("DApp "+build.versionName+" • "+code+"\n© 2026 Darvish Style / D BOT")
@@ -132,6 +172,9 @@ internal fun Context.hasListener():Boolean=runCatching {
     val ctx=LocalContext.current
     val id=s.child.ifEmpty{s.id}
     var tick by remember{mutableIntStateOf(0)}
+    val decisions=remember(ctx){ctx.getSharedPreferences("permission_ui_v1",Context.MODE_PRIVATE)}
+    fun attempted(type:Channel)=decisions.getBoolean(type.name,false)
+    fun record(type:Channel){decisions.edit().putBoolean(type.name,true).apply();tick++}
     var prompt by remember(id){mutableStateOf("")}
     var choice by rememberSaveable(id){mutableStateOf("")}
     var failed by remember(id){mutableStateOf(false)}
@@ -156,6 +199,19 @@ internal fun Context.hasListener():Boolean=runCatching {
                 val name=if(sms)s.t("پیامک جدید","Incoming SMS") else s.t("اعلان بانکی","Bank notifications")
                 val active=remember(tick,type,id){Consent.active(ctx,id,type)}
                 if(sms && !ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY) && !active)continue
+                val granted=remember(tick,type){if(sms)ctx.hasSms() else ctx.hasListener()}
+                val rationale=if(sms)(ctx as? android.app.Activity)?.shouldShowRequestPermissionRationale(android.Manifest.permission.RECEIVE_SMS)==true else false
+                val access=accessUiState(true,granted,active,attempted(type),rationale)
+                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){
+                    Text(name,Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
+                    PulseTag(s,s.accessLabel(access),when(access){
+                        AccessUiState.GRANTED->PulseTone.GOOD
+                        AccessUiState.DENIED,AccessUiState.DENIED_OR_RESTRICTED->PulseTone.ERROR
+                        else->PulseTone.NEUTRAL
+                    })
+                }
+                if(access==AccessUiState.DENIED_OR_RESTRICTED)Hint(s.t("اندروید ممکن است مجوز را محدود کرده باشد؛ بررسی دستی همچنان در دسترس است.",
+                    "Android may restrict this permission. Manual review remains available."))
                 if(active) {
                     Action("✓  "+name+" · "+s.t("توقف برای این کارت","Stop for this card")){
                         failed=!Consent.set(ctx,id,type,false);tick++;choice=""
@@ -184,6 +240,7 @@ internal fun Context.hasListener():Boolean=runCatching {
                     tick++
                 }
                 else Action(if(sms)s.t("درخواست مجوز پیامک","Request SMS permission") else s.t("تنظیم دسترسی اعلان","Open notification access"),primary=true){
+                    record(type)
                     if(sms)ask(android.Manifest.permission.RECEIVE_SMS) else listenerSettings()
                 }
                 Action(s.t("فعلاً نه","Not now")){choice="";failed=false}
