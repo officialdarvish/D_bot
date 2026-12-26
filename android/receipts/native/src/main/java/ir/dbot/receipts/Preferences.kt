@@ -13,6 +13,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -85,6 +86,8 @@ private fun localTime(time:Long)=java.text.DateFormat.getDateTimeInstance().form
 
 @Composable internal fun QueueStatus(s:Screen,vm:ReceiptModel) {
     Hint(s.t("در صف ارسال: ","Pending uploads: ")+s.num(s.queued))
+    if(s.paused)Hint(s.t("ارسال متوقف است. دسترسی، روش انتخاب‌شده و اعتبار منبع همین کارت را بررسی کنید. صف قبلی حفظ شده است.",
+        "Uploads paused. Check permission, the chosen method and this card’s source validity. The queue is preserved."))
     if(s.nearLimit) Hint(s.t("صف دستگاه به سقف ۵۰۰ رویداد نزدیک شده. اتصال را بررسی کنید.",
         "A device queue is near the 500-event limit. Check connectivity."))
     if(s.missed>0 || s.invalid>0) Hint(s.t(
@@ -95,7 +98,7 @@ private fun localTime(time:Long)=java.text.DateFormat.getDateTimeInstance().form
     if(s.missedFrom>0)Hint(s.t("بازهٔ ثبت‌نشده ","Missed interval ")+localTime(s.missedFrom)+" – "+localTime(s.missedUntil))
     if(s.warning)Text(s.t("صف یا دسترسی دستگاه را بررسی کنید. موارد نامعتبر را دستی پیگیری کنید.",
         "Check upload status and device access. Review invalid events manually."),color=MaterialTheme.colorScheme.error)
-    if(s.queued>0 || s.warning)Action(s.t("ارسال دوباره","Retry upload")){vm.retry()}
+    if(s.queued>0 || s.warning)Action(s.t("تلاش دوباره برای موارد مجاز","Retry eligible uploads")){vm.retry()}
 }
 
 internal fun Context.hasSms()=checkSelfPermission(android.Manifest.permission.RECEIVE_SMS)==PackageManager.PERMISSION_GRANTED
@@ -106,59 +109,115 @@ internal fun Context.hasListener():Boolean=runCatching {
         .any{ComponentName.unflattenFromString(it)==service}
 }.getOrDefault(false)
 
+@Composable internal fun Welcome(s:Screen) {
+    var step by rememberSaveable { mutableIntStateOf(1) }
+    if(step==0)return
+    Block(s.t("شروع کار","Getting started")+"  "+s.num(step)+" / "+s.num(2)) {
+        LinearProgressIndicator(progress={step/2f},modifier=Modifier.fillMaxWidth())
+        Hint(if(step==1)s.t("برای بررسی دستی رسیدها فقط لینک پنل را وارد کنید. نقش مدیر به پیامک یا اعلان بانکی نیاز ندارد.",
+            "Enter a panel link to review receipts manually. Reviewers need no SMS or bank notification access.")
+        else s.t("برای دریافت واریز پس از اتصال، در «منابع بانکی» یک روش را برای کارت انتخاب و منبع را تأیید کنید. دسترسی‌ها اختیاری‌اند و صندوق پیامک خوانده نمی‌شود.",
+            "To capture deposits after pairing, choose a method in Bank sources and verify the source for that card. Permissions are optional. DApp does not read the inbox."))
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+            TextButton(onClick={step=0}) { Text(s.t("رد شدن","Skip")) }
+            TextButton(onClick={step=if(step==1)2 else 0}) {
+                Text(if(step==1)s.t("دسترسی‌های اختیاری","Optional access") else s.t("شروع","Get started"))
+            }
+        }
+    }
+}
+
 @Composable internal fun Permissions(s:Screen,bank:Boolean){
+    if(s.demo)return
     val ctx=LocalContext.current
+    val id=s.child.ifEmpty{s.id}
     var tick by remember{mutableIntStateOf(0)}
-    var prompt by remember{mutableStateOf("")}
-    var failed by remember{mutableStateOf(false)}
-    val launcher=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted-> tick++;failed=!granted}
-    LifecycleResumeEffect(Unit){tick++;onPauseOrDispose{}}
-    val alerts=remember(tick){ctx.getSystemService(NotificationManager::class.java)!!.areNotificationsEnabled()}
-    val sms=remember(tick){ctx.hasSms()}
-    val listener=remember(tick){ctx.hasListener()}
-    val battery=remember(tick){ctx.getSystemService(PowerManager::class.java)!!.isIgnoringBatteryOptimizations(ctx.packageName)}
+    var prompt by remember(id){mutableStateOf("")}
+    var choice by rememberSaveable(id){mutableStateOf("")}
+    var failed by remember(id){mutableStateOf(false)}
+    // A grant belongs to the whole app. Only the explicit card action below starts capture.
+    val request=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->
+        tick++;failed=!granted
+    }
+    LifecycleResumeEffect(id){tick++;onPauseOrDispose{}}
+    val alerts=remember(tick){ctx.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled()==true}
+    val battery=remember(tick){ctx.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(ctx.packageName)==true}
     fun settings(intent:Intent){failed=runCatching{ctx.startActivity(intent)}.isFailure}
+    fun ask(permission:String){failed=runCatching{request.launch(permission)}.isFailure}
+    fun listenerSettings()=settings(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
     fun appSettings()=settings(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+ctx.packageName)))
-    Block(s.t("دسترسی‌ها و پس‌زمینه","Permissions and background")){
-        if(bank) {
-            Hint(s.t("دریافت از یک منبع کافی است. پس از دادن مجوز، منبع هر کارت را جداگانه تأیید کنید.",
-                "One source is enough. After granting access, verify each card’s source separately."))
-            if(ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY))
-                Action((if(sms)"✓ " else "")+s.t("پیامک جدید","Incoming SMS")){if(sms)appSettings() else prompt="sms"}
-            Action((if(listener)"✓ " else "")+s.t("اعلان‌های بانکی","Bank notifications")){
-                if(listener)settings(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) else prompt="notifications"
+    if(bank && s.receiver && id.isNotBlank()) {
+        val label=s.profiles.firstOrNull{it.id==id}?.suffix.orEmpty()
+        Block(s.t("دریافت واریز","Deposit capture")+"  •••• "+label){
+            Hint(s.t("یک روش کافی است. در حالت دستی هر دو را خاموش بگذارید. پیامک به‌تنهایی اصالت پرداخت را ثابت نمی‌کند.",
+                "One method is enough. Leave both off for manual review. SMS alone cannot prove payment."))
+            for(type in Channel.entries) {
+                val sms=type==Channel.SMS
+                val name=if(sms)s.t("پیامک جدید","Incoming SMS") else s.t("اعلان بانکی","Bank notifications")
+                val active=remember(tick,type,id){Consent.active(ctx,id,type)}
+                if(sms && !ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY) && !active)continue
+                if(active) {
+                    Action("✓  "+name+" · "+s.t("توقف برای این کارت","Stop for this card")){
+                        failed=!Consent.set(ctx,id,type,false);tick++;choice=""
+                    }
+                    if(!sms) TextButton(onClick={listenerSettings()}){Text(s.t("لغو دسترسی در اندروید","Revoke in Android"))}
+                } else Action(name+" · "+s.t("خاموش","Off")) {choice=type.name;failed=false}
             }
-        } else if(!s.licence) {
-            var active by remember{mutableStateOf(ReceiptMonitor.active==s.id)}
+            Channel.entries.find{it.name==choice}?.let { type ->
+                val sms=type==Channel.SMS
+                val granted=remember(tick,type){if(sms)ctx.hasSms() else ctx.hasListener()}
+                HorizontalDivider()
+                Text(if(granted)s.t("۲ از ۲ · فعال‌سازی برای این کارت","2 of 2 · Enable for this card")
+                    else s.t("۱ از ۲ · دسترسی اندروید","1 of 2 · Android access"))
+                Hint(if(sms)s.t("اندروید پیامک‌های جدید را به برنامه تحویل می‌دهد. فقط فرستنده‌های مشخص برای تشخیص واریز بررسی می‌شوند. صندوق و پیامک‌های زمان توقف خوانده نمی‌شوند.",
+                    "Android delivers new SMS to DApp. Only selected senders are checked for deposits. No inbox access or recovery of messages from periods when capture was off.")
+                    else s.t("اندروید دسترسی به اعلان‌های برنامه‌های دیگر را می‌دهد. DApp ابتدا برنامهٔ مبدأ را بررسی می‌کند. فقط اعلان منبع انتخابی برای تشخیص واریز خوانده می‌شود.",
+                    "Android grants access to other apps’ notifications. DApp checks the posting app first and reads selected sources for deposits."))
+                Hint(s.t("نمونه‌گیری روی گوشی است. برای منبع تأییدشده حتی در پس‌زمینه، مبلغ، زمان، مشخصات مقصد و منبع و هش پیگیری در صف رمزگذاری‌شده می‌مانند و با HTTPS به این پنل می‌روند. متن و رمز ارسال نمی‌شوند.",
+                    "Sampling is local. For verified sources, even in the background, the encrypted queue stores amount, time, destination details, source and hashed reference for HTTPS delivery to this panel. No message body or OTP is sent."))
+                Text(s.profile?.host.orEmpty())
+                Hint(s.t("با توقف این کارت یا لغو دسترسی در تنظیمات اندروید، دریافت و ارسال متوقف می‌شود. با فعال‌سازی دوباره، صف قبلی این منبع هم ارسال می‌شود.",
+                    "Stop this card or revoke access in Android settings to pause collection and uploads. Enabling again resumes this source’s pending queue."))
+                if(granted)Action(s.t("موافقم و برای این کارت فعال می‌کنم","Agree and enable for this card"),primary=true){
+                    failed=!Consent.set(ctx,id,type,true)
+                    if(!failed){choice="";UploadJob.send(ctx.applicationContext,id)}
+                    tick++
+                }
+                else Action(if(sms)s.t("درخواست مجوز پیامک","Request SMS permission") else s.t("تنظیم دسترسی اعلان","Open notification access"),primary=true){
+                    if(sms)ask(android.Manifest.permission.RECEIVE_SMS) else listenerSettings()
+                }
+                Action(s.t("فعلاً نه","Not now")){choice="";failed=false}
+            }
+        }
+    }
+    Block(s.t("دسترسی‌های اختیاری","Optional access")){
+        if(bank || !s.licence)Action((if(alerts)"✓ " else "")+s.t("اعلان‌های DApp","DApp alerts")){prompt="alerts"}
+        if(!bank && !s.licence) {
+            var active by remember(s.id){mutableStateOf(ReceiptMonitor.active==s.id)}
             LaunchedEffect(s.id){while(true){active=ReceiptMonitor.active==s.id;delay(1500)}}
-            Hint(s.t("اعلان تغییر رسیدها بدون اطلاعات مالی. پایش زنده فقط با انتخاب شما و تا توقف یا محدودیت اندروید فعال است.",
-                "Receipt updates contain no financial details. Live sync runs only when started, until stopped by you or Android."))
-            Action((if(alerts)"✓ " else "")+s.t("اعلان‌های DApp","DApp alerts")){
-                if(!alerts && Build.VERSION.SDK_INT>=33)launcher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-                else settings(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,ctx.packageName))
-            }
+            Hint(s.t("پایش زنده با پنل فقط با انتخاب شما تا توقف یا محدودیت اندروید فعال است.",
+                "Live panel sync runs only when started, until stopped by you or Android."))
             Action(if(active)s.t("توقف پایش زنده","Stop live sync") else s.t("شروع پایش زنده","Start live sync"),active || alerts){
                 val intent=Intent(ctx,ReceiptMonitor::class.java)
                 failed=runCatching{if(active)ctx.stopService(intent) else ctx.startForegroundService(intent.putExtra("profile",s.id))}.isFailure
             }
         }
         Hint(if(battery)s.t("بهینه‌سازی باتری برای برنامه خاموش است.","Battery optimization is off for DApp.")
-            else s.t("زمان‌بندی ممکن است به دلیل مدیریت باتری به تأخیر بیفتد.","Battery management may delay scheduled work."))
-        Action(s.t("مدیریت باتری","Battery settings")){settings(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))}
+            else s.t("مدیریت باتری ممکن است زمان‌بندی را به تأخیر بیندازد.","Battery management may delay scheduled work."))
+        Action(s.t("مدیریت باتری","Battery settings")){prompt="battery"}
         Action(s.t("تنظیمات برنامه","App settings")){appSettings()}
-        if(failed) Hint(s.t("دسترسی یا عملیات در دسترس نیست. از بررسی دستی استفاده کنید.","Access or action unavailable. Use manual review."))
+        if(failed) Hint(s.t("دسترسی فعال نشد. بررسی دستی در دسترس است. در صورت تمایل تنظیمات اندروید را بررسی کنید.",
+            "Access unavailable. Manual review still works. You can check Android settings."))
     }
-    if(prompt.isNotEmpty()){
-        val direct=prompt=="sms"
-        val scope=if(direct)s.t("اندروید پیامک‌های جدید را در اختیار DApp می‌گذارد. برنامه صندوق پیامک را نمی‌خواند.",
-            "Android delivers new SMS to DApp. DApp does not read the inbox.")
-        else s.t("اندروید دسترسی به اعلان‌های برنامه‌های دیگر را می‌دهد. هنگام شناسایی منبع، اعلان‌های احتمالی روی گوشی بررسی می‌شوند.",
-            "Android allows access to other apps’ notifications. During discovery, candidate notifications are examined locally.")
-        Confirm(s,s.t("اجازهٔ پردازش برای تطبیق رسید","Allow receipt matching"),scope+"\n\n"+
-            s.t("حتی در پس‌زمینه، مبلغ، زمان، مشخصات مقصد و منبع و هش پیگیریِ واریزهای منطبق در صف رمزگذاری‌شده ذخیره و به پنل مربوط ارسال می‌شوند. متن کامل و رمز ارسال نمی‌شوند. این دسترسی اختیاری و از تنظیمات اندروید قابل لغو است.",
-                "Even in the background, matching deposits’ amount, time, destination details, source and hashed reference are queued in encrypted storage and sent to the corresponding panel. No full text or OTP is sent. Optional, revocable in Android settings."),{prompt=""}){
-            if(direct)launcher.launch(android.Manifest.permission.RECEIVE_SMS)
-            else settings(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-        }
+    if(prompt=="alerts")Confirm(s,s.t("اعلان‌های خود DApp","DApp’s own alerts"),
+        s.t("فقط برای هشدار ظرفیت صف یا تغییر رسید در پس‌زمینه روی این گوشی است. جزئیات مالی نمایش داده نمی‌شود. اطلاعاتی به بیرون نمی‌فرستد. از تنظیمات اعلان برنامه قابل لغو است.",
+            "Show queue warnings or receipt updates on this phone in the background, without financial details. This permission sends nothing off-device. Turn it off in app notification settings."),{prompt=""}){
+        if(!alerts && Build.VERSION.SDK_INT>=33)ask(android.Manifest.permission.POST_NOTIFICATIONS)
+        else settings(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,ctx.packageName))
+    }
+    if(prompt=="battery")Confirm(s,s.t("مدیریت باتری","Battery settings"),
+        s.t("کاهش محدودیت می‌تواند به اجرای صف و بررسی اتصال در پس‌زمینه کمک کند و مصرف باتری را افزایش دهد. دسترسی به داده یا مقصد جدیدی اضافه نمی‌شود. از همین تنظیمات قابل بازگشت است.",
+            "Less restriction may help background uploads and connection checks but can use more battery. No new data access or destinations. You can undo changes in the same settings."),{prompt=""}){
+        settings(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
     }
 }

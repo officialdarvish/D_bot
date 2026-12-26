@@ -17,8 +17,8 @@ import java.time.ZoneId
         Text(s.t("منابع بانکی","Bank sources"),style=MaterialTheme.typography.headlineSmall)
         if(s.receiver) {
             QueueStatus(s,vm)
-            Sources(s,vm)
             Permissions(s,true)
+            Sources(s,vm)
         } else {
             if(!s.demo)Hint(s.t("فعال‌سازی خودکار فقط در وب با کارت اختصاصی، سقف و پذیرش ریسک جعل پیامک. یک منبع تأییدشده کافی است.",
                 "Enable automation only on the web with a dedicated card, cap and acceptance of SMS spoofing risk. One approved source is sufficient."))
@@ -106,6 +106,7 @@ import java.time.ZoneId
     val id=s.child.ifEmpty{s.id}
     val sample by Discovery.sample.collectAsStateWithLifecycle()
     var waiting by remember{mutableStateOf(false)}
+    var expected by remember(id){mutableStateOf("")}
     var denied by remember{mutableStateOf(false)}
     var remove by remember{mutableStateOf("")}
     var confirm by remember{mutableStateOf<Sample?>(null)}
@@ -146,15 +147,19 @@ import java.time.ZoneId
         Hint(s.t("نمونه‌گیری فقط در این صفحه تا پنج دقیقه انجام می‌شود. از یک واریز واقعی استفاده کنید. شمارهٔ گزارش‌شده به‌تنهایی معتبر نیست.",
             "Sample one real deposit on this screen for up to five minutes. Reported senders are not trusted automatically."))
         if(!waiting) {
+            Hint(s.t("برای نمونه‌گیری، فرستنده یا بستهٔ بانک باید در فهرست همین بانک باشد یا آن را دقیق وارد کنید. این کار منبع را تأیید نمی‌کند.",
+                "Sample a sender or bank app listed for this bank, or enter its exact identifier. This does not approve the source."))
+            OutlinedTextField(expected,{if(it.length<=100 && '*' !in it)expected=it},Modifier.fillMaxWidth(),singleLine=true,
+                label={Text(s.t("فرستنده یا بستهٔ دیگر (اختیاری)","Other sender or app package (optional)"))})
             for((type,label) in listOf("direct_sms" to s.t("پیامک مستقیم","Direct SMS"),
                 "bank_notification" to s.t("اعلان موبایل‌بانک","Bank app notification"),
                 "bank_sms" to s.t("اعلان پیامک","SMS notification"))) {
                 Action(label,!s.loading){
-                    denied=if(type=="direct_sms")!ctx.hasSms() else !ctx.hasListener()
-                    if(!denied && Discovery.visible){ Discovery.begin(id,type);waiting=true }
+                    denied=!Consent.active(ctx,id,if(type=="direct_sms")Channel.SMS else Channel.LISTENER)
+                    if(!denied && Discovery.visible){ Discovery.begin(id,type,expected.trim());waiting=true }
                 }
             }
-            if(denied) Hint(s.t("ابتدا دسترسی مربوط را در پایین صفحه فعال کنید.","Grant the corresponding access below first."))
+            if(denied) Hint(s.t("ابتدا دسترسی مربوط را در بالای صفحه فعال کنید.","Grant the corresponding access above first."))
         } else {
             val item=sample
             if(item==null)Text(s.t("منتظر واریز آزمایشی…","Waiting for a sample deposit…"))

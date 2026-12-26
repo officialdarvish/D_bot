@@ -31,12 +31,29 @@ require(permissions == allowed | {custom}, "Unexpected merged permission")
 require(re.search(r'android:protectionLevel.*0x2$', compiled, re.M), "Missing signature protection")
 for field in ("usesCleartextTraffic", "allowBackup"):
     require(re.search("android:" + field + r".*0x0$", compiled, re.M), field)
-for item in ("package: name='ir.dbot.receipts' versionCode='30' versionName='0.3.2'",
+for item in ("package: name='ir.dbot.receipts' versionCode='31' versionName='0.3.3'",
              "sdkVersion:'26'", "targetSdkVersion:'35'"):
     require(item in badging, "Package, version or runtime mismatch")
-for item in ("BankSmsReceiver", "RestoreJobs", "DepositListener", "UploadJob", "HeartbeatJob",
-             "BIND_NOTIFICATION_LISTENER_SERVICE", "BROADCAST_SMS", "BIND_JOB_SERVICE"):
-    require(item in compiled, "Missing " + item)
+# Check permission bindings on each component, not just anywhere in the file.
+components = re.split(r"^      E: ", compiled, flags=re.M)[1:]
+for component, gate in {
+    "BankSmsReceiver": "BROADCAST_SMS", "DepositListener": "BIND_NOTIFICATION_LISTENER_SERVICE",
+    "UploadJob": "BIND_JOB_SERVICE", "HeartbeatJob": "BIND_JOB_SERVICE",
+    "RestoreJobs": None, "ReceiptMonitor": None,
+}.items():
+    rows = [r for r in components if f'="ir.dbot.receipts.{component}"' in r]
+    require(len(rows) == 1, "Missing or duplicate " + component)
+    attrs = rows[0].split("\n        E: ", 1)[0]
+    if gate:
+        require(re.search(r'android:permission[^=]*="android\.permission\.' + gate + '"', attrs),
+                "Incorrect system permission on " + component)
+    else:
+        require(re.search(r"android:exported.*0x0$", attrs, re.M), "Unexpected export " + component)
+for action in ("BOOT_COMPLETED", "MY_PACKAGE_REPLACED"):
+    require('android.intent.action.' + action in compiled, "Missing " + action)
+require("android.provider.Telephony.SMS_RECEIVED" in compiled, "No SMS receiver")
+require("BIND_ACCESSIBILITY_SERVICE" not in compiled, "Unexpected accessibility service")
+require("uses-permission-sdk-" not in compiled, "Unexpected version-specific permission")
 with ZipFile(apk) as archive:
     require(archive.testzip() is None, "Bad ZIP")
     paths = archive.namelist()

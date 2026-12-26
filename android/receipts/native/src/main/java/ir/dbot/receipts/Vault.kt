@@ -11,8 +11,50 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+// Dedupe normalized transaction fields within one receiver only. No raw text or full PAN.
+private fun Json.matchKey():String? {
+    if(str("reference").isEmpty() || str("transaction_at").isEmpty())return null
+    return listOf("reference","amount_irt","suffix","transaction_at").joinToString("|"){str(it)}
+}
+private const val REPLAY_WINDOW=24*60*60*1000L
+internal fun canArchive(p:Json)=p.rows("_queue").isNotEmpty() &&
+    (p.str("_sync") in setOf("access","paused") || p.optJSONObject("_heldIds")?.length()?.let{it>0}==true)
+
+internal fun Json.pending()=rows("_queue").filterNot{optJSONObject("_heldIds")?.has(it.str("event_id"))==true}
+
+internal fun settle(row:Json,id:String,state:Outcome,now:Long) {
+    val events=row.rows("_queue")
+    val item=events.singleOrNull{it.str("event_id")==id} ?: return
+    when(state) {
+        Outcome.INVALID -> {
+            val held=row.optJSONObject("_heldIds") ?: Json()
+            if(!held.has(id))row.put("_invalid",row.optInt("_invalid")+1)
+            row.put("_heldIds",held.put(id,true)).put("_warning","invalid_event")
+        }
+        Outcome.ACK -> {
+            item.matchKey()?.let { key ->
+                val recent=row.rows("_recent").filter{now-it.optLong("at") in 0..REPLAY_WINDOW}.takeLast(511)
+                row.put("_recent",JSONArray(recent).put(json("key" to key.toByteArray().digest(),"at" to now)))
+            }
+            row.remove("_failures")
+            row.remove("_retryAt")
+            row.optJSONObject("_heldIds")?.remove(id)
+            row.put("_queue",JSONArray(events.filterNot{it===item})).put("_sync","").put("_lastUpload",now)
+            if(row.str("_warning")=="full" && row.rows("_queue").size<450) row.remove("_warning")
+        }
+        else -> return
+    }
+}
+
 internal fun enqueueEvent(row:Json,event:Json,now:Long):Boolean {
     val queue=row.getJSONArray("_queue")
+    val id=event.str("event_id")
+    if(id.isNotEmpty() && row.rows("_queue").any{it.str("event_id")==id})return false
+    event.matchKey()?.let { key ->
+        if(row.pending().any{it.matchKey()==key})return false
+        val digest=key.toByteArray().digest()
+        if(row.rows("_recent").any{it.str("key")==digest && now-it.optLong("at") in 0..REPLAY_WINDOW})return false
+    }
     if(queue.length()>=500) {
         if(!row.has("_missedFrom")) row.put("_missedFrom",now)
         row.put("_missedUntil",now).put("_warning","full").put("_unaccepted",row.optInt("_unaccepted")+1)
@@ -22,7 +64,7 @@ internal fun enqueueEvent(row:Json,event:Json,now:Long):Boolean {
     return true
 }
 
-/** B33 wire/storage contract. The encrypted collection is the sole durable state. */
+/** B33 wire/storage contract. Profiles and queues remain in the encrypted collection. */
 internal class Vault(context:Context) {
     private val prefs=context.applicationContext.getSharedPreferences("receipt_lab",Context.MODE_PRIVATE)
     companion object {
@@ -87,7 +129,7 @@ internal class Vault(context:Context) {
     fun quarantine(id:String)=edit { s ->
         require(id.isNotEmpty() && id==s.str("active"))
         val (remove,keep)=s.rows("profiles").partition { it.uid==id || it.str("_parent")==id }
-        if(remove.none { it.str("_sync")=="access" && it.rows("_queue").isNotEmpty() }) throw Failure(409)
+        if(remove.none(::canArchive)) throw Failure(409)
         val held=s.optJSONArray("_held") ?: JSONArray()
         for(row in remove) {
             val queue=row.getJSONArray("_queue")
@@ -172,24 +214,19 @@ internal class Vault(context:Context) {
         change(p) { queued=enqueueEvent(it,event,System.currentTimeMillis()) }
         return queued
     }
-    fun ack(p:Json,id:String,invalid:Boolean)=change(p) { row ->
-        val events=row.rows("_queue")
-        val item=events.singleOrNull{it.str("event_id")==id} ?: return@change
-        if(invalid) {
-            val held=row.optJSONArray("_invalidEvents") ?: JSONArray()
-            held.put(item)
-            if(held.length()>100) held.remove(0)
-            row.put("_invalidEvents",held)
-        }
-        row.put("_queue",JSONArray(events.filterNot{it===item})).put("_sync","")
-        if(invalid) row.put("_warning","invalid_event").put("_invalid",row.optInt("_invalid")+1)
-        else row.put("_lastUpload",System.currentTimeMillis())
-        if(row.str("_warning")=="full" && row.rows("_queue").size<450) row.remove("_warning")
+    fun record(p:Json,id:String,result:Outcome)=change(p) { row ->
+        settle(row,id,result,System.currentTimeMillis())
     }
     fun poll(p:Json,ok:Boolean)=change(p) { row ->
         val at=System.currentTimeMillis()
         row.put("_pollAt",at).put("_pollOk",ok)
         if(ok) row.put("_lastSuccess",at)
     }
-    fun notice(p:Json,reason:String)=change(p){it.put("_sync",reason)}
+    fun notice(p:Json,reason:String)=change(p){row ->
+        row.put("_sync",reason)
+        if(reason=="retry") {
+            val failures=row.optInt("_failures")
+            row.put("_retryAt",System.currentTimeMillis()+retryDelay(failures)).put("_failures",minOf(6,failures+1))
+        }
+    }
 }

@@ -1,4 +1,4 @@
-# DApp 0.3.2 • Build 37
+# DApp 0.3.3 • Build 41
 
 © 2026 Darvish Bot Owner / Darvish Style • D BOT. The repository LICENSE and DESIGN_COPYRIGHT.md apply. Gradle Wrapper and AndroidX retain their respective licences.
 
@@ -17,10 +17,10 @@ python3 verify-apk.py build/outputs/apk/release/DApp-release-unsigned.apk
 Sign on the trusted owner host only. Supply DBOT_RELEASE_KEYSTORE, DBOT_RELEASE_ALIAS, DBOT_RELEASE_PASS, optional DBOT_RELEASE_KEY_PASS and DBOT_PREVIOUS_APK using the existing secure environment. Set the previous APK to a verified official lower-code version. Keep keys, passwords and paired device data outside Git and CI. The script checks the previous and output signing certificates against signing-certificate.sha256, checks application ID and version ordering, then verifies alignment and packaged permissions.
 
 ```bash
-bash sign-release.sh "$PWD/DApp-B37.apk"
+bash sign-release.sh "$PWD/DApp-B41.apk"
 ```
 
-The unsigned file cannot be installed. The user distribution consists of one signed APK. The application ID is ir.dbot.receipts, versionCode 29, minimum API 26, target 35. Compose brings AndroidX graphics path native code, packaged for ARM64, ARMv7, x86 and x86_64. The older zero-native-library guard is intentionally confined to the previous implementation.
+The unsigned file cannot be installed. The user distribution consists of one signed APK. The application ID is ir.dbot.receipts, versionCode 31, minimum API 26, target 35. Compose brings AndroidX graphics path native code, packaged for ARM64, ARMv7, x86 and x86_64. The older zero-native-library guard is intentionally confined to the previous implementation.
 
 ## Migration and parity map
 
@@ -48,23 +48,34 @@ Confirm the signer, keep the same package and update in place. Do not clear stor
 
 Before rollback pause automation on both panels, stop live monitoring and reconcile pending orders with transaction records. For an app rollback restore compatible source and ship an owner-signed corrective build with a higher versionCode after verifying vault compatibility. Do not force a downgrade. The backend has no schema changes for this migration.
 
-See REPORT-FA.md for permission scope, comparison, test evidence and limits.
+REPORT-FA.md records the earlier native migration. For current permission and upgrade steps see Build 41 below.
 
 ## Emulator UI smoke check
 
 On a disposable English-system API 26 emulator with default Android display size, start the unpaired app in Persian dark mode. Capture UIAutomator dumps at the following steps. Use an emulator without credentials or personal data. Never retain real application screens or real notification dumps.
 
-1. Save the pairing page as `b34.xml`.
+1. Go to the second onboarding step, then skip the optional guide. Save the pairing page as `b34.xml`.
 2. Tap the sample preview and save the dashboard as `demo.xml`.
 3. Tap receipts and save the order list as `orders.xml`.
 4. Tap settings and save `prefs.xml`. Toggle dark mode and language, then save `eng.xml`.
 
 Use `adb shell uiautomator dump /data/local/tmp/ui.xml` and `adb exec-out cat /data/local/tmp/ui.xml > b34.xml` for each step, changing the local filename. Run `python3 check-preview.py DIRECTORY_WITH_DUMPS`. The assertions check Compose semantics, direction and switches. They do not prove physical device performance, accessibility or receipt delivery. Discard these local test snapshots.
 
-## D BOT Build 40 compatibility
+## D BOT Build 41 compatibility
 
-The native project keeps application ID ir.dbot.receipts, version 0.3.2 and the existing Keystore aliases. This source uses versionCode 30. Verify the owner certificate and installed version code before an in-place upgrade. An unsigned build is for inspection only.
+The native project keeps application ID ir.dbot.receipts, version 0.3.3 and the existing Keystore aliases. This source uses versionCode 31. Verify the owner certificate and installed version code before an in-place upgrade. An unsigned build is for inspection only.
 
 - Pairing uses the existing signed POST /pair. The encrypted vault retains a random request ID and a digest of the submitted link. The initial request sets X-DBot-Pair-Check and X-DBot-Pair-Request. Older servers may issue the credential immediately. Updated D BOT checks the local profile constraints before final issuance. If the reply is lost, submit the same link on the same device within two minutes and before link expiry. Every attempt requires a fresh proof. Do not log request headers, links or credentials.
 - Retry the existing profile after restoring access. When the original credential cannot be recovered, an explicit archive action preserves pending events locally without the token. Reconcile archived events manually. Never move a queue to a different profile by matching the card suffix.
 - Check queue pressure and missed intervals in settings. Android can delay heartbeat jobs. Notification access, background handling and signing still need a real-device check. A bank registry entry or a recognizable sample does not establish a verified deposit.
+
+## Build 41 · consent and delivery
+
+- Open DApp without permissions. The onboarding guide is optional. For manual review, skip bank access. On an attached receiver or a device profile, select a method in Bank sources. Android permission and local receiver opt-in are independent. Confirm for the intended card after Android grants access. No grant automatically enables existing or future profiles. Existing profiles keep the same Keystore identity, tokens and encrypted queues, with capture paused until explicit opt-in. The local flags contain a random profile identifier, channel and activation time only.
+- Android can deliver new SMS (RECEIVE_SMS) or grant notification listener access. DApp checks the method, sender or package, source and card. Sample only on the visible page for five minutes with a bank registry candidate or an explicit exact identifier. Verify against the statement, then confirm. Sampling does not upload a transaction. POST_NOTIFICATIONS on API 33+ affects only local alerts. Battery settings and user-started live review remain optional.
+- Stop a method on a card or withdraw the Android grant for the entire app. Android revocation is checked on resume, reception and delivery. A request that already reached the server cannot be recalled. Re-enabling resumes previously captured eligible events. There is no READ_SMS, Inbox query, historical cursor or automatic replay of messages from a disabled period. Check missed payments manually.
+- A new eligible event is persisted before scheduling. Recheck on resume, boot, app replacement and network-constrained jobs. The 15-minute job drains the encrypted outbox only. The existing five-minute heartbeat target is independent. Both are best effort. Retry delay doubles from 15 seconds to 15 minutes, subject to Android scheduling. Up to eight eligible events per receiver per flush. A manual retry bypasses only the local timer.
+- Pending normalized matches and the last 512 acknowledged digests per receiver (up to 24 hours) suppress repeated observations. The backend remains responsible for authorization and atomic use. A positive boolean accepted on the authenticated response for this event is required, including an ID match if present. Access errors and retryable failures preserve the same event ID. Invalid items stay held inside the encrypted queue without blocking eligible items. The 500-item capacity still applies. Archive and disconnect is a separate, explicit action, never an acknowledgement.
+- Validate a denied grant, local stop, OS revocation, expired source, offline restart, two profiles, duplicate SMS/notification, access loss, replay and reconnect on disposable devices. Use Suggest mode on one dedicated card with independent statement reconciliation before considering automation. Do not copy production data into tests.
+
+The [Google Play SMS policy](https://support.google.com/googleplay/android-developer/answer/10208820) requires eligible use and review. No SMS exception or Play approval is presumed. Consult [Play Protect developer guidance](https://developers.google.com/android/play-protect/warning-dev-guidance) for an incorrect block. This build retains target 35 with the existing SDK. An updated Play submission also needs a supported API 36 toolchain and Android 16 checks.

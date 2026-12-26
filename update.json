@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "version": "1.5.0",
-  "build": 40,
+  "build": 41,
   "channel": "main",
   "notes": {
-    "fa": "جلوگیری از تکرار اعتبار و ارسال، بهبود بررسی رسید و تیکت، اصلاح آمار و آپدیت. کلید بازیابی بکاپ خصوصی را جدا از وب‌پنل دریافت و آفلاین نگهداری کنید.",
-    "en": "Deduplicate wallet adjustments and deliveries, improve receipts, ticket handling, reporting and updates. Download private backup recovery keys separately from the web panel and keep them offline."
+    "fa": "راه‌اندازی اختیاری DApp و کنترل جداگانهٔ دسترسی هر کارت، حفظ صف تا تأیید پنل و جلوگیری از ثبت تکراری. برنامهٔ گوشی جداگانه ارتقا می‌یابد. دریافت بانکی را برای کارت دلخواه دوباره فعال کنید.",
+    "en": "Optional DApp setup and per-card consent, safer retry and duplicate handling. Update the phone separately and opt in again for each desired card."
   }
 }

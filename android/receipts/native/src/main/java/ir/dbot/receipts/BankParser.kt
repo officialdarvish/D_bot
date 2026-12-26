@@ -6,9 +6,9 @@ import java.util.regex.Pattern
 internal object NotificationParser {
     private val CREDIT = Pattern.compile("واریز(?:[ \\t]+موفق)?|بستانکار|\\bcredit(?:ed)?\\b", Pattern.CASE_INSENSITIVE)
     private val REJECT = Pattern.compile(
-        "واریز انجام نشد|موفق نبود|رد شد|تایید نشد|نامعتبر|برداشت|خرید|ناموفق|لغو|رمز|آزمایشی|تستی|تایید|تأیید|کد ورود|یکبار|یک بار مصرف|برگشت|برگشتی|عودت|استرداد|بازپرداخت|غیرموفق|انتقال *داخلی|انتقال *بین|انتقال *به *خود|جابجایی *داخلی|واریز *معکوس|عودتی|ابطال|کارمزد|در حال بررسی|در انتظار|واریز نشده|حواله خروجی|کد *امنیتی|یکبارمصرف|بین *حساب|تسویه|جایزه|تبلیغ|تخفیف|سود|وام|باشگاه|لینک|پرداخت قبض|بدهکار|عدم واریز|واریز نشد|واریز نشده|برداشـت"
+        "واریز انجام نشد|موفق نبود|رد شد|تایید نشد|نامعتبر|برداشت|خرید|ناموفق|لغو|رمز|آزمایشی|تستی|تایید|تأیید|کد ورود|کد فعالسازی|کد فعال سازی|کد احراز|کد دسترسی|گذرواژه|یکبار|یک بار مصرف|برگشت|برگشتی|عودت|استرداد|بازپرداخت|غیرموفق|انتقال *داخلی|انتقال *بین|انتقال *به *خود|جابجایی *داخلی|واریز *معکوس|عودتی|ابطال|کارمزد|در حال بررسی|در انتظار|واریز نشده|حواله خروجی|کد *امنیتی|یکبارمصرف|بین *حساب|تسویه|جایزه|تبلیغ|تخفیف|سود|وام|باشگاه|لینک|پرداخت قبض|بدهکار|عدم واریز|واریز نشد|واریز نشده|برداشـت"
         + "|(?:https?[:/]|www[.]|[a-z0-9-]+[.][a-z]{2,}|@)|(?:[-−–] *[0-9][0-9,٬]* *[ریالتومن]|(?:مبلغ|واریز) *[:：]? *[-−–]|[0-9] *[−–-] *(?:ریال|تومان|irt|irr|rial|toman))"
-        + "|otp|password|verification|passcode|one.time|debit|failed|withdraw|revers|refund|purchase|internal|transfer between|balance only|settlement|pending|chargeback|cashback|promo|bonus|cancel|not credited|\\b(?:pin|test)\\b", Pattern.CASE_INSENSITIVE)
+        + "|otp|password|verification|passcode|login code|security code|auth code|one.time|debit|failed|withdraw|revers|refund|purchase|internal|transfer between|balance only|settlement|pending|chargeback|cashback|promo|bonus|cancel|not credited|\\b(?:pin|test)\\b", Pattern.CASE_INSENSITIVE)
     private val AMOUNT = Pattern.compile("(?<![\\d.٫,٬−–-])([0-9][0-9,٬]{0,20})[+ ]?[ \\t]*(تومان|ریال|toman|irt|rial|irr)\\b", Pattern.CASE_INSENSITIVE)
     private val DEST = Pattern.compile("(?:کارت مقصد|حساب مقصد|مقصد|destination)[ \\t:：-]*(?:[0-9]{6}[*•●×xX]{6}|[*•●×xX]*)([0-9][0-9 \\t-]{2,25})(?![0-9*•])", Pattern.CASE_INSENSITIVE)
     private val DATE = Pattern.compile("\\b(\\d{4})[./-](\\d{1,2})[./-](\\d{1,2})\\b")

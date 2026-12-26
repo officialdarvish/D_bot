@@ -20,6 +20,7 @@ class BankSmsReceiver:BroadcastReceiver() {
         val at=System.currentTimeMillis()
         worker.execute {
             try {
+                if(Vault(context).profiles().none{Consent.allows(context,it,DIRECT,at)})return@execute
                 val parts=Telephony.Sms.Intents.getMessagesFromIntent(intent) ?: return@execute
                 if(parts.size !in 1..32) return@execute
                 val from=parts.first()?.originatingAddress ?: return@execute
@@ -40,7 +41,7 @@ class DepositListener:NotificationListenerService() {
             posted.notification.flags and Notification.FLAG_GROUP_SUMMARY!=0) return
         runCatching { worker.execute {
             try {
-                if(!Routing.acceptsPackage(applicationContext,posted.packageName)) return@execute
+                if(!Routing.acceptsPackage(applicationContext,posted.packageName,posted.postTime)) return@execute
                 val extras=posted.notification.extras
                 val title=extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: return@execute
                 Routing.receive(applicationContext,posted.packageName,title,posted.postTime) {
@@ -48,6 +49,10 @@ class DepositListener:NotificationListenerService() {
                 }
             } catch(_:Exception) { /* no notification logs */ }
         } }
+    }
+    override fun onListenerDisconnected() {
+        Consent.reconcile(applicationContext)
+        super.onListenerDisconnected()
     }
     override fun onDestroy() { worker.shutdownNow();super.onDestroy() }
 }
@@ -59,6 +64,7 @@ class RestoreJobs:BroadcastReceiver() {
     }
     companion object {
         fun schedule(ctx:Context) {
+            runCatching { Consent.reconcile(ctx) }
             runCatching { HeartbeatJob.schedule(ctx) }
             runCatching { UploadJob.schedule(ctx) }
         }
@@ -123,12 +129,17 @@ class HeartbeatJob:NetworkJob() {
 }
 
 internal enum class Outcome { ACK, INVALID, REFRESH, RETRY }
-internal fun outcome(reply:Json?,error:Failure?):Outcome=when {
-    error==null -> if(reply?.opt("accepted")==true) Outcome.ACK else Outcome.RETRY
+internal fun outcome(reply:Json?,error:Failure?,id:String=""):Outcome=when {
+    error==null -> if(reply?.opt("accepted")==true && (!reply.has("event_id") || reply.str("event_id")==id))
+        Outcome.ACK else Outcome.RETRY
     error.license.isNotEmpty() || error.status in listOf(401,403) -> Outcome.REFRESH
     error.status in listOf(400,409,413,415,422) -> Outcome.INVALID
     else -> Outcome.RETRY
 }
+
+internal fun retryDelay(failures:Int)=minOf(900_000L,15_000L shl failures.coerceIn(0,6))
+internal const val UPLOAD_PERIOD=900_000L
+internal const val BATCH_SIZE=8
 
 class UploadJob:NetworkJob() {
     companion object {
@@ -140,37 +151,61 @@ class UploadJob:NetworkJob() {
             if(scheduler.getPendingJob(5812)==null) scheduler.schedule(ctx.builder(5812,UploadJob::class.java)
                 .setBackoffCriteria(15000,JobInfo.BACKOFF_POLICY_EXPONENTIAL).build())
             if(scheduler.getPendingJob(5813)==null) scheduler.schedule(ctx.builder(5813,UploadJob::class.java)
-                .setPeriodic(900_000).build())
+                .setPeriodic(UPLOAD_PERIOD).build())
+        }
+        fun retry(ctx:Context,owner:String) {
+            scope.launch {
+                val v=Vault(ctx)
+                runCatching {
+                    v.profiles().filter{it.str("role")=="device" && (it.uid==owner || it.str("_parent")==owner)}
+                        .forEach { p -> lock(p.uid).withLock { flush(ctx,v,p.uid,manual=true) } }
+                }
+                runCatching { schedule(ctx) }
+            }
         }
         fun send(ctx:Context,id:String) {
             runCatching{schedule(ctx)}
-            scope.launch { runCatching { lock(id).withLock { flush(Vault(ctx),id) } } }
+            scope.launch { runCatching { lock(id).withLock { flush(ctx,Vault(ctx),id) } } }
         }
-        private suspend fun flush(v:Vault,id:String):Boolean {
+        private suspend fun flush(ctx:Context,v:Vault,id:String,manual:Boolean=false):Boolean {
             val p=v.get(id)
             if(p.str("role")!="device")return false
-            for(event in p.rows("_queue").take(8)) {
+            if(!manual && p.optLong("_retryAt")-System.currentTimeMillis() in 1..UPLOAD_PERIOD)return true
+            val candidates=p.pending().asSequence().filter{Routing.approved(ctx,p,it)}.take(BATCH_SIZE+1).toList()
+            if(candidates.isEmpty() && p.pending().isNotEmpty() && p.str("_sync")!="access") {
+                v.notice(p,"paused")
+            }
+            for(event in candidates.take(BATCH_SIZE)) {
                 currentCoroutineContext().ensureActive()
-                if(v.get(id).str("token")!=p.str("token"))return true
-                val state=try {outcome(p.call("/signals","POST",event),null)}
-                    catch(e:Failure){outcome(null,e)}
-                    catch(_:java.io.IOException){Outcome.RETRY}
+                val current=v.get(id)
+                if(current.str("token")!=p.str("token"))return true
+                if(!Routing.approved(ctx,current,event))continue
+                val eventId=event.getString("event_id")
+                val pkg=event.str("source_package")
+                val state=try {
+                    val reply=p.call("/signals","POST",event) { Consent.track(ctx,p,pkg,it) }
+                    outcome(reply,null,eventId)
+                } catch(e:Failure){outcome(null,e,eventId)}
+                  catch(_:java.io.IOException){Outcome.RETRY}
+                  catch(_:org.json.JSONException){Outcome.RETRY}
+                  finally { Consent.finish(id,pkg) }
                 when(state) {
-                    Outcome.ACK,Outcome.INVALID -> v.ack(p,event.getString("event_id"),state==Outcome.INVALID)
+                    Outcome.ACK,Outcome.INVALID -> v.record(p,eventId,state)
                     Outcome.REFRESH -> { v.notice(p,"access");return false }
                     Outcome.RETRY -> { v.notice(p,"retry");return true }
                 }
             }
-            return v.get(id).rows("_queue").isNotEmpty()
+            return candidates.size>BATCH_SIZE
         }
     }
     override suspend fun runWork(id:Int):Boolean=supervisorScope {
+        Consent.reconcile(this@UploadJob)
         val v=Vault(this@UploadJob)
         val active=v.profiles().filter{it.str("role")=="device" && it.rows("_queue").isNotEmpty()}
         active.map { p ->
             async {
                 try {
-                    lock(p.uid).withLock { flush(v,p.uid) }
+                    lock(p.uid).withLock { flush(this@UploadJob,v,p.uid) }
                 } catch(e:CancellationException) {
                     throw e
                 } catch(_:Exception) {

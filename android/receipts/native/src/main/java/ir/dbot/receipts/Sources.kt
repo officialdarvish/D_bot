@@ -26,35 +26,48 @@ internal fun Context.certificate(pkg:String):String {
 internal data class Sample(val id:String,val kind:String,val pkg:String,val title:String,
     val cert:String,val reported:Boolean,val amount:Long?,val time:String,val complete:Boolean)
 
+internal fun candidateSource(a:Json,sms:Boolean,value:String,expected:String):Boolean {
+    if(value.isBlank() || '*' in value)return false
+    if(expected.isNotEmpty())return value==expected
+    val candidates=a.optJSONArray(if(sms)"candidates" else "candidate_packages") ?: return false
+    return (0 until candidates.length()).any{candidates.optString(it)==value}
+}
+
 internal object Discovery {
     private var profile=""
     private var kind=""
+    private var expected=""
     private var started=0L
     private var end=0L
     private val current=MutableStateFlow<Sample?>(null)
     val sample=current.asStateFlow()
     @Volatile var visible=false
-    @Synchronized fun cancel() { profile="";end=0;current.value=null }
-    @Synchronized fun begin(id:String,type:String) {
+    @Synchronized fun cancel() { profile="";expected="";end=0;current.value=null }
+    @Synchronized fun begin(id:String,type:String,exact:String) {
         require(visible && id.isNotEmpty() && type in listOf("direct_sms","bank_sms","bank_notification"))
         cancel()
         profile=id
         kind=type
+        expected=exact
         started=System.currentTimeMillis()
         end=SystemClock.elapsedRealtime()+300000
     }
     @Synchronized fun waiting(id:String):Boolean =
         visible && id.isNotEmpty() && profile==id && SystemClock.elapsedRealtime()<end
-    @Synchronized fun accepts(id:String,pkg:String,sms:String?):Boolean {
-        if(!waiting(id) || current.value!=null) return false
-        return when(kind) {
-            "direct_sms" -> pkg==DIRECT
-            "bank_sms" -> pkg==sms
-            else -> pkg!=DIRECT && pkg!=sms
-        }
+    @Synchronized fun accepts(p:Json,pkg:String,sms:String?,title:String?=null):Boolean {
+        if(!waiting(p.uid) || current.value!=null) return false
+        val a=p.optJSONObject("account") ?: return false
+        if(!a.has("bank_id"))return false
+        val smsSource=kind!="bank_notification"
+        if(kind=="direct_sms" && pkg!=DIRECT || kind=="bank_sms" && pkg!=sms ||
+            !smsSource && (pkg==DIRECT || pkg==sms))return false
+        // The default SMS app must be checked before its individual sender title is available.
+        if(smsSource && title==null)return true
+        val value=if(smsSource)BankParser.senderHint(title!!) else pkg
+        return candidateSource(a,smsSource,value,expected)
     }
     @Synchronized fun observe(p:Json,pkg:String,title:String,body:String,posted:Long,cert:String,sms:String?) {
-        if(posted<started || !accepts(p.uid,pkg,sms)) return
+        if(posted<started || !accepts(p,pkg,sms,title)) return
         val a=p.getJSONObject("account")
         if(!title.matches(Regex("[+\\p{L}\\p{N}_ .()‌-]{1,64}")) || title.trim()!=title || title.none{it.isLetterOrDigit()} ||
             Regex("رمز|ورود|تایید|تأیید|otp|password|https?|تومان|ریال|مبلغ|مانده|balance|passcode|verification|\\p{N}{13}",RegexOption.IGNORE_CASE).containsMatchIn(title)
@@ -100,13 +113,13 @@ internal object Routing {
         }
     }
 
-    fun acceptsPackage(ctx:Context,pkg:String):Boolean {
+    fun acceptsPackage(ctx:Context,pkg:String,posted:Long):Boolean {
         val cert by lazy { ctx.certificate(pkg) }
         val now=System.currentTimeMillis()/1000
         return Vault(ctx).profiles().any { row ->
             val a=row.optJSONObject("account") ?: return@any false
-            row.str("role")=="device" && (a.has("bank_id") && Discovery.waiting(row.uid) &&
-                Discovery.accepts(row.uid,pkg,Telephony.Sms.getDefaultSmsPackage(ctx)) || eligible(a,pkg,cert,now))
+            Consent.allows(ctx,row,pkg,posted) && (Discovery.accepts(row,pkg,Telephony.Sms.getDefaultSmsPackage(ctx)) ||
+                eligible(a,pkg,cert,now))
         }
     }
 
@@ -132,6 +145,19 @@ internal object Routing {
         return kind.takeIf { it==if(pkg==DIRECT || pkg==sms) "bank_sms" else "bank_notification" }
     }
 
+    fun approved(ctx:Context,p:Json,event:Json):Boolean {
+        val pkg=event.str("source_package")
+        if(pkg.isBlank() || !Consent.allows(ctx,p,pkg))return false
+        val a=p.optJSONObject("account") ?: return false
+        if(a.str("suffix")!=event.str("suffix"))return false
+        val now=System.currentTimeMillis()/1000
+        val cert=ctx.certificate(pkg)
+        if(!a.has("bank_id") && !event.has("source_title"))return pkg!=DIRECT && eligible(a,pkg,cert,now)
+        val sms=if(pkg==DIRECT)null else Telephony.Sms.getDefaultSmsPackage(ctx)
+        if(a.has("bank_id") && event.str("signing_cert")!=cert)return false
+        return source(p,pkg,event.str("source_title"),cert,sms,now)==event.str("source_kind")
+    }
+
     /** Fetch body lazily only for an exact registered source or an explicit local sample. */
     fun receive(ctx:Context,pkg:String,title:String,posted:Long,body:()->String?) {
         if(title.isEmpty() || title.length>100 || pkg==ctx.packageName) return
@@ -141,11 +167,13 @@ internal object Routing {
         val now=System.currentTimeMillis()/1000
         val text by lazy { body()?.takeIf{it.length<=2000} }
         var selected:Pair<Json,Json>?=null
-        for(p in vault.profiles().filter{it.str("role")=="device"}) {
+        for(p in vault.profiles().filter{Consent.allows(ctx,it,pkg,posted)}) {
             val a=p.getJSONObject("account")
             if(a.has("bank_id") && Discovery.waiting(p.uid)) {
-                if(Discovery.accepts(p.uid,pkg,sms)) Discovery.observe(p,pkg,title,text?:return,posted,cert,sms)
-                continue
+                if(Discovery.accepts(p,pkg,sms,title)) {
+                    Discovery.observe(p,pkg,title,text?:return,posted,cert,sms)
+                    continue
+                }
             }
             val kind=source(p,pkg,title,cert,sms,now) ?: continue
             val zone=ZoneId.of(p.getString("timezone"))
@@ -158,9 +186,9 @@ internal object Routing {
             selected=p to event
         }
         selected?.let { (p,event) ->
-            val accepted=vault.append(p,event)
+            val accepted=Consent.append(ctx,vault,p,event,posted) ?: return
             if(accepted) UploadJob.send(ctx,p.uid)
-            if(!accepted || p.rows("_queue").size+1 in listOf(450,500)) runCatching { alert(ctx) }
+            if(p.rows("_queue").size>=500 || accepted && p.rows("_queue").size+1 in listOf(450,500)) runCatching { alert(ctx) }
         }
     }
 

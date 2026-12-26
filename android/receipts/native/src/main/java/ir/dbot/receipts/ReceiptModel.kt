@@ -20,7 +20,7 @@ internal data class Screen(
     val image:Bitmap?=null,val imageError:Boolean=false,val online:Boolean?=null,val queued:Int=0,
     val nearLimit:Boolean=false,val missed:Int=0,val invalid:Int=0,val lastUpload:Long=0,
     val warning:Boolean=false,val live:Boolean=false,val demo:Boolean=false,val adding:Boolean=false,
-    val blocked:Boolean=false,val archived:List<String> = emptyList(),
+    val paused:Boolean=false,val blocked:Boolean=false,val archived:List<String> = emptyList(),
     val pollAt:Long=0,val pollOk:Boolean=false,val lastSuccess:Long=0,val missedFrom:Long=0,val missedUntil:Long=0,
     val saved:Boolean=false
 ) {
@@ -151,12 +151,14 @@ internal class ReceiptModel(app:Application):AndroidViewModel(app) {
     }
     fun changeSource(sample:Sample?,remove:String="")=write { s ->
         val p=active(s)
-        val body=if(sample!=null) Discovery.approved(p.uid,sample)
-            else json("action" to "remove","source_id" to remove)
+        val body=if(sample!=null) {
+            if(!Consent.allows(ctx,p,sample.pkg))throw Failure(403)
+            Discovery.approved(p.uid,sample)
+        } else json("action" to "remove","source_id" to remove)
         syncSources(vault,p,body)
         s.child
     }
-    fun retry() { RestoreJobs.schedule(ctx);refresh() }
+    fun retry() { val s=state.value;UploadJob.retry(ctx,s.child.ifEmpty{s.id});refresh() }
     private fun write(reset:Boolean=false,block:(Screen)->String) {
         val before=state.value
         if(writing || before.loading || before.demo)return
@@ -206,7 +208,7 @@ internal class ReceiptModel(app:Application):AndroidViewModel(app) {
                 val p=if(id.isEmpty())null else target(rows,id,base.child)
                 val related=rows.filter{it.uid==id || it.str("_parent")==id}
                 val s=base.copy(profiles=profiles,id=id,queued=related.sumOf{it.rows("_queue").size},
-                    blocked=related.any{it.str("_sync")=="access" && it.rows("_queue").isNotEmpty()},
+                    paused=related.any{it.str("_sync")=="paused"},blocked=related.any(::canArchive),
                     archived=data.rows("_held").map { row ->
                         val queue=row.rows("events")
                         row.str("project")+" • "+row.str("host")+" • "+queue.size+" • "+

@@ -85,7 +85,8 @@ internal class Link(value: String) {
 
 internal class Failure(val status: Int, val license: String="",val duplicate: Boolean=false): Exception()
 internal object Panel {
-    fun request(host:String, token:String, method:String, path:String, data:Json?=null, requestId:String="", preview:Boolean=false):Json {
+    fun request(host:String, token:String, method:String, path:String, data:Json?=null, requestId:String="", preview:Boolean=false,
+        beforeSend:((HttpsURLConnection)->Unit)?=null):Json {
         val image=path.endsWith("/image")
         val c=URL(origin(host)+"/api/receipts/v1"+path).openConnection() as HttpsURLConnection
         try {
@@ -106,7 +107,11 @@ internal object Panel {
                 c.setRequestProperty("Content-Type","application/json")
                 c.setFixedLengthStreamingMode(body.size)
                 c.doOutput=true
-                c.outputStream.use { it.write(body) }
+                beforeSend?.invoke(c)
+                c.outputStream.use {
+                    beforeSend?.invoke(c)
+                    it.write(body)
+                }
             }
             if(c.responseCode!=200) throw Failure(c.responseCode,c.getHeaderField("X-Receipt-License").orEmpty(),
                 c.getHeaderField("X-Receipt-Conflict")=="duplicate")
@@ -127,10 +132,11 @@ internal object Panel {
     }
 }
 
-internal fun Json.call(path:String, method:String="GET", body:Json?=null):Json {
+internal fun Json.call(path:String, method:String="GET", body:Json?=null,
+    beforeSend:((HttpsURLConnection)->Unit)?=null):Json {
     val route=if(has("_parent")) {
         require(path in setOf("/bank-sources","/signals"))
         path+"?receiver="+getLong("_receiver")
     } else path
-    return Panel.request(getString("host"),getString("token"),method,route,body)
+    return Panel.request(getString("host"),getString("token"),method,route,body,beforeSend=beforeSend)
 }

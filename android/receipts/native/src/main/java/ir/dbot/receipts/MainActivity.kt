@@ -32,11 +32,11 @@ class MainActivity:ComponentActivity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
-        RestoreJobs.schedule(this)
         setContent { DApp(vm) }
     }
     override fun onResume() {
         super.onResume()
+        RestoreJobs.schedule(this)
         Discovery.visible=true
     }
     override fun onPause() {
@@ -228,6 +228,7 @@ private val navIcons=Page.entries.map { page ->
     var link by remember{mutableStateOf("")}
     Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical=16.dp),verticalArrangement=Arrangement.spacedBy(18.dp)){
         Text(s.t("رسیدها در یک نگاه","Receipts at a glance"),style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
+        if(!s.adding) Welcome(s)
         Block(s.t("اتصال به پنل","Link a panel")){
             Hint(s.t("کد لایسنس را فقط در وب وارد کنید. لینک خصوصی D BOT یا توکن اتصال D Licence را اینجا قرار دهید.",
                 "Activate your licence on the web. Paste the private D BOT link or D Licence pairing token here."))
@@ -236,6 +237,6 @@ private val navIcons=Page.entries.map { page ->
             Action(s.t("اتصال امن","Connect"),link.isNotBlank()&&!s.loading,true){vm.pair(link);link=""}
         }
         if(!s.adding)Action(s.t("مرور با دادهٔ نمونه","Browse sample data"),!s.loading){vm.demo(true)}
-        Hint("D BOT  •  Darvish Style   /   0.3.2   B40")
+        Hint("D BOT  •  Darvish Style   /   0.3.3   B41")
     }
 }
