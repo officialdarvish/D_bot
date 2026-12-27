@@ -28,13 +28,15 @@ private fun localTime(time:Long)=java.text.DateFormat.getDateTimeInstance().form
         Switch(checked,onChange)
     }
 }
-@Composable internal fun Preferences(s:Screen,vm:ReceiptModel,pane:SettingsPane,open:(SettingsPane)->Unit){
+@Composable internal fun Preferences(s:Screen,vm:ReceiptModel,pane:SettingsPane,screenshotsAllowed:Boolean,
+    setScreenshotOptIn:(Boolean)->Unit,open:(SettingsPane)->Unit){
     val context=LocalContext.current
     val build=remember(context) { context.packageManager.getPackageInfo(context.packageName,0) }
     @Suppress("DEPRECATION")
     val code=if(Build.VERSION.SDK_INT>=28)build.longVersionCode else build.versionCode.toLong()
     var quarantine by remember(s.id){mutableStateOf(false)}
     var disconnect by remember{mutableStateOf(false)}
+    var confirmScreenshots by remember{mutableStateOf(false)}
     Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical=12.dp),verticalArrangement=Arrangement.spacedBy(Gap)){
         if(pane==SettingsPane.MAIN){
             Block(s.t("ظاهر و زبان","Appearance")){
@@ -50,6 +52,17 @@ private fun localTime(time:Long)=java.text.DateFormat.getDateTimeInstance().form
                     FilterChip(!s.fa,{vm.language(false)},{Text("English")})
                 }
             }
+            Block(s.t("حریم خصوصی","Privacy")){
+                Toggle(s.t("اجازه گرفتن اسکرین‌شات","Allow screenshots"),screenshotsAllowed){enabled->
+                    if(enabled)confirmScreenshots=true else setScreenshotOptIn(false)
+                }
+                Hint(s.t("فقط برای نشست فعلی. صفحهٔ ورود لینک، منابع بانکی واقعی و جزئیات رسید واقعی همچنان محافظت می‌شوند.",
+                    "Current session only. Pairing, live bank sources and live receipt details remain protected."))
+            }
+            if(confirmScreenshots)Confirm(s,s.t("اجازه گرفتن اسکرین‌شات؟","Allow screenshots?"),
+                s.t("تصویر یا ضبط صفحه ممکن است مبلغ، شناسه و مشخصات اتصال را نشان دهد. قبل از اشتراک بررسی کنید. با خروج از برنامه این اجازه خاموش می‌شود.",
+                    "Screenshots or recordings may show amounts, order IDs and connection information. Review before sharing. This resets when you leave the app."),
+                {confirmScreenshots=false}){setScreenshotOptIn(true)}
             if(s.demo)Action(s.t("خروج از پیش‌نمایش","Exit preview")){vm.demo(false)}
             else Block{
                 MenuRow(s.t("اتصالات","Connections"),s.profile?.host.orEmpty()){open(SettingsPane.CONNECTIONS)}
@@ -210,14 +223,18 @@ internal fun Context.hasListener():Boolean=runCatching {
                         else->PulseTone.NEUTRAL
                     })
                 }
-                if(access==AccessUiState.DENIED_OR_RESTRICTED)Hint(s.t("اندروید ممکن است مجوز را محدود کرده باشد؛ بررسی دستی همچنان در دسترس است.",
-                    "Android may restrict this permission. Manual review remains available."))
+                if(access==AccessUiState.DENIED_OR_RESTRICTED){
+                    Hint(s.t("اندروید ممکن است مجوز را محدود کرده باشد. DApp نمی‌تواند آن را به اجبار فعال کند؛ بررسی دستی همچنان در دسترس است.",
+                        "Android may restrict this permission. DApp cannot force access; manual review remains available."))
+                    TextButton(onClick={appSettings()}){Text(s.t("بررسی تنظیمات برنامه در اندروید","Review Android app settings"))}
+                }
                 if(active) {
                     Action("✓  "+name+" · "+s.t("توقف برای این کارت","Stop for this card")){
                         failed=!Consent.set(ctx,id,type,false);tick++;choice=""
                     }
                     if(!sms) TextButton(onClick={listenerSettings()}){Text(s.t("لغو دسترسی در اندروید","Revoke in Android"))}
-                } else Action(name+" · "+s.t("خاموش","Off")) {choice=type.name;failed=false}
+                } else Action(if(granted)s.t("فعال‌سازی برای این کارت","Enable for this card")+" · "+name
+                    else s.t("تنظیم مجوز","Set permission")+" · "+name) {choice=type.name;failed=false}
             }
             Channel.entries.find{it.name==choice}?.let { type ->
                 val sms=type==Channel.SMS

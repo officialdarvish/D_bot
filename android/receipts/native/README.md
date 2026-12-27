@@ -1,4 +1,4 @@
-# DApp 0.3.4 • APK versionCode 32
+# DApp 0.3.5 • APK versionCode 33
 
 © 2026 Darvish Bot Owner / Darvish Style • D BOT. The repository LICENSE and DESIGN_COPYRIGHT.md apply. Gradle Wrapper and AndroidX retain their respective licences.
 
@@ -20,7 +20,7 @@ Sign on the trusted owner host only. Supply DBOT_RELEASE_KEYSTORE, DBOT_RELEASE_
 bash sign-release.sh "$PWD/DApp-B41.apk"
 ```
 
-Pulse Cyan is an APK-only presentation update; D BOT server Build 41 and the D Licence integration remain unchanged. The unsigned file cannot be installed. The user distribution consists of one signed APK. The application ID is ir.dbot.receipts, versionCode 32, minimum API 26, target 35. Compose brings AndroidX graphics path native code, packaged for ARM64, ARMv7, x86 and x86_64. The older zero-native-library guard is intentionally confined to the previous implementation.
+Pulse Cyan is an APK-only presentation update; D BOT server Build 41 and the D Licence integration remain unchanged. The unsigned file cannot be installed. The user distribution consists of one signed APK. The application ID is ir.dbot.receipts, versionCode 33, minimum API 26, target 35. Compose brings AndroidX graphics path native code, packaged for ARM64, ARMv7, x86 and x86_64. The older zero-native-library guard is intentionally confined to the previous implementation.
 
 ## Migration and parity map
 
@@ -63,7 +63,7 @@ Use `adb shell uiautomator dump /data/local/tmp/ui.xml` and `adb exec-out cat /d
 
 ## D BOT Build 41 compatibility
 
-The native project keeps application ID ir.dbot.receipts, version 0.3.4 and the existing Keystore aliases. This source uses versionCode 32. Verify the owner certificate and installed version code before an in-place upgrade. An unsigned build is for inspection only.
+The native project keeps application ID ir.dbot.receipts, version 0.3.5 and the existing Keystore aliases. This source uses versionCode 33. Verify the owner certificate and installed version code before an in-place upgrade. An unsigned build is for inspection only.
 
 - Pairing uses the existing signed POST /pair. The encrypted vault retains a random request ID and a digest of the submitted link. The initial request sets X-DBot-Pair-Check and X-DBot-Pair-Request. Older servers may issue the credential immediately. Updated D BOT checks the local profile constraints before final issuance. If the reply is lost, submit the same link on the same device within two minutes and before link expiry. Every attempt requires a fresh proof. Do not log request headers, links or credentials.
 - Retry the existing profile after restoring access. When the original credential cannot be recovered, an explicit archive action preserves pending events locally without the token. Reconcile archived events manually. Never move a queue to a different profile by matching the card suffix.
@@ -79,3 +79,8 @@ The native project keeps application ID ir.dbot.receipts, version 0.3.4 and the 
 - Validate a denied grant, local stop, OS revocation, expired source, offline restart, two profiles, duplicate SMS/notification, access loss, replay and reconnect on disposable devices. Use Suggest mode on one dedicated card with independent statement reconciliation before considering automation. Do not copy production data into tests.
 
 The [Google Play SMS policy](https://support.google.com/googleplay/android-developer/answer/10208820) requires eligible use and review. No SMS exception or Play approval is presumed. Consult [Play Protect developer guidance](https://developers.google.com/android/play-protect/warning-dev-guidance) for an incorrect block. This build retains target 35 with the existing SDK. An updated Play submission also needs a supported API 36 toolchain and Android 16 checks.
+
+
+## Screenshot privacy
+
+Screenshots and recording are protected by default. From Settings → Privacy, explicitly enable Allow screenshots for the current foreground session. This opt-in expires when the app is backgrounded or recreated. Live receipt details/images, live bank-source setup/samples, and pairing remain protected. The synthetic Preview may be captured. Recents screenshots are disabled on Android 13 and above. This setting does not grant Android SMS or notification access; the user's OS permission controls and restricted-settings policy remain authoritative.

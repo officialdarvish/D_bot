@@ -1,6 +1,7 @@
 package ir.dbot.receipts
 
 import android.os.Bundle
+import android.os.Build
 import android.view.WindowManager
 import androidx.activity.*
 import androidx.activity.compose.*
@@ -28,18 +29,33 @@ import kotlinx.coroutines.delay
 
 class MainActivity:ComponentActivity() {
     private val vm:ReceiptModel by viewModels()
+    // Never persist this opt-in: process restart, rotation, backgrounding and app switching reset it.
+    private var screenshotsAllowed by mutableStateOf(false)
+    private var inForeground=false
+    private fun setScreenshotOptIn(enabled:Boolean){
+        screenshotsAllowed=enabled && inForeground
+        if(!screenshotsAllowed)applyWindowProtection(true)
+    }
+    private fun applyWindowProtection(secure:Boolean){
+        if(secure || !inForeground || !screenshotsAllowed)window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    }
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        if(Build.VERSION.SDK_INT>=33)setRecentsScreenshotEnabled(false)
         enableEdgeToEdge()
-        setContent { DApp(vm) }
+        setContent { DApp(vm,screenshotsAllowed,::setScreenshotOptIn,::applyWindowProtection) }
     }
     override fun onResume() {
         super.onResume()
+        inForeground=true
         RestoreJobs.schedule(this)
         Discovery.visible=true
     }
     override fun onPause() {
+        inForeground=false
+        setScreenshotOptIn(false)
         Discovery.visible=false
         Discovery.cancel()
         super.onPause()
@@ -127,11 +143,14 @@ private val navIcons=Page.entries.map { page ->
 
 internal enum class SettingsPane { MAIN, CONNECTIONS, PERMISSIONS }
 
-@Composable internal fun DApp(vm:ReceiptModel) {
+@Composable internal fun DApp(vm:ReceiptModel,screenshotsAllowed:Boolean,
+    setScreenshotOptIn:(Boolean)->Unit,applyWindowProtection:(Boolean)->Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
     val systemDark=isSystemInDarkTheme()
     val s=state.copy(dark=when(state.themeMode){"system"->systemDark;"light"->false;else->true})
     val scheme=pulseScheme(s.dark)
+    val secureWindow=shouldSecureWindow(s,screenshotsAllowed)
+    SideEffect { applyWindowProtection(secureWindow) }
     val owner=LocalLifecycleOwner.current
     var pane by remember(s.id){mutableStateOf(SettingsPane.MAIN)}
     var showMenu by remember{mutableStateOf(false)}
@@ -218,6 +237,10 @@ internal enum class SettingsPane { MAIN, CONNECTIONS, PERMISSIONS }
                         }
                         HorizontalDivider(color=scheme.outlineVariant)
                     }
+                    if(screenshotsAllowed)Hint(if(secureWindow)
+                        s.t("این صفحهٔ حساس همچنان محافظت می‌شود.","This sensitive screen remains protected.")
+                        else s.t("تصویربرداری در این نشست فعال است؛ پیش از اشتراک‌گذاری بررسی کنید.",
+                            "Screenshots enabled for this session; review before sharing."))
                     if(s.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                     if(s.error!=0 || s.saved) Surface(onClick=vm::clearError,shape=RoundedCornerShape(8.dp),
                         color=if(s.error!=0) scheme.errorContainer else scheme.primaryContainer){
@@ -228,7 +251,7 @@ internal enum class SettingsPane { MAIN, CONNECTIONS, PERMISSIONS }
                         when {
                             !paired -> Pairing(s,vm)
                             s.detail.isNotEmpty() -> Detail(s,vm)
-                            s.page==Page.SETTINGS -> Preferences(s,vm,pane){settings(it)}
+                            s.page==Page.SETTINGS -> Preferences(s,vm,pane,screenshotsAllowed,setScreenshotOptIn){settings(it)}
                             s.page==Page.BANK -> Banks(s,vm)
                             else -> Orders(s,vm)
                         }
@@ -251,6 +274,6 @@ internal enum class SettingsPane { MAIN, CONNECTIONS, PERMISSIONS }
             Action(s.t("اتصال امن","Connect"),link.isNotBlank()&&!s.loading,true){vm.pair(link);link=""}
         }
         if(!s.adding)Action(s.t("مرور با دادهٔ نمونه","Browse sample data"),!s.loading){vm.demo(true)}
-        Hint("D BOT  •  Darvish Style   /   0.3.4 · APK 32")
+        Hint("D BOT  •  Darvish Style   /   0.3.5 · APK 33")
     }
 }
