@@ -1,6 +1,9 @@
 package ir.dbot.receipts
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -22,26 +25,26 @@ internal val Shape = RoundedCornerShape(12.dp)
 internal val PulseTypography = Typography(
     headlineLarge = TextStyle(fontWeight=FontWeight.Bold,fontSize=28.sp,lineHeight=34.sp),
     headlineMedium = TextStyle(fontWeight=FontWeight.Bold,fontSize=25.sp,lineHeight=30.sp),
-    headlineSmall = TextStyle(fontWeight=FontWeight.Bold,fontSize=20.sp,lineHeight=25.sp),
-    titleLarge = TextStyle(fontWeight=FontWeight.SemiBold,fontSize=17.sp,lineHeight=22.sp),
+    headlineSmall = TextStyle(fontWeight=FontWeight.Bold,fontSize=22.sp,lineHeight=25.sp),
+    titleLarge = TextStyle(fontWeight=FontWeight.SemiBold,fontSize=18.sp,lineHeight=22.sp),
     titleMedium = TextStyle(fontWeight=FontWeight.SemiBold,fontSize=15.sp,lineHeight=20.sp),
     titleSmall = TextStyle(fontWeight=FontWeight.SemiBold,fontSize=14.sp,lineHeight=18.sp),
     bodyLarge = TextStyle(fontSize=15.sp,lineHeight=21.sp),
-    bodyMedium = TextStyle(fontSize=13.sp,lineHeight=18.sp),
-    bodySmall = TextStyle(fontSize=12.sp,lineHeight=17.sp),
+    bodyMedium = TextStyle(fontSize=14.sp,lineHeight=18.sp),
+    bodySmall = TextStyle(fontSize=13.sp,lineHeight=17.sp),
     labelLarge = TextStyle(fontWeight=FontWeight.SemiBold,fontSize=13.sp,lineHeight=17.sp),
     labelMedium = TextStyle(fontWeight=FontWeight.Medium,fontSize=12.sp,lineHeight=16.sp),
-    labelSmall = TextStyle(fontWeight=FontWeight.Medium,fontSize=11.sp,lineHeight=15.sp)
+    labelSmall = TextStyle(fontWeight=FontWeight.Medium,fontSize=13.sp,lineHeight=16.sp)
 )
 
 internal fun pulseScheme(dark:Boolean):ColorScheme = if(dark) darkColorScheme(
-    primary=Color(0xFF39D9EB),onPrimary=Color(0xFF003842),
+    primary=Color(0xFF27E9F6),onPrimary=Color(0xFF003842),
     primaryContainer=Color(0xFF153D4C),onPrimaryContainer=Color(0xFFA4F4FA),
-    background=Color(0xFF0B151D),onBackground=Color(0xFFEAF2F5),
-    surface=Color(0xFF11212C),onSurface=Color(0xFFEAF2F5),
-    surfaceContainer=Color(0xFF10202A),surfaceContainerHigh=Color(0xFF1B2C37),
-    secondaryContainer=Color(0xFF183D4B),onSecondaryContainer=Color(0xFFA5F4F9),
-    onSurfaceVariant=Color(0xFFADC2CD),outline=Color(0xFF567481),outlineVariant=Color(0xFF324B58),
+    background=Color(0xFF09141C),onBackground=Color(0xFFF6F8FF),
+    surface=Color(0xFF0D1A24),onSurface=Color(0xFFF6F8FF),
+    surfaceContainer=Color(0xFF0C1821),surfaceContainerHigh=Color(0xFF1B2C37),
+    secondaryContainer=Color(0xFF183D4B),onSecondaryContainer=Color(0xFF30F3FF),
+    onSurfaceVariant=Color(0xFFD2DBE6),outline=Color(0xFF567481),outlineVariant=Color(0xFF344D5C),
     error=Color(0xFFFFB4AB),errorContainer=Color(0xFF492728),onErrorContainer=Color(0xFFFFDAD6)
 ) else lightColorScheme(
     primary=Color(0xFF006B7A),onPrimary=Color.White,
@@ -56,17 +59,16 @@ internal fun pulseScheme(dark:Boolean):ColorScheme = if(dark) darkColorScheme(
 
 internal fun Screen.accessLabel(access:AccessUiState)=when(access){
     AccessUiState.NOT_REQUIRED->t("نیاز نیست","Not required")
-    AccessUiState.GRANTED->t("فعال","Enabled")
-    AccessUiState.OFF->t("مجوز داده شد · خاموش","Granted · off")
+    AccessUiState.GRANTED->t("مجاز","Granted")
     AccessUiState.NOT_GRANTED->t("مجوز داده نشده","Not granted")
     AccessUiState.DENIED->t("مجوز رد شد","Denied")
-    AccessUiState.DENIED_OR_RESTRICTED->t("رد یا محدود شده","Denied or restricted")
+    AccessUiState.RESTRICTED->t("محدودیت سیستم","Restricted by system")
 }
 
 @Composable internal fun pulseColor(s:Screen,tone:PulseTone):Color=when(tone){
     PulseTone.INFO->MaterialTheme.colorScheme.primary
-    PulseTone.GOOD->if(s.dark)Color(0xFF6EE7AF) else Color(0xFF006A3B)
-    PulseTone.WAITING->if(s.dark)Color(0xFFF6D178) else Color(0xFF795000)
+    PulseTone.GOOD->if(s.dark)Color(0xFF55F19A) else Color(0xFF006A3B)
+    PulseTone.WAITING->if(s.dark)Color(0xFFFFD680) else Color(0xFF795000)
     PulseTone.REVIEW->if(s.dark)Color(0xFFCFB4FF) else Color(0xFF63529B)
     PulseTone.ERROR->MaterialTheme.colorScheme.error
     PulseTone.NEUTRAL->MaterialTheme.colorScheme.onSurfaceVariant
@@ -76,13 +78,13 @@ internal fun Screen.accessLabel(access:AccessUiState)=when(access){
     val color=pulseColor(s,tone)
     Surface(modifier,color=color.copy(alpha=if(s.dark).13f else .09f),
         border=BorderStroke(.7.dp,color.copy(alpha=.30f)),shape=RoundedCornerShape(7.dp)){
-        Text(label,Modifier.padding(horizontal=7.dp,vertical=4.dp),color=color,
-            style=MaterialTheme.typography.labelSmall,maxLines=2,overflow=TextOverflow.Ellipsis)
+        Text(label,Modifier.padding(horizontal=8.dp,vertical=6.dp),color=color,
+            style=MaterialTheme.typography.labelSmall,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
     }
 }
 
 @Composable internal fun PulseDot(s:Screen,tone:PulseTone){
-    Box(Modifier.size(8.dp).background(pulseColor(s,tone),CircleShape))
+    Box(Modifier.size(11.dp).background(pulseColor(s,tone),CircleShape))
 }
 
 @Composable internal fun Block(title:String="",content:@Composable ColumnScope.()->Unit) {
@@ -99,11 +101,11 @@ internal fun Screen.accessLabel(access:AccessUiState)=when(access){
     Text(text,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
-@Composable internal fun Action(label:String,enabled:Boolean=true,primary:Boolean=false,
-    modifier:Modifier=Modifier.fillMaxWidth(),onClick:()->Unit) {
-    val mod=modifier.heightIn(min=48.dp)
+@Composable internal fun Action(label:String,enabled:Boolean=true,primary:Boolean=false,onClick:()->Unit) {
+    val mod=Modifier.fillMaxWidth().heightIn(min=48.dp)
     val pad=PaddingValues(horizontal=12.dp,vertical=8.dp)
-    if(primary) Button(onClick,mod,enabled=enabled,shape=RoundedCornerShape(9.dp),contentPadding=pad){Text(label)}
+    if(primary) OutlinedButton(onClick,mod,enabled=enabled,shape=RoundedCornerShape(9.dp),
+        border=BorderStroke(1.dp,MaterialTheme.colorScheme.primary),contentPadding=pad){Text(label)}
     else OutlinedButton(onClick,mod,enabled=enabled,shape=RoundedCornerShape(9.dp),contentPadding=pad){Text(label)}
 }
 
@@ -120,20 +122,62 @@ internal fun Screen.accessLabel(access:AccessUiState)=when(access){
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
         horizontalArrangement=Arrangement.SpaceBetween){
         Text(title,Modifier.weight(1f),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.SemiBold)
-        TextButton(onClick=onClick){Text(link)}
+        TextButton(onClick=onClick){Text(link);Glyph(Mark.NEXT,15)}
     }
 }
 
-@Composable internal fun MenuRow(label:String,subtitle:String="",enabled:Boolean=true,onClick:()->Unit) {
-    Surface(onClick=onClick,enabled=enabled,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp),
+@Composable internal fun MenuRow(label:String,subtitle:String="",enabled:Boolean=true,mark:Mark?=null,onClick:()->Unit) {
+    Surface(onClick=onClick,enabled=enabled,modifier=Modifier.fillMaxWidth().heightIn(min=60.dp),
         color=Color.Transparent,shape=RoundedCornerShape(8.dp)){
         Row(Modifier.padding(vertical=8.dp,horizontal=4.dp),verticalAlignment=Alignment.CenterVertically,
             horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+            if(mark!=null)Glyph(mark,23)
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)){
                 Text(label,style=MaterialTheme.typography.titleSmall)
                 if(subtitle.isNotBlank())Hint(subtitle)
             }
-            Text("›",color=MaterialTheme.colorScheme.primary,style=MaterialTheme.typography.titleMedium)
+            Glyph(Mark.NEXT,17)
         }
+    }
+}
+
+@Composable internal fun compact()=LocalDensity.current.fontScale>1.16f ||
+    androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp<368
+
+@Composable internal fun PanelBox(modifier:Modifier=Modifier,content:@Composable ColumnScope.()->Unit) {
+    val c=MaterialTheme.colorScheme
+    Surface(modifier.fillMaxWidth(),color=Color.Transparent,shape=Shape,border=BorderStroke(1.dp,c.outlineVariant)){
+        Column(Modifier.background(Brush.linearGradient(listOf(c.surface,c.background))).padding(horizontal=12.dp),content=content)
+    }
+}
+
+@Composable internal fun StrokeButton(label:String,mark:Mark,modifier:Modifier=Modifier.fillMaxWidth(),
+    color:Color=MaterialTheme.colorScheme.primary,filled:Boolean=false,enabled:Boolean=true,action:()->Unit){
+    val ink=if(enabled)color else color.copy(alpha=.65f)
+    Box(modifier.heightIn(min=48.dp).clickable(enabled=enabled,onClick=action),contentAlignment=Alignment.Center){
+        Row(Modifier.fillMaxWidth().padding(vertical=4.dp).heightIn(min=if(filled)48.dp else 40.dp)
+            .background(ink.copy(alpha=if(filled).14f else .045f),RoundedCornerShape(10.dp))
+            .border(1.dp,ink,RoundedCornerShape(10.dp)).padding(horizontal=6.dp,vertical=5.dp),
+            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp,Alignment.CenterHorizontally)){
+            Glyph(mark,20,ink)
+            Text(label,style=MaterialTheme.typography.titleSmall,color=if(filled)MaterialTheme.colorScheme.onSurface else ink)
+        }
+    }
+}
+
+@Composable internal fun TitleBlock(title:String,subtitle:String,end:String=""){
+    Column(Modifier.padding(horizontal=5.dp,vertical=5.dp)){
+        Row(verticalAlignment=Alignment.CenterVertically){
+            Text(title,Modifier.weight(1f),style=MaterialTheme.typography.headlineMedium)
+            if(end.isNotEmpty())Text(end,style=MaterialTheme.typography.bodyMedium)
+        }
+        Text(subtitle,style=MaterialTheme.typography.bodyMedium)
+    }
+}
+@Composable internal fun Banner(label:String,mark:Mark=Mark.INFO,color:Color=MaterialTheme.colorScheme.primary) {
+    Row(Modifier.fillMaxWidth().background(color.copy(alpha=.09f),Shape).border(1.dp,color.copy(alpha=.8f),Shape)
+        .padding(11.dp),horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.CenterVertically){
+        Glyph(mark,22,color)
+        Text(label,Modifier.weight(1f),style=MaterialTheme.typography.bodyLarge)
     }
 }

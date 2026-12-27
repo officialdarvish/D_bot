@@ -6,12 +6,12 @@ import org.junit.Test
 
 class PulsePresentationTest {
     @Test fun noAccessIsNeverEnabled() {
-        assertEquals(AccessUiState.NOT_REQUIRED,accessUiState(false,false,false,true,false))
-        assertEquals(AccessUiState.NOT_GRANTED,accessUiState(true,false,false,false,false))
-        assertEquals(AccessUiState.DENIED,accessUiState(true,false,true,true,true))
-        assertEquals(AccessUiState.DENIED_OR_RESTRICTED,accessUiState(true,false,true,true,false))
-        assertEquals(AccessUiState.OFF,accessUiState(true,true,false,true,false))
-        assertEquals(AccessUiState.GRANTED,accessUiState(true,true,true,true,false))
+        assertEquals(AccessUiState.NOT_REQUIRED,accessUiState(false,false,true,true))
+        assertEquals(AccessUiState.NOT_GRANTED,accessUiState(true,false,false,false))
+        assertEquals(AccessUiState.DENIED,accessUiState(true,false,false,true))
+        assertEquals(AccessUiState.RESTRICTED,accessUiState(true,false,true,true))
+        assertEquals(AccessUiState.RESTRICTED,accessUiState(true,false,true,false))
+        assertEquals(AccessUiState.GRANTED,accessUiState(true,true,false,true))
     }
 
     @Test fun unknownAmountsDoNotBecomeCountsOrTotals() {

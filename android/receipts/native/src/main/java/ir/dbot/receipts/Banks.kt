@@ -5,6 +5,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.scale
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -14,19 +17,18 @@ import java.time.ZoneId
 
 @Composable internal fun Banks(s:Screen,vm:ReceiptModel){
     Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical=12.dp),verticalArrangement=Arrangement.spacedBy(Gap)){
-        Text(s.t("منابع بانکی","Bank sources"),style=MaterialTheme.typography.headlineSmall)
+        Banner(s.t("یک منبع تأییدشده کافی است.","One verified source is sufficient."))
         if(s.receiver) {
-            QueueStatus(s,vm)
             Permissions(s,true)
-            Sources(s,vm)
+            if(s.payload.length()>0) Sources(s,vm)
+            QueueStatus(s,vm)
         } else {
-            if(!s.demo)Hint(s.t("فعال‌سازی خودکار فقط در وب با کارت اختصاصی، سقف و پذیرش ریسک جعل پیامک. یک منبع تأییدشده کافی است.",
-                "Enable automation only on the web with a dedicated card, cap and acceptance of SMS spoofing risk. One approved source is sufficient."))
+            for(owner in s.profiles.filter{it.parent.isEmpty()}) key(owner.id){SourceGroup(s,owner,vm)}
+            if(!s.demo)Hint(s.t("فعال‌سازی خودکار فقط در وب با کارت اختصاصی، سقف و پذیرش ریسک جعل پیامک.",
+                "Enable automation only on the web with a dedicated card, cap and acceptance of SMS spoofing risk."))
             val cards=s.payload.rows("items")
-            for(p in s.profiles.filter{it.device && it.host==s.profile?.host && it.project==s.profile?.project && it.parent.isEmpty()})
-                Action(s.t("گیرندهٔ کارت ","Receiver ")+p.suffix){vm.select(p.id)}
-            if(cards.isEmpty() && !s.loading)Hint(s.t("کارتی پیدا نشد. روش‌های پرداخت پنل را بررسی کنید.","No cards. Check payment methods on the panel."))
-            for(card in cards) key(card.str("card_id"),card.str("suffix")) { Account(s,vm,card) }
+            if(cards.isEmpty() && !s.loading && !s.demo)Hint(s.t("کارتی پیدا نشد. روش‌های پرداخت پنل را بررسی کنید.","No cards. Check payment methods on the panel."))
+            if(!s.demo)for(card in cards) key(card.str("card_id"),card.str("suffix")) { Account(s,vm,card) }
         }
     }
 }
@@ -189,4 +191,67 @@ import java.time.ZoneId
                 {confirm=null}){vm.changeSource(chosen)}
         }
     }
+}
+
+/** A summary never grants Android access or consents for another profile. */
+@Composable private fun SourceGroup(s:Screen,owner:Profile,vm:ReceiptModel){
+    val ctx=LocalContext.current
+    val scheme=MaterialTheme.colorScheme
+    val name=if(owner.project=="dbot")"D BOT" else "D Licence"
+    val rows=s.profiles.filter{it.belongsTo(owner)}
+        .flatMap{p->p.sources.map{p to it}}
+    val narrow=compact()
+    var tick by remember{mutableIntStateOf(0)}
+    LifecycleResumeEffect(owner.id){tick++;onPauseOrDispose{}}
+    var explain by remember{mutableStateOf(false)}
+    fun open(p:Profile?=null){
+        when{
+            s.demo->explain=true
+            owner.id!=s.id->vm.select(owner.id)
+            p!=null->vm.page(Page.BANK,child=p.id)
+            else->vm.add(true)
+        }
+    }
+    Row(Modifier.heightIn(min=40.dp),horizontalArrangement=Arrangement.spacedBy(9.dp),verticalAlignment=Alignment.CenterVertically){
+        Glyph(Mark.USER,25,scheme.primary)
+        Text(s.t("پروفایل: ","Profile: ")+name,Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
+        Text(s.num(rows.size)+s.t(" منبع",if(rows.size==1)" source" else " sources"),style=MaterialTheme.typography.bodyMedium)
+    }
+    if(rows.isNotEmpty())PanelBox{
+        for((index,pair) in rows.withIndex()){
+            val (p,type)=pair
+            val sms=type==Channel.SMS
+            val access=remember(tick,type){if(sms)ctx.hasSms() else ctx.hasListener()}
+            val enabled=if(s.demo)sms && p.parent.isNotEmpty() else remember(p.id,type,tick){Consent.active(ctx,p.id,type)}
+            val missing=if(s.demo)!sms else !access
+            val state=when{
+                missing->s.t("نیاز به مجوز","Needs access")
+                enabled->s.t("فعال","Enabled")
+                else->s.t("خاموش","Disabled")
+            }
+            val tone=when{missing->PulseTone.WAITING;enabled->PulseTone.GOOD;else->PulseTone.REVIEW}
+            if(index>0)HorizontalDivider(color=scheme.outlineVariant)
+            Column(Modifier.fillMaxWidth().clickable(enabled=!s.loading){open(p)}.padding(vertical=9.dp)){
+                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    Glyph(Mark.BANK,29)
+                    Column(Modifier.weight(1f)){
+                        Text(name+" – "+if(sms)s.t("پیامک","SMS") else s.t("اعلان بانکی","Bank alert"),style=MaterialTheme.typography.titleSmall)
+                        Text("•••• "+s.num(p.suffix),style=MaterialTheme.typography.bodyMedium)
+                        val at=if(p.at>0 && p.ok) java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(p.at)) else "—"
+                        Hint(s.t("همگام‌سازی: ","Sync: ")+s.num(at))
+                        if(narrow)PulseTag(s,state,tone)
+                    }
+                    if(!narrow)PulseTag(s,state,tone)
+                    Switch(checked=enabled,onCheckedChange=null,modifier=Modifier.scale(.83f))
+                }
+                if(!enabled)Hint(if(missing)s.t("مجوز را در تنظیمات اندروید بررسی کنید.","Review the permission in Android settings.")
+                    else s.t("برای دریافت، منبع این کارت را فعال کنید.","Enable this card source to receive signals."))
+            }
+        }
+    }
+    StrokeButton(if(owner.id==s.id || s.demo)s.t("اتصال منبع","Connect source") else s.t("باز کردن پروفایل","Open profile"),
+        if(owner.id==s.id || s.demo)Mark.PLUS else Mark.NEXT,enabled=!s.loading){open()}
+    if(explain)AlertDialog(onDismissRequest={explain=false},title={Text(s.t("نمایش آزمایشی","Preview"))},
+        text={Text(s.t("در اتصال واقعی، منبع هر کارت را جداگانه مدیریت کنید.","Pair a profile to manage sources for each card."))},
+        confirmButton={TextButton(onClick={explain=false}){Text(s.t("بستن","Close"))}})
 }

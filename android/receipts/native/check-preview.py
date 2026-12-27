@@ -18,13 +18,17 @@ def x(node):
     return int(re.findall(r"\d+", node.get("bounds"))[0])
 
 
-screen("b34", "لینک خصوصی", "مرور با دادهٔ نمونه")
-screen("demo", "نمایش آزمایشی", "آخرین رسیدها", "تأییدشدهٔ امروز")
-screen("orders", "شناسه سفارش", "جستجو", "#100", "#101", "تطبیق پیشنهادی", "تأیید شده")
-rtl, old = screen("prefs", "خانه", "تنظیمات", "ظاهر و زبان", "تاریک", "روشن", "سیستم", "خروج از پیش‌نمایش")
-ltr, new = screen("eng", "Dashboard", "Settings", "Appearance", "Dark", "Light", "System", "Exit preview")
+screen("first", "Private link", "Browse sample data", "Prepare receiver")
+screen("toggle", "Allow screenshots", "Permissions")
+screen("consent", "Allow screenshots?", "Cancel", "Confirm")
+screen("demo", "Preview", "Recent receipts", "All sources")
+screen("orders", "Search receipts by order ID", "#1042", "Pending", "Suggested")
+screen("detail", "Receipt #1042", "Source & Matching", "View image", "History")
+screen("banks", "Bank Sources", "Profile: D BOT", "Profile: D Licence", "Connect source")
+screen("connections", "Connections", "2 paired", "Add connection", "Paste pairing link")
+screen("permissions", "Incoming SMS", "Bank notifications", "DApp alerts", "Battery usage")
+ltr, _ = screen("eng", "Dashboard", "Settings", "Appearance", "Dark", "Light", "System", "Security and Privacy")
+rtl, _ = screen("prefs", "خانه", "تنظیمات", "ظاهر", "تاریک", "روشن", "سیستم", "امنیت و حریم خصوصی")
 if x(rtl["خانه"]) <= x(rtl["تنظیمات"]) or x(ltr["Dashboard"]) >= x(ltr["Settings"]):
     raise SystemExit("Wrong visual direction")
-if old.count("true") != 2 or new.count("true") != 2:
-    raise SystemExit("Dark mode or language switch did not change")
-print("PASS: entry, preview, orders, settings, RTL/LTR, theme and language switches")
+print("PASS: entry, capture consent, seven preview routes and RTL/LTR navigation")

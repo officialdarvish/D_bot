@@ -3,12 +3,8 @@ package ir.dbot.receipts
 import android.app.NotificationManager
 import android.content.*
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
-import android.os.PowerManager
 import android.provider.Settings
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -17,8 +13,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.LifecycleResumeEffect
-import kotlinx.coroutines.delay
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.geometry.*
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.SolidColor
 
 private fun localTime(time:Long)=java.text.DateFormat.getDateTimeInstance().format(java.util.Date(time))
 
@@ -39,83 +42,74 @@ private fun localTime(time:Long)=java.text.DateFormat.getDateTimeInstance().form
     var confirmScreenshots by remember{mutableStateOf(false)}
     Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical=12.dp),verticalArrangement=Arrangement.spacedBy(Gap)){
         if(pane==SettingsPane.MAIN){
-            Block(s.t("ظاهر و زبان","Appearance")){
-                Text(s.t("تم","Theme"),style=MaterialTheme.typography.titleSmall)
-                Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(5.dp)){
-                    for((mode,label) in listOf("system" to s.t("سیستم","System"),"dark" to s.t("تاریک","Dark"),"light" to s.t("روشن","Light"))){
-                        FilterChip(s.themeMode==mode,{vm.theme(mode)},{Text(label)})
-                    }
-                }
-                Text(s.t("زبان","Language"),style=MaterialTheme.typography.titleSmall)
-                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                    FilterChip(s.fa,{vm.language(true)},{Text("فارسی")})
-                    FilterChip(!s.fa,{vm.language(false)},{Text("English")})
-                }
+            TitleBlock(s.t("تنظیمات","Settings"),s.t("رفتار و ظاهر برنامه را انتخاب کنید","Customize DApp behavior and preferences"))
+            PanelBox {
+                Choices(Mark.COLOR,s.t("ظاهر","Appearance"),s.t("سیستم، تاریک یا روشن","System, Dark or Light"),
+                    listOf("system" to s.t("سیستم","System"),"dark" to s.t("تاریک","Dark"),"light" to s.t("روشن","Light")),s.themeMode,vm::theme)
+                HorizontalDivider()
+                Choices(Mark.WORLD,s.t("زبان","Language"),s.t("زبان برنامه","App language"),
+                    listOf("en" to "English","fa" to s.t("فارسی","Persian")),if(s.fa)"fa" else "en"){vm.language(it=="fa")}
             }
-            Block(s.t("حریم خصوصی","Privacy")){
+            PanelBox{
+                MenuRow(s.t("بررسی اتصال","Connection checks"),s.t("آخرین موفقیت · ","Last success · ")+s.elapsed(s.lastSuccess),mark=Mark.BEAT){open(SettingsPane.CONNECTIONS)}
+                HorizontalDivider()
+                MenuRow(s.t("صف ارسال","Queue"),s.num(s.queued)+s.t(" مورد در صف"," pending"),mark=Mark.STACK){open(SettingsPane.SYNC)}
+            }
+            PanelBox{
+                MenuRow(s.t("اعلان‌ها","Notifications"),s.t("مدیریت دسترسی‌ها و اعلان‌ها","Manage alerts and delivery"),mark=Mark.BELL){open(SettingsPane.PERMISSIONS)}
+                HorizontalDivider()
+                MenuRow(s.t("امنیت و حریم خصوصی","Security and Privacy"),s.t("اسکرین‌شات و دسترسی‌ها","Screenshots, data and permissions"),mark=Mark.SHIELD){open(SettingsPane.PRIVACY)}
+                HorizontalDivider()
+                MenuRow(s.t("راهنما","Help"),s.t("پرسش‌های متداول","FAQs and support"),mark=Mark.HELP){open(SettingsPane.HELP)}
+                HorizontalDivider()
+                MenuRow(s.t("دربارهٔ برنامه","About DApp"),s.t("نسخهٔ ","Version ")+build.versionName,mark=Mark.INFO){open(SettingsPane.ABOUT)}
+            }
+            if(s.demo)Action(s.t("خروج از پیش‌نمایش","Exit preview")){vm.demo(false)}
+        }
+        if(pane==SettingsPane.PRIVACY){
+            TitleBlock(s.t("حریم خصوصی","Privacy"),s.t("کنترل نمایش اطلاعات","Control what can be captured"))
+            Block {
                 Toggle(s.t("اجازه گرفتن اسکرین‌شات","Allow screenshots"),screenshotsAllowed){enabled->
                     if(enabled)confirmScreenshots=true else setScreenshotOptIn(false)
                 }
-                Hint(s.t("فقط برای نشست فعلی. صفحهٔ ورود لینک، منابع بانکی واقعی و جزئیات رسید واقعی همچنان محافظت می‌شوند.",
-                    "Current session only. Pairing, live bank sources and live receipt details remain protected."))
+                Hint(s.t("انتخاب شما برای همهٔ صفحه‌ها، تصاویر رسید و پنجره‌ها تا زمان خاموش کردن باقی می‌ماند. لینک اتصال مخفی می‌ماند.",
+                    "Applies to all screens, receipt photos and dialogs until switched off. Pairing credentials stay masked."))
+                MenuRow(s.t("دسترسی‌ها","Permissions"),mark=Mark.PHONE){open(SettingsPane.PERMISSIONS)}
             }
             if(confirmScreenshots)Confirm(s,s.t("اجازه گرفتن اسکرین‌شات؟","Allow screenshots?"),
-                s.t("تصویر یا ضبط صفحه ممکن است مبلغ، شناسه و مشخصات اتصال را نشان دهد. قبل از اشتراک بررسی کنید. با خروج از برنامه این اجازه خاموش می‌شود.",
-                    "Screenshots or recordings may show amounts, order IDs and connection information. Review before sharing. This resets when you leave the app."),
+                s.t("تصویر و ضبط صفحه و پیش‌نمایش برنامه‌های اخیر ممکن است جزئیات بانکی و تصویر رسید را نشان دهند. این انتخاب پس از بستن برنامه باقی می‌ماند. فقط در محیط مطمئن فعال کنید.",
+                    "Screenshots, recordings and recent-app previews may show bank details and receipt photos. This choice persists after closing DApp. Enable only in a trusted environment."),
                 {confirmScreenshots=false}){setScreenshotOptIn(true)}
-            if(s.demo)Action(s.t("خروج از پیش‌نمایش","Exit preview")){vm.demo(false)}
-            else Block{
-                MenuRow(s.t("اتصالات","Connections"),s.profile?.host.orEmpty()){open(SettingsPane.CONNECTIONS)}
-                HorizontalDivider()
-                MenuRow(s.t("دسترسی‌ها","Permissions"),s.t("پیامک، اعلان و باتری","SMS, notifications and battery")){open(SettingsPane.PERMISSIONS)}
-            }
         }
-        if(pane!=SettingsPane.MAIN && s.demo){
-            Block(s.t("پیش‌نمایش","Preview")){
-                PulseTag(s,s.t("بدون اتصال واقعی","No live connection"),PulseTone.NEUTRAL)
-                Hint(if(pane==SettingsPane.CONNECTIONS)s.t("برای مدیریت اتصال واقعی، از پیش‌نمایش خارج شوید و لینک پنل را وارد کنید.",
-                    "Exit preview and pair a panel to manage real connections.")
-                    else s.t("در پیش‌نمایش هیچ مجوز حساسی درخواست نمی‌شود. ابتدا به پنل متصل شوید.",
-                    "No sensitive permissions are requested in preview. Pair your panel first."))
-                Action(s.t("بازگشت به تنظیمات","Back to settings")){open(SettingsPane.MAIN)}
-            }
+        if(pane==SettingsPane.HELP)Block(s.t("راهنما","Help")){
+            Hint(s.t("برای بررسی دستی، لینک خصوصی پنل را وارد کنید. برای دریافت رویداد، در بخش منابع روش همان کارت را انتخاب و با گردش حساب تطبیق دهید.",
+                "For manual review, pair your panel. For deposits, choose a method in Sources and verify the card against the account statement."))
+            Hint(s.t("اگر اندروید دسترسی را مسدود کرد، وضعیت را در تنظیمات رسمی بررسی کنید. برای پیگیری فقط شناسهٔ سفارش را به پشتیبانی پنل بدهید.",
+                "If Android blocks access, review system settings. For support, share only the order ID with your panel administrator."))
         }
-        if(pane==SettingsPane.CONNECTIONS && !s.demo){
-            Block(s.t("اتصال و لایسنس","Connection and licence")){
+        if(pane==SettingsPane.ABOUT)Block("DApp"){
+            Text("DApp "+build.versionName+" • "+code)
+            Hint("© 2026 Darvish Style / D BOT")
+            Hint(s.t("اتصال امن به D BOT و D Licence","Secure pairing with D BOT and D Licence"))
+        }
+        if(pane==SettingsPane.CONNECTIONS){
+            Connections(s,vm)
+        }
+        if(pane==SettingsPane.SYNC && s.id.isNotBlank()){
+            Block(s.t("صف و همگام‌سازی","Queue and sync")){
                 Text(s.profile?.host.orEmpty())
-                Hint(when(s.online){
-                    true->s.t("درخواست پنل پذیرفته شد","Panel request accepted")
-                    false->s.t("اتصال تأیید نشد","Connection unverified")
-                    null->s.t("بررسی اتصال…","Checking connection…")
-                })
-                Hint(s.t("مدیریت اعتبار در D Licence انجام می‌شود. برای فعال‌سازی، کد را در وب D BOT وارد کنید.",
-                    "D Licence manages validity. Activate your code on D BOT web."))
-                QueueStatus(s,vm)
-            }
-            Block(s.t("پروفایل‌ها","Profiles")){
-                for(p in s.profiles.filter{it.parent.isEmpty()}){
-                    val label=(if(p.project=="dbot")"D BOT" else "D Licence")+"  ·  "+
-                        (if(p.device)"•••• "+p.suffix else s.t("مدیر","Reviewer"))
-                    if(p.id==s.id) {
-                        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                            Text(label,Modifier.weight(1f))
-                            PulseTag(s,s.t("انتخاب‌شده","Selected"),PulseTone.INFO)
-                        }
-                        Hint(p.host)
-                    } else MenuRow(label,p.host+" · "+s.t("برای بررسی انتخاب کنید","Select to check"),!s.loading){vm.select(p.id)}
-                }
-                if(s.pollAt>0) {
-                    Hint(s.t("آخرین پایش زمان‌بندی‌شده","Last scheduled check")+" • "+localTime(s.pollAt)+
-                        if(s.pollOk)s.t(" • موفق"," • OK") else s.t(" • ناموفق"," • Failed"))
-                    if(!s.pollOk && s.lastSuccess>0) Hint(s.t("آخرین موفقیت ","Last success ")+localTime(s.lastSuccess))
-                } else Hint(s.t("هنوز پایش پس‌زمینه ثبت نشده است.","No background check recorded yet."))
+                if(s.demo)Hint(s.t("پیش‌نمایش صف","Queue preview")+" · "+s.num(s.queued)) else QueueStatus(s,vm)
+                Hint(s.t("اهداف زمان‌بندی، پایش اتصال هر ۵ دقیقه و بررسی صف هر ۱۵ دقیقه است. اندروید ممکن است اجرای کارها را به تأخیر بیندازد.",
+                    "Connection checks target 5 minutes and queue checks 15 minutes. Android may defer both."))
+                InfoRow(s.t("آخرین پایش","Last check"),s.elapsed(s.pollAt))
+                InfoRow(s.t("آخرین موفقیت","Last success"),s.elapsed(s.lastSuccess))
+                if(!s.demo && s.pollAt>0)Hint(if(s.pollOk)s.t("موفق","Successful") else s.t("ناموفق","Check failed"))
                 if(s.blocked) Action(s.t("بایگانی صف و قطع اتصال","Archive queue and disconnect"),!s.loading){quarantine=true}
                 if(s.archived.isNotEmpty()) {
                     Hint(s.t("صف‌های بایگانی‌شده برای بررسی دستی","Archived queues for manual review"))
                     s.archived.forEach{Text(it)}
                 }
-                Action(s.t("افزودن اتصال","Add connection"),!s.loading,true){vm.add(true)}
-                Action(s.t("قطع اتصال فعلی","Disconnect current profile"),!s.loading && s.queued==0){disconnect=true}
+                if(!s.demo)Action(s.t("قطع اتصال فعلی","Disconnect current profile"),!s.loading && s.queued==0){disconnect=true}
             }
             if(quarantine && s.blocked)Confirm(s,s.t("قطع اتصال مسدودشده؟","Disconnect blocked profile?"),
                 s.t("صف‌های وابسته فقط در این گوشی رمزگذاری و بایگانی می‌شوند. رسیدها را دستی بررسی کنید. به اتصال تازه منتقل نمی‌شوند.",
@@ -124,16 +118,7 @@ private fun localTime(time:Long)=java.text.DateFormat.getDateTimeInstance().form
             if(disconnect)Confirm(s,s.t("قطع اتصال؟","Disconnect?"),s.t("اتصال محلی و منابع وابسته حذف می‌شوند. برای اتصال دوباره لینک تازه لازم است.",
                 "Removes the local profile and its linked sources. A fresh pairing link will be required."),{disconnect=false}){vm.disconnect()}
         }
-        if(pane==SettingsPane.PERMISSIONS && !s.demo){
-            if(!s.receiver)Block(s.t("دریافت واریز","Deposit capture")){
-                InfoRow(s.t("پیامک","SMS"),s.accessLabel(AccessUiState.NOT_REQUIRED))
-                InfoRow(s.t("اعلان بانکی","Bank notifications"),s.accessLabel(AccessUiState.NOT_REQUIRED))
-                Hint(s.t("نقش مدیر برای بررسی دستی به این مجوزها نیاز ندارد. منبع مخصوص کارت را در بخش منابع بانکی تنظیم کنید.",
-                    "Reviewers need no deposit access. Configure a card-specific receiver in Bank sources."))
-            }
-            Permissions(s,s.profile?.device==true)
-        }
-        Hint("DApp "+build.versionName+" • "+code+"\n© 2026 Darvish Style / D BOT")
+        if(pane==SettingsPane.PERMISSIONS) Permissions(s,s.profile?.device==true){open(SettingsPane.SYNC)}
     }
 }
 
@@ -180,118 +165,96 @@ internal fun Context.hasListener():Boolean=runCatching {
     }
 }
 
-@Composable internal fun Permissions(s:Screen,bank:Boolean){
-    if(s.demo)return
-    val ctx=LocalContext.current
-    val id=s.child.ifEmpty{s.id}
-    var tick by remember{mutableIntStateOf(0)}
-    val decisions=remember(ctx){ctx.getSharedPreferences("permission_ui_v1",Context.MODE_PRIVATE)}
-    fun attempted(type:Channel)=decisions.getBoolean(type.name,false)
-    fun record(type:Channel){decisions.edit().putBoolean(type.name,true).apply();tick++}
-    var prompt by remember(id){mutableStateOf("")}
-    var choice by rememberSaveable(id){mutableStateOf("")}
-    var failed by remember(id){mutableStateOf(false)}
-    // A grant belongs to the whole app. Only the explicit card action below starts capture.
-    val request=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->
-        tick++;failed=!granted
+
+private fun Screen.elapsed(at:Long):String {
+    if(at<=0)return "—"
+    val age=(System.currentTimeMillis()-at).coerceAtLeast(0)/60000
+    return when{
+        age<1->t("اکنون","Now")
+        age<60->num(age)+t(" دقیقه پیش"," min ago")
+        else->localTime(at)
     }
-    LifecycleResumeEffect(id){tick++;onPauseOrDispose{}}
-    val alerts=remember(tick){ctx.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled()==true}
-    val battery=remember(tick){ctx.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(ctx.packageName)==true}
-    fun settings(intent:Intent){failed=runCatching{ctx.startActivity(intent)}.isFailure}
-    fun ask(permission:String){failed=runCatching{request.launch(permission)}.isFailure}
-    fun listenerSettings()=settings(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-    fun appSettings()=settings(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+ctx.packageName)))
-    if(bank && s.receiver && id.isNotBlank()) {
-        val label=s.profiles.firstOrNull{it.id==id}?.suffix.orEmpty()
-        Block(s.t("دریافت واریز","Deposit capture")+"  •••• "+label){
-            Hint(s.t("یک روش کافی است. در حالت دستی هر دو را خاموش بگذارید. پیامک به‌تنهایی اصالت پرداخت را ثابت نمی‌کند.",
-                "One method is enough. Leave both off for manual review. SMS alone cannot prove payment."))
-            for(type in Channel.entries) {
-                val sms=type==Channel.SMS
-                val name=if(sms)s.t("پیامک جدید","Incoming SMS") else s.t("اعلان بانکی","Bank notifications")
-                val active=remember(tick,type,id){Consent.active(ctx,id,type)}
-                if(sms && !ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY) && !active)continue
-                val granted=remember(tick,type){if(sms)ctx.hasSms() else ctx.hasListener()}
-                val rationale=if(sms)(ctx as? android.app.Activity)?.shouldShowRequestPermissionRationale(android.Manifest.permission.RECEIVE_SMS)==true else false
-                val access=accessUiState(true,granted,active,attempted(type),rationale)
-                Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)){
-                    Text(name,Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
-                    PulseTag(s,s.accessLabel(access),when(access){
-                        AccessUiState.GRANTED->PulseTone.GOOD
-                        AccessUiState.DENIED,AccessUiState.DENIED_OR_RESTRICTED->PulseTone.ERROR
-                        else->PulseTone.NEUTRAL
-                    })
+}
+
+@Composable private fun Choices(icon:Mark,title:String,sub:String,values:List<Pair<String,String>>,current:String,select:(String)->Unit){
+    val narrow=compact()
+    val scheme=MaterialTheme.colorScheme
+    val choices:@Composable ()->Unit={
+        Row(Modifier.then(if(narrow)Modifier.fillMaxWidth() else Modifier.width(if(values.size==3)188.dp else 156.dp))
+            .heightIn(min=48.dp).drawBehind{
+                val margin=7.dp.toPx()
+                drawRoundRect(scheme.outline,Offset(0f,margin),Size(size.width,size.height-2*margin),
+                    CornerRadius(10.dp.toPx()),style=Stroke(1.dp.toPx()))
+            },verticalAlignment=Alignment.CenterVertically){
+            values.forEach { (key,label)->
+                val active=key==current
+                Box(Modifier.weight(1f).heightIn(min=48.dp).clickable{select(key)}.padding(vertical=7.dp)
+                    .background(if(active)scheme.primary else Color.Transparent,RoundedCornerShape(10.dp))
+                    .padding(horizontal=3.dp).heightIn(min=34.dp),contentAlignment=Alignment.Center){
+                    Text(label,style=MaterialTheme.typography.labelLarge,color=if(active)scheme.onPrimary else scheme.onSurface)
                 }
-                if(access==AccessUiState.DENIED_OR_RESTRICTED){
-                    Hint(s.t("اندروید ممکن است مجوز را محدود کرده باشد. DApp نمی‌تواند آن را به اجبار فعال کند؛ بررسی دستی همچنان در دسترس است.",
-                        "Android may restrict this permission. DApp cannot force access; manual review remains available."))
-                    TextButton(onClick={appSettings()}){Text(s.t("بررسی تنظیمات برنامه در اندروید","Review Android app settings"))}
-                }
-                if(active) {
-                    Action("✓  "+name+" · "+s.t("توقف برای این کارت","Stop for this card")){
-                        failed=!Consent.set(ctx,id,type,false);tick++;choice=""
-                    }
-                    if(!sms) TextButton(onClick={listenerSettings()}){Text(s.t("لغو دسترسی در اندروید","Revoke in Android"))}
-                } else Action(if(granted)s.t("فعال‌سازی برای این کارت","Enable for this card")+" · "+name
-                    else s.t("تنظیم مجوز","Set permission")+" · "+name) {choice=type.name;failed=false}
             }
-            Channel.entries.find{it.name==choice}?.let { type ->
-                val sms=type==Channel.SMS
-                val granted=remember(tick,type){if(sms)ctx.hasSms() else ctx.hasListener()}
+        }
+    }
+    Row(Modifier.fillMaxWidth().heightIn(min=62.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+        Glyph(icon,25)
+        Column(Modifier.weight(1f)){Text(title,style=MaterialTheme.typography.titleMedium);Hint(sub)}
+        if(!narrow)choices()
+    }
+    if(narrow)choices()
+}
+
+@Composable private fun Connections(s:Screen,vm:ReceiptModel){
+    val profiles=s.profiles.filter{it.parent.isEmpty()}
+    TitleBlock(s.t("اتصال‌ها","Connections"),s.t("حساب‌های متصل و دسترسی‌هایشان","Manage paired accounts and their access"),s.num(profiles.size)+s.t(" متصل"," paired"))
+    val c=MaterialTheme.colorScheme
+    for(p in profiles){
+        val current=p.id==s.id
+        val connected=if(current && !s.demo)s.online else if(p.at>0)p.ok else null
+        val canSelect=!s.loading && !s.demo && !current
+        PanelBox(Modifier.clip(Shape).clickable(enabled=canSelect){vm.select(p.id)}.background(c.primary).padding(start=4.dp)){
+            Row(Modifier.heightIn(min=50.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                Glyph(if(p.project=="dbot")Mark.BOT else Mark.BANK,27,c.primary)
+                Text(if(p.project=="dbot")"D BOT" else "D Licence",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
+                PulseTag(s,when(connected){true->s.t("متصل","Connected");false->s.t("تأیید نشده","Unverified");null->"—"},
+                    if(connected==true)PulseTone.GOOD else PulseTone.WAITING)
+                if(canSelect || s.demo)Glyph(Mark.NEXT,18)
+            }
+            val queue=p.events+s.profiles.filter{it.parent==p.id}.sumOf{it.events}
+            for((icon,label,value) in listOf(
+                Triple(Mark.WORLD,s.t("میزبان","Host"),p.host),
+                Triple(Mark.SHIELD,s.t("نقش","Role"),if(p.device)s.t("گیرندهٔ بانک","Bank receiver")+" ••"+p.suffix else s.t("مدیر","Reviewer")),
+                Triple(Mark.BEAT,s.t("آخرین پایش","Last heartbeat"),s.elapsed(p.at)),
+                Triple(Mark.STACK,s.t("رویدادهای صف","Queued events"),s.num(queue))
+            )){
                 HorizontalDivider()
-                Text(if(granted)s.t("۲ از ۲ · فعال‌سازی برای این کارت","2 of 2 · Enable for this card")
-                    else s.t("۱ از ۲ · دسترسی اندروید","1 of 2 · Android access"))
-                Hint(if(sms)s.t("اندروید پیامک‌های جدید را به برنامه تحویل می‌دهد. فقط فرستنده‌های مشخص برای تشخیص واریز بررسی می‌شوند. صندوق و پیامک‌های زمان توقف خوانده نمی‌شوند.",
-                    "Android delivers new SMS to DApp. Only selected senders are checked for deposits. No inbox access or recovery of messages from periods when capture was off.")
-                    else s.t("اندروید دسترسی به اعلان‌های برنامه‌های دیگر را می‌دهد. DApp ابتدا برنامهٔ مبدأ را بررسی می‌کند. فقط اعلان منبع انتخابی برای تشخیص واریز خوانده می‌شود.",
-                    "Android grants access to other apps’ notifications. DApp checks the posting app first and reads selected sources for deposits."))
-                Hint(s.t("نمونه‌گیری روی گوشی است. برای منبع تأییدشده حتی در پس‌زمینه، مبلغ، زمان، مشخصات مقصد و منبع و هش پیگیری در صف رمزگذاری‌شده می‌مانند و با HTTPS به این پنل می‌روند. متن و رمز ارسال نمی‌شوند.",
-                    "Sampling is local. For verified sources, even in the background, the encrypted queue stores amount, time, destination details, source and hashed reference for HTTPS delivery to this panel. No message body or OTP is sent."))
-                Text(s.profile?.host.orEmpty())
-                Hint(s.t("با توقف این کارت یا لغو دسترسی در تنظیمات اندروید، دریافت و ارسال متوقف می‌شود. با فعال‌سازی دوباره، صف قبلی این منبع هم ارسال می‌شود.",
-                    "Stop this card or revoke access in Android settings to pause collection and uploads. Enabling again resumes this source’s pending queue."))
-                if(granted)Action(s.t("موافقم و برای این کارت فعال می‌کنم","Agree and enable for this card"),primary=true){
-                    failed=!Consent.set(ctx,id,type,true)
-                    if(!failed){choice="";UploadJob.send(ctx.applicationContext,id)}
-                    tick++
+                Row(Modifier.heightIn(min=30.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                    Glyph(icon,17)
+                    Text(label,Modifier.weight(1.25f),style=MaterialTheme.typography.bodyMedium)
+                    Text(value,Modifier.weight(1f),style=MaterialTheme.typography.bodyMedium)
                 }
-                else Action(if(sms)s.t("درخواست مجوز پیامک","Request SMS permission") else s.t("تنظیم دسترسی اعلان","Open notification access"),primary=true){
-                    record(type)
-                    if(sms)ask(android.Manifest.permission.RECEIVE_SMS) else listenerSettings()
-                }
-                Action(s.t("فعلاً نه","Not now")){choice="";failed=false}
             }
+            Spacer(Modifier.height(6.dp))
         }
     }
-    Block(s.t("دسترسی‌های اختیاری","Optional access")){
-        if(bank || !s.licence)Action((if(alerts)"✓ " else "")+s.t("اعلان‌های DApp","DApp alerts")){prompt="alerts"}
-        if(!bank && !s.licence) {
-            var active by remember(s.id){mutableStateOf(ReceiptMonitor.active==s.id)}
-            LaunchedEffect(s.id){while(true){active=ReceiptMonitor.active==s.id;delay(1500)}}
-            Hint(s.t("پایش زنده با پنل فقط با انتخاب شما تا توقف یا محدودیت اندروید فعال است.",
-                "Live panel sync runs only when started, until stopped by you or Android."))
-            Action(if(active)s.t("توقف پایش زنده","Stop live sync") else s.t("شروع پایش زنده","Start live sync"),active || alerts){
-                val intent=Intent(ctx,ReceiptMonitor::class.java)
-                failed=runCatching{if(active)ctx.stopService(intent) else ctx.startForegroundService(intent.putExtra("profile",s.id))}.isFailure
-            }
-        }
-        Hint(if(battery)s.t("بهینه‌سازی باتری برای برنامه خاموش است.","Battery optimization is off for DApp.")
-            else s.t("مدیریت باتری ممکن است زمان‌بندی را به تأخیر بیندازد.","Battery management may delay scheduled work."))
-        Action(s.t("مدیریت باتری","Battery settings")){prompt="battery"}
-        Action(s.t("تنظیمات برنامه","App settings")){appSettings()}
-        if(failed) Hint(s.t("دسترسی فعال نشد. بررسی دستی در دسترس است. در صورت تمایل تنظیمات اندروید را بررسی کنید.",
-            "Access unavailable. Manual review still works. You can check Android settings."))
+    Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center){
+        StrokeButton(s.t("افزودن اتصال","Add connection"),Mark.PLUS,Modifier.fillMaxWidth(.75f),enabled=!s.loading && !s.demo){vm.add(true)}
     }
-    if(prompt=="alerts")Confirm(s,s.t("اعلان‌های خود DApp","DApp’s own alerts"),
-        s.t("فقط برای هشدار ظرفیت صف یا تغییر رسید در پس‌زمینه روی این گوشی است. جزئیات مالی نمایش داده نمی‌شود. اطلاعاتی به بیرون نمی‌فرستد. از تنظیمات اعلان برنامه قابل لغو است.",
-            "Show queue warnings or receipt updates on this phone in the background, without financial details. This permission sends nothing off-device. Turn it off in app notification settings."),{prompt=""}){
-        if(!alerts && Build.VERSION.SDK_INT>=33)ask(android.Manifest.permission.POST_NOTIFICATIONS)
-        else settings(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,ctx.packageName))
+    HorizontalDivider()
+    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)){
+        Glyph(Mark.LINK,23)
+        Column{Text(s.t("لینک اتصال","Pairing link"),style=MaterialTheme.typography.titleMedium)
+            Hint(s.t("فقط لینک پنل مورد اعتماد را وارد کنید","Enter a pairing link from a trusted source"))}
     }
-    if(prompt=="battery")Confirm(s,s.t("مدیریت باتری","Battery settings"),
-        s.t("کاهش محدودیت می‌تواند به اجرای صف و بررسی اتصال در پس‌زمینه کمک کند و مصرف باتری را افزایش دهد. دسترسی به داده یا مقصد جدیدی اضافه نمی‌شود. از همین تنظیمات قابل بازگشت است.",
-            "Less restriction may help background uploads and connection checks but can use more battery. No new data access or destinations. You can undo changes in the same settings."),{prompt=""}){
-        settings(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+    var link by remember(s.id){mutableStateOf("")}
+    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+        BasicTextField(link,{link=it.take(900)},Modifier.weight(1f).heightIn(min=48.dp).border(1.dp,c.outline,Shape).padding(12.dp),
+            singleLine=true,enabled=!s.demo && !s.loading,visualTransformation=PasswordVisualTransformation(),
+            cursorBrush=SolidColor(c.primary),textStyle=MaterialTheme.typography.bodyLarge.copy(color=c.onSurface),
+            decorationBox={field->Box{if(link.isBlank())Text(s.t("لینک خصوصی","Paste pairing link"),color=c.onSurfaceVariant);field()}})
+        OutlinedButton(onClick={vm.pair(link);link=""},enabled=!s.demo && !s.loading && link.isNotBlank(),
+            modifier=Modifier.size(48.dp),shape=Shape,contentPadding=PaddingValues(0.dp)){Text(if(s.fa)"←" else "→")}
     }
+    if(!s.demo)Hint(s.t("اعتبار را D Licence مدیریت می‌کند. کد فعال‌سازی را فقط در پنل وب وارد کنید. مدیریت صف و قطع اتصال در تنظیمات ← صف ارسال است.",
+        "D Licence manages validity. Enter activation codes only on the web. Manage queues and disconnect in Settings → Queue."))
 }

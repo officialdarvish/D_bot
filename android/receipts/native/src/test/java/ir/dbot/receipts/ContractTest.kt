@@ -10,6 +10,22 @@ class ContractTest {
         "source_kind" to "bank_sms","registry_version" to 1,"bank_id" to "saman",
         "approval_status" to "manual_only","valid_until" to 123,"signing_cert" to "")
     private val p=json("role" to "device","account" to json("bank_id" to "saman","sources" to JSONArray().put(source)))
+    @Test fun summaryHonoursRoutingAndNeverCrossesProfiles() {
+        assertEquals(setOf(Channel.SMS),receiverChannels(p,122,null){""})
+        assertTrue(receiverChannels(p,123,null){""}.isEmpty())
+        source.put("app_package","com.samanpr.blu").put("source_kind","bank_notification")
+            .put("signing_cert","a".repeat(64))
+        assertTrue(receiverChannels(p,122,null){""}.isEmpty())
+        assertEquals(setOf(Channel.LISTENER),receiverChannels(p,122,null){"a".repeat(64)})
+        p.put("role","review")
+        assertTrue(receiverChannels(p,122,null){"a".repeat(64)}.isEmpty())
+        val owner=Profile("r","dbot","example.test","",false,"")
+        val device=owner.copy(id="d",parent="r",device=true)
+        assertTrue(device.belongsTo(owner))
+        assertFalse(device.belongsTo(owner.copy(id="other")))
+        assertFalse(device.belongsTo(owner.copy(host="other.test")))
+        assertFalse(device.belongsTo(owner.copy(project="dlicence")))
+    }
     @Test fun noWildcardOrExpired() {
         assertEquals("bank_sms",Routing.source(p,DIRECT,"09999987641","",null,122))
         assertNull(Routing.source(p,DIRECT,"09999987642","",null,122))

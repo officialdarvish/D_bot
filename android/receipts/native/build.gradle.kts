@@ -11,8 +11,8 @@ android {
         applicationId = "ir.dbot.receipts"
         minSdk = 26
         targetSdk = 35
-        versionCode = 33
-        versionName = "0.3.5"
+        versionCode = 34
+        versionName = "0.3.6"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose = true }

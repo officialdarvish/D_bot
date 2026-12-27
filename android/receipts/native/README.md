@@ -1,4 +1,4 @@
-# DApp 0.3.5 • APK versionCode 33
+# DApp 0.3.6 • APK versionCode 34
 
 © 2026 Darvish Bot Owner / Darvish Style • D BOT. The repository LICENSE and DESIGN_COPYRIGHT.md apply. Gradle Wrapper and AndroidX retain their respective licences.
 
@@ -17,10 +17,10 @@ python3 verify-apk.py build/outputs/apk/release/DApp-release-unsigned.apk
 Sign on the trusted owner host only. Supply DBOT_RELEASE_KEYSTORE, DBOT_RELEASE_ALIAS, DBOT_RELEASE_PASS, optional DBOT_RELEASE_KEY_PASS and DBOT_PREVIOUS_APK using the existing secure environment. Set the previous APK to a verified official lower-code version. Keep keys, passwords and paired device data outside Git and CI. The script checks the previous and output signing certificates against signing-certificate.sha256, checks application ID and version ordering, then verifies alignment and packaged permissions.
 
 ```bash
-bash sign-release.sh "$PWD/DApp-B41.apk"
+bash sign-release.sh "$PWD/DApp-Pulse-Cyan-0.3.6.apk"
 ```
 
-Pulse Cyan is an APK-only presentation update; D BOT server Build 41 and the D Licence integration remain unchanged. The unsigned file cannot be installed. The user distribution consists of one signed APK. The application ID is ir.dbot.receipts, versionCode 33, minimum API 26, target 35. Compose brings AndroidX graphics path native code, packaged for ARM64, ARMv7, x86 and x86_64. The older zero-native-library guard is intentionally confined to the previous implementation.
+Pulse Cyan is an APK-only update. D BOT server Build 41 and the D Licence integration remain unchanged. The unsigned file cannot be installed. The user distribution consists of one signed APK. The application ID is ir.dbot.receipts, versionCode 34, minimum API 26, target 35. Compose brings AndroidX graphics path native code, packaged for ARM64, ARMv7, x86 and x86_64. The older zero-native-library guard is intentionally confined to the previous implementation.
 
 ## Migration and parity map
 
@@ -52,18 +52,16 @@ REPORT-FA.md records the earlier native migration. For current permission and up
 
 ## Emulator UI smoke check
 
-On a disposable English-system API 26 emulator with default Android display size, start the unpaired app in Persian dark mode. Capture UIAutomator dumps at the following steps. Use an emulator without credentials or personal data. Never retain real application screens or real notification dumps.
+Use an isolated, unpaired emulator at 432 × 960 dp. Never capture live credentials, bank messages or customer data. Select English on the entry page and keep dark mode. Capture UIAutomator dumps with `adb shell uiautomator dump /data/local/tmp/ui.xml` and `adb exec-out cat /data/local/tmp/ui.xml > first.xml` for each step, changing the filename.
 
-1. Go to the second onboarding step, then skip the optional guide. Save the pairing page as `b34.xml`.
-2. Tap the sample preview and save the dashboard as `demo.xml`.
-3. Tap receipts and save the order list as `orders.xml`.
-4. Tap settings and save `prefs.xml`. Toggle dark mode and language, then save `eng.xml`.
-
-Use `adb shell uiautomator dump /data/local/tmp/ui.xml` and `adb exec-out cat /data/local/tmp/ui.xml > b34.xml` for each step, changing the local filename. Run `python3 check-preview.py DIRECTORY_WITH_DUMPS`. The assertions check Compose semantics, direction and switches. They do not prove physical device performance, accessibility or receipt delivery. Discard these local test snapshots.
+1. Save the entry page as `first.xml`, open the shield for `toggle.xml` and tap Allow screenshots for `consent.xml`. Confirm. Force-stop and relaunch. Check that the consent persists.
+2. Browse sample data. Save `demo.xml`, `orders.xml`, `detail.xml` (first receipt), `banks.xml` and `eng.xml` (Settings).
+3. From Profiles save `connections.xml`, then use the menu for `permissions.xml`. Return to Settings, select Light and Persian, then save `prefs.xml`.
+4. Run `python3 check-preview.py DIRECTORY_WITH_DUMPS`. Compare the rendered screens separately. Disable capture again and check protection after a restart. Discard local UI dumps.
 
 ## D BOT Build 41 compatibility
 
-The native project keeps application ID ir.dbot.receipts, version 0.3.5 and the existing Keystore aliases. This source uses versionCode 33. Verify the owner certificate and installed version code before an in-place upgrade. An unsigned build is for inspection only.
+The native project keeps application ID ir.dbot.receipts, version 0.3.6 and the existing Keystore aliases. This source uses versionCode 34. Verify the owner certificate and installed version code before an in-place upgrade. An unsigned build is for inspection only.
 
 - Pairing uses the existing signed POST /pair. The encrypted vault retains a random request ID and a digest of the submitted link. The initial request sets X-DBot-Pair-Check and X-DBot-Pair-Request. Older servers may issue the credential immediately. Updated D BOT checks the local profile constraints before final issuance. If the reply is lost, submit the same link on the same device within two minutes and before link expiry. Every attempt requires a fresh proof. Do not log request headers, links or credentials.
 - Retry the existing profile after restoring access. When the original credential cannot be recovered, an explicit archive action preserves pending events locally without the token. Reconcile archived events manually. Never move a queue to a different profile by matching the card suffix.
@@ -83,4 +81,10 @@ The [Google Play SMS policy](https://support.google.com/googleplay/android-devel
 
 ## Screenshot privacy
 
-Screenshots and recording are protected by default. From Settings → Privacy, explicitly enable Allow screenshots for the current foreground session. This opt-in expires when the app is backgrounded or recreated. Live receipt details/images, live bank-source setup/samples, and pairing remain protected. The synthetic Preview may be captured. Recents screenshots are disabled on Android 13 and above. This setting does not grant Android SMS or notification access; the user's OS permission controls and restricted-settings policy remain authoritative.
+Capture is blocked by default. Choose Settings → Security and Privacy → Allow screenshots or use the shield before pairing. Confirm after reviewing the disclosure. This device-wide DApp choice persists across restarts, covers all profiles, receipt images, dialogs, recording and Recents previews, and can be turned off immediately. Pairing fields remain masked. Device policy can still prohibit capture. Consider disabling capture before handling a real receipt.
+
+## Android access diagnostics
+
+Prepare receiver is optional before pairing. In a linked receiver, open Sources or Settings → Notifications. Reviewer profiles do not need bank grants. Grant only the intended Android access, then confirm the local card switch. A denied runtime request is recorded separately from an unrequested permission. Restricted by system requires a device policy signal or a settings access exception. Returning from Settings without a grant cannot identify the cause. The listener and DApp alerts are independent.
+
+Check Android App info if the OS disables a switch. Follow [Android restricted settings](https://support.google.com/android/answer/12623953), [Google Play SMS declaration](https://support.google.com/googleplay/android-developer/answer/10208820) and [Play Protect review](https://developers.google.com/android/play-protect/warning-dev-guidance). Permission declarations require review. Keep manual review available when blocked. Never disable verification, change package identity, force grants, or clear a paired device to troubleshoot access.

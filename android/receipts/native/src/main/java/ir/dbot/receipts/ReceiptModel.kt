@@ -12,7 +12,8 @@ import kotlinx.coroutines.flow.*
 import org.json.JSONArray
 
 internal enum class Page { HOME, ORDERS, BANK, SETTINGS }
-internal data class Profile(val id:String,val project:String,val host:String,val suffix:String,val device:Boolean,val parent:String)
+internal data class Profile(val id:String,val project:String,val host:String,val suffix:String,val device:Boolean,val parent:String,
+    val at:Long=0,val ok:Boolean=false,val events:Int=0,val sources:Set<Channel> = emptySet())
 internal data class Screen(
     val fa:Boolean=true,val dark:Boolean=true,val loading:Boolean=true,val error:Int=0,val license:String="",
     val page:Page=Page.HOME,val profiles:List<Profile> = emptyList(),val id:String="",val child:String="",
@@ -212,8 +213,15 @@ internal class ReceiptModel(app:Application):AndroidViewModel(app) {
                 val rows=data.rows("profiles")
                 val id=data.str("active")
                 require(reset || base.id==id)
-                val profiles=rows.map{Profile(it.uid,it.optString("project","dbot"),it.str("host"),
-                    it.optJSONObject("account")?.str("suffix").orEmpty(),it.str("role")=="device",it.str("_parent"))}
+                val profiles=withContext(Dispatchers.IO){
+                    val now=System.currentTimeMillis()/1000
+                    val sms=runCatching{android.provider.Telephony.Sms.getDefaultSmsPackage(ctx)}.getOrNull()
+                    val certificates=mutableMapOf<String,String>()
+                    rows.map{Profile(it.uid,it.optString("project","dbot"),it.str("host"),
+                    it.optJSONObject("account")?.str("suffix").orEmpty(),it.str("role")=="device",it.str("_parent"),
+                    it.optLong("_pollAt"),it.optBoolean("_pollOk"),it.rows("_queue").size,
+                    receiverChannels(it,now,sms){pkg->certificates.getOrPut(pkg){ctx.certificate(pkg)}})}
+                }
                 val p=if(id.isEmpty())null else target(rows,id,base.child)
                 val related=rows.filter{it.uid==id || it.str("_parent")==id}
                 val s=base.copy(profiles=profiles,id=id,queued=related.sumOf{it.rows("_queue").size},
@@ -277,16 +285,29 @@ internal class ReceiptModel(app:Application):AndroidViewModel(app) {
     }
 }
 
+/** Synthetic examples confined to the explicitly selected, offline preview. */
 private fun preview(s:Screen):Screen {
-    val items=listOf("suggested","confirmed","review","rejected").mapIndexed { i,status ->
-        json("id" to (100+i).toString(),"status" to status,"amount" to (i+1)*125000,"suffix" to "0000","submitted" to "12:0$i")
+    val statuses=listOf("waiting","suggested","suggested","review","suggested","waiting","suggested","waiting")
+    val rows=statuses.mapIndexed{i,state->
+        val amount=listOf(220000,125000,780000,200000,650000,375000,500000,110000)[i]
+        val suffix=if(i in setOf(0,2,4,6))"2984" else "7712"
+        val stamp=listOf("10:18","10:07","10:02","09:43","09:20","08:58","08:41","08:27")[i]
+        val facts=json("amount" to amount,"suffix" to suffix,"transaction" to stamp)
+        json("id" to (1042-i).toString(),"status" to state,"amount" to amount,"suffix" to suffix,
+            "submitted" to stamp,"transaction" to stamp,"signal" to facts,"receipt" to facts,
+            "source_kind" to if(i%3==1)"bank_notification" else "bank_sms","reason" to "exact_match")
     }
-    val data=when {
-        s.detail.isNotEmpty() -> items.first{it.str("id")==s.detail}
-        s.page==Page.BANK -> json("items" to JSONArray().put(json("suffix" to "0000","mode" to "manual")))
-        else -> json("items" to JSONArray(items.filter{(s.filter.isEmpty() || it.str("status")==s.filter) &&
-            (s.search.isEmpty() || it.str("id")==s.search)}),"counts" to json("confirmed" to 1,"review" to 1,"suggested" to 1),
-            "local_hour" to 15,"confirmed_hourly_irt" to JSONArray(List(24){if(it==12)250000 else 0}))
+    val data=when{
+        s.detail.isNotEmpty()->rows.first{it.str("id")==s.detail}
+        s.page==Page.BANK->json("items" to JSONArray())
+        else->json("items" to JSONArray(rows.filter{(s.filter.isEmpty() || it.str("status")==s.filter) &&
+            (s.search.isEmpty() || it.str("id")==s.search)}),"counts" to json("confirmed" to 24,"review" to 3,"waiting" to 8),
+            "local_hour" to 10,"confirmed_hourly_irt" to JSONArray(List(24){if(it in 6..10)1_150_000 else 0}))
     }
-    return s.copy(id="demo",profiles=listOf(Profile("demo","dbot","Demo","",false,"")),payload=data,loading=false)
+    val now=System.currentTimeMillis()
+    val profiles=listOf(Profile("demo","dbot","example.test","",false,"",now-120000,true,4),
+        Profile("child","dbot","example.test","2984",true,"demo",now-120000,true,0,Channel.entries.toSet()),
+        Profile("other","dlicence","example.test","7712",true,"",now-60000,true,1,setOf(Channel.SMS)))
+    return s.copy(id="demo",profiles=profiles,payload=data,loading=false,pollAt=now-120000,
+        lastSuccess=now-120000,queued=4,pollOk=true)
 }
