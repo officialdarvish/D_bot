@@ -1,4 +1,4 @@
-# DApp 0.3.6 • APK versionCode 34
+# DApp 0.3.7 • APK versionCode 35
 
 © 2026 Darvish Bot Owner / Darvish Style • D BOT. The repository LICENSE and DESIGN_COPYRIGHT.md apply. Gradle Wrapper and AndroidX retain their respective licences.
 
@@ -17,10 +17,10 @@ python3 verify-apk.py build/outputs/apk/release/DApp-release-unsigned.apk
 Sign on the trusted owner host only. Supply DBOT_RELEASE_KEYSTORE, DBOT_RELEASE_ALIAS, DBOT_RELEASE_PASS, optional DBOT_RELEASE_KEY_PASS and DBOT_PREVIOUS_APK using the existing secure environment. Set the previous APK to a verified official lower-code version. Keep keys, passwords and paired device data outside Git and CI. The script checks the previous and output signing certificates against signing-certificate.sha256, checks application ID and version ordering, then verifies alignment and packaged permissions.
 
 ```bash
-bash sign-release.sh "$PWD/DApp-Pulse-Cyan-0.3.6.apk"
+bash sign-release.sh "$PWD/DApp-Pulse-Cyan-0.3.7.apk"
 ```
 
-Pulse Cyan is an APK-only update. D BOT server Build 41 and the D Licence integration remain unchanged. The unsigned file cannot be installed. The user distribution consists of one signed APK. The application ID is ir.dbot.receipts, versionCode 34, minimum API 26, target 35. Compose brings AndroidX graphics path native code, packaged for ARM64, ARMv7, x86 and x86_64. The older zero-native-library guard is intentionally confined to the previous implementation.
+Pulse Cyan is an APK-only update. D BOT server Build 41 and the D Licence integration remain unchanged. The unsigned file cannot be installed. The user distribution consists of one signed APK. The application ID is ir.dbot.receipts, versionCode 35, minimum API 26, target 35. Compose brings AndroidX graphics path native code, packaged for ARM64, ARMv7, x86 and x86_64. The older zero-native-library guard is intentionally confined to the previous implementation.
 
 ## Migration and parity map
 
@@ -61,7 +61,7 @@ Use an isolated, unpaired emulator at 432 × 960 dp. Never capture live credenti
 
 ## D BOT Build 41 compatibility
 
-The native project keeps application ID ir.dbot.receipts, version 0.3.6 and the existing Keystore aliases. This source uses versionCode 34. Verify the owner certificate and installed version code before an in-place upgrade. An unsigned build is for inspection only.
+The native project keeps application ID ir.dbot.receipts, version 0.3.7 and the existing Keystore aliases. This source uses versionCode 35. Verify the owner certificate and installed version code before an in-place upgrade. An unsigned build is for inspection only.
 
 - Pairing uses the existing signed POST /pair. The encrypted vault retains a random request ID and a digest of the submitted link. The initial request sets X-DBot-Pair-Check and X-DBot-Pair-Request. Older servers may issue the credential immediately. Updated D BOT checks the local profile constraints before final issuance. If the reply is lost, submit the same link on the same device within two minutes and before link expiry. Every attempt requires a fresh proof. Do not log request headers, links or credentials.
 - Retry the existing profile after restoring access. When the original credential cannot be recovered, an explicit archive action preserves pending events locally without the token. Reconcile archived events manually. Never move a queue to a different profile by matching the card suffix.
@@ -85,6 +85,20 @@ Capture is blocked by default. Choose Settings → Security and Privacy → Allo
 
 ## Android access diagnostics
 
-Prepare receiver is optional before pairing. In a linked receiver, open Sources or Settings → Notifications. Reviewer profiles do not need bank grants. Grant only the intended Android access, then confirm the local card switch. A denied runtime request is recorded separately from an unrequested permission. Restricted by system requires a device policy signal or a settings access exception. Returning from Settings without a grant cannot identify the cause. The listener and DApp alerts are independent.
+Prepare receiver is optional before pairing. In a linked receiver, open Sources or Settings → Notifications. Reviewer profiles do not need bank grants. Grant only the intended Android access, then confirm the local card switch. A denied runtime request is recorded separately from an unrequested permission. Restricted by system requires an explicit policy, a blocked SMS operation after a runtime grant, or an exception when opening listener settings. Returning from Settings without a grant cannot identify the cause. The listener and DApp alerts are independent.
 
 Check Android App info if the OS disables a switch. Follow [Android restricted settings](https://support.google.com/android/answer/12623953), [Google Play SMS declaration](https://support.google.com/googleplay/android-developer/answer/10208820) and [Play Protect review](https://developers.google.com/android/play-protect/warning-dev-guidance). Permission declarations require review. Keep manual review available when blocked. Never disable verification, change package identity, force grants, or clear a paired device to troubleshoot access.
+
+### Read-only diagnostics on a trusted development computer
+
+With the phone unlocked and DApp open in the current Android user, run:
+
+```powershell
+adb shell dumpsys activity ir.dbot.receipts/.MainActivity dapp-access-v1 | Select-String 'DAPP_ACCESS '
+```
+
+This optional activity dump prints fixed codes only. Do not share full system logs. Inspect the active user's permission flags separately from other profiles. Android 15 [restricted settings](https://source.android.com/docs/compatibility/15/android-15-cdd) cover both SMS and notification listeners for certain install sources. SOURCE is installer-reported context. It cannot prove a device enforced Enhanced Confirmation.
+
+* SMS_RUNTIME, SMS_OP, SMS_POLICY and SMS_USER_RESTRICTION are independent. An ignored operation before a grant is inconclusive. NEGATIVE_RESULT means Android returned false. It does not identify who declined. CHECK_UNAVAILABLE pauses use of that source. Confirmed revocation clears its per-card opt-in.
+* LISTENER_RESULT reports the exact service grant. SETTINGS_BLOCKED means a settings launch raised SecurityException during this session. LISTENER_CONNECTED tracks service callbacks separately. An off switch alone does not identify an OEM or Play Protect decision.
+* ALERT_RESULT describes DApp's own notifications. A successful grant never enables bank processing without local card consent and an eligible receiver profile. Validate each channel in Suggest mode with synthetic inputs before relying on delivery.

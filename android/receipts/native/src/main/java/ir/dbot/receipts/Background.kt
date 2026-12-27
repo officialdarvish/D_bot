@@ -3,7 +3,6 @@ package ir.dbot.receipts
 import android.app.Notification
 import android.app.job.*
 import android.content.*
-import android.content.pm.PackageManager
 import android.provider.Telephony
 import android.service.notification.*
 import kotlinx.coroutines.*
@@ -15,7 +14,7 @@ class BankSmsReceiver:BroadcastReceiver() {
     companion object { private val worker=Executors.newSingleThreadExecutor() }
     override fun onReceive(context:Context,intent:Intent) {
         if(intent.action!=Telephony.Sms.Intents.SMS_RECEIVED_ACTION ||
-            context.checkSelfPermission(android.Manifest.permission.RECEIVE_SMS)!=PackageManager.PERMISSION_GRANTED) return
+            !context.hasSms()) return
         val pending=goAsync()
         val at=System.currentTimeMillis()
         worker.execute {
@@ -35,6 +34,14 @@ class BankSmsReceiver:BroadcastReceiver() {
 }
 
 class DepositListener:NotificationListenerService() {
+    companion object {
+        @Volatile var connected=false
+            private set
+    }
+    override fun onListenerConnected() {
+        super.onListenerConnected()
+        connected=true
+    }
     private val worker=Executors.newSingleThreadExecutor()
     override fun onNotificationPosted(posted:StatusBarNotification?) {
         if(posted==null || posted.packageName==DIRECT || posted.packageName==packageName ||
@@ -51,10 +58,11 @@ class DepositListener:NotificationListenerService() {
         } }
     }
     override fun onListenerDisconnected() {
+        connected=false
         Consent.reconcile(applicationContext)
         super.onListenerDisconnected()
     }
-    override fun onDestroy() { worker.shutdownNow();super.onDestroy() }
+    override fun onDestroy() { connected=false;worker.shutdownNow();super.onDestroy() }
 }
 
 class RestoreJobs:BroadcastReceiver() {

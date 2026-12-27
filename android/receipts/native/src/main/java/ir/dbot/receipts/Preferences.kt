@@ -1,10 +1,6 @@
 package ir.dbot.receipts
 
-import android.app.NotificationManager
-import android.content.*
-import android.content.pm.PackageManager
 import android.os.Build
-import android.provider.Settings
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -138,14 +134,6 @@ private fun localTime(time:Long)=java.text.DateFormat.getDateTimeInstance().form
         "Check upload status and device access. Review invalid events manually."),color=MaterialTheme.colorScheme.error)
     if(s.queued>0 || s.warning)Action(s.t("تلاش دوباره برای موارد مجاز","Retry eligible uploads")){vm.retry()}
 }
-
-internal fun Context.hasSms()=checkSelfPermission(android.Manifest.permission.RECEIVE_SMS)==PackageManager.PERMISSION_GRANTED
-internal fun Context.hasListener():Boolean=runCatching {
-    val service=ComponentName(this,DepositListener::class.java)
-    if(Build.VERSION.SDK_INT>=27)getSystemService(NotificationManager::class.java)!!.isNotificationListenerAccessGranted(service)
-    else Settings.Secure.getString(contentResolver,"enabled_notification_listeners").orEmpty().split(':')
-        .any{ComponentName.unflattenFromString(it)==service}
-}.getOrDefault(false)
 
 @Composable internal fun Welcome(s:Screen) {
     var step by rememberSaveable { mutableIntStateOf(1) }

@@ -43,6 +43,10 @@ class MainActivity:ComponentActivity() {
         else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         if(Build.VERSION.SDK_INT>=33)setRecentsScreenshotEnabled(enabled)
     }
+    override fun dump(prefix:String,fd:java.io.FileDescriptor?,writer:java.io.PrintWriter,args:Array<out String>?) {
+        if(args?.contains("dapp-access-v1")==true)dumpAccess(writer)
+        else super.dump(prefix,fd,writer,args)
+    }
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
         applyPrivacy(privacy.getBoolean(CAPTURE_KEY,false))
@@ -265,6 +269,6 @@ internal enum class SettingsPane { MAIN, CONNECTIONS, PERMISSIONS, PRIVACY, SYNC
         }
         if(!s.adding)Action(s.t("مرور با دادهٔ نمونه","Browse sample data"),!s.loading){vm.demo(true)}
         if(!s.adding)MenuRow(s.t("آماده‌سازی گیرنده","Prepare receiver"),s.t("دسترسی‌های اختیاری","Optional permissions"),mark=Mark.PHONE){open(SettingsPane.PERMISSIONS)}
-        Hint("D BOT  •  Darvish Style   /   0.3.6 · APK 34")
+        Hint("D BOT  •  Darvish Style   /   0.3.7 · APK 35")
     }
 }

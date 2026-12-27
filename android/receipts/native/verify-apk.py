@@ -31,7 +31,7 @@ require(permissions == allowed | {custom}, "Unexpected merged permission")
 require(re.search(r'android:protectionLevel.*0x2$', compiled, re.M), "Missing signature protection")
 for field in ("usesCleartextTraffic", "allowBackup"):
     require(re.search("android:" + field + r".*0x0$", compiled, re.M), field)
-for item in ("package: name='ir.dbot.receipts' versionCode='34' versionName='0.3.6'",
+for item in ("package: name='ir.dbot.receipts' versionCode='35' versionName='0.3.7'",
              "sdkVersion:'26'", "targetSdkVersion:'35'"):
     require(item in badging, "Package, version or runtime mismatch")
 # Check permission bindings on each component, not just anywhere in the file.

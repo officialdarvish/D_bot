@@ -30,7 +30,12 @@ internal object Consent {
 
     /** Android grants are app-wide. A lost grant invalidates every local opt-in of that type. */
     @Synchronized fun reconcile(ctx:Context) {
-        for(type in Channel.entries) if(!granted(ctx,type)) {
+        // An unavailable diagnostic must pause processing, not erase saved consent.
+        val sms=ctx.smsAccess()
+        for(type in Channel.entries) {
+            val revoked=if(type==Channel.SMS) !sms.granted && sms.reason()!=AccessReason.CHECK_UNAVAILABLE
+                else ctx.listenerGrant()==false
+            if(!revoked)continue
             val prefix=type.name+"_"
             prefs(ctx).all.keys.filter{it.startsWith(prefix)}.forEach { set(ctx,it.removePrefix(prefix),type,false) }
         }

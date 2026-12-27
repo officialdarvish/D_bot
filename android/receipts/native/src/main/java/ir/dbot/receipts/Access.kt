@@ -20,12 +20,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlinx.coroutines.delay
 
-/** A disabled grant or a missing rationale does not, by itself, identify a device policy. */
-private fun Context.restricted(permission:String):Boolean=runCatching {
-    packageManager.isPermissionRevokedByPolicy(permission,packageName) ||
-        permission==RECEIVE_SMS && getSystemService(UserManager::class.java)?.hasUserRestriction(UserManager.DISALLOW_SMS)==true
-}.getOrDefault(false)
-
 @Composable private fun AccessHeader(mark:Mark,label:String,detail:String,owner:String=""){
     Row(Modifier.fillMaxWidth().padding(vertical=4.dp),verticalAlignment=Alignment.CenterVertically,
         horizontalArrangement=Arrangement.spacedBy(12.dp)){
@@ -61,15 +55,24 @@ private fun Context.restricted(permission:String):Boolean=runCatching {
     var failed by remember{mutableStateOf(false)}
     var used by rememberSaveable(id){mutableStateOf("")}
     LifecycleResumeEffect(id){tick++;onPauseOrDispose{}}
-    val sms=remember(tick){ctx.hasSms()}
+    val check=remember(tick){ctx.smsAccess()}
+    val sms=check.granted
     val listener=remember(tick){ctx.hasListener()}
     val alerts=remember(tick){ctx.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled()==true &&
         (Build.VERSION.SDK_INT<33 || ctx.checkSelfPermission(POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED)}
     val battery=remember(tick){ctx.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(ctx.packageName)==true}
-    val smsState=accessUiState(eligible,sms,ctx.restricted(RECEIVE_SMS),prefs.getBoolean("denied_sms",false))
-    var listenerBlocked by remember{mutableStateOf(false)}
+    val smsState=accessUiState(eligible,sms,check.restricted,prefs.getBoolean("denied_sms",false))
+    var listenerBlocked by remember{mutableStateOf(AccessSession.listenerSettingsBlocked)}
     val listenerState=accessUiState(eligible,listener,listenerBlocked,false)
-    val alertState=accessUiState(true,alerts,Build.VERSION.SDK_INT>=33 && ctx.restricted(POST_NOTIFICATIONS),prefs.getBoolean("denied_alerts",false))
+    val alertState=accessUiState(true,alerts,Build.VERSION.SDK_INT>=33 && ctx.policyDenies(POST_NOTIFICATIONS),prefs.getBoolean("denied_alerts",false))
+    LaunchedEffect(sms,listener,alerts){
+        // A later Android grant supersedes a past negative callback.
+        if(sms || listener || alerts) prefs.edit().apply{
+            if(sms)remove("denied_sms")
+            if(listener){AccessSession.listenerSettingsBlocked=false;listenerBlocked=false}
+            if(alerts)remove("denied_alerts")
+        }.apply()
+    }
     val smsRequest=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){granted->
         prefs.edit().putBoolean("denied_sms",!granted).apply();tick++;failed=false
     }
@@ -83,15 +86,27 @@ private fun Context.restricted(permission:String):Boolean=runCatching {
     fun appSettings(){settings(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+ctx.packageName)))}
     fun listenerSettings(){
         listenerBlocked=false
+        AccessSession.listenerSettingsBlocked=false
         val component=ComponentName(ctx,DepositListener::class.java)
-        if(Build.VERSION.SDK_INT>=30 && settings(Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
-            .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,component.flattenToString())))return
+        fun denied(){
+            listenerBlocked=true
+            AccessSession.listenerSettingsBlocked=true
+            failed=true
+        }
+        if(Build.VERSION.SDK_INT>=30){
+            try{
+                ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
+                    .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,component.flattenToString()))
+                return
+            } catch(_:ActivityNotFoundException){
+                // This ROM has no per-service activity. Use Android's standard list.
+            } catch(_:SecurityException){denied();return}
+        }
         try{
             ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
             failed=false
-        } catch(_:SecurityException){
-            listenerBlocked=true;failed=true
-        } catch(_:ActivityNotFoundException){failed=true}
+        } catch(_:SecurityException){denied()}
+        catch(_:ActivityNotFoundException){failed=true}
         tick++
     }
     fun select(key:String){prompt=key;used=key;failed=false}
@@ -215,7 +230,7 @@ private fun Context.restricted(permission:String):Boolean=runCatching {
                 s.demo->appSettings()
                 enableCard->{failed=!Consent.set(ctx,id,type,true);if(!failed)UploadJob.send(ctx.applicationContext,id);tick++}
                 !direct->{prefs.edit().putBoolean(type.name,true).apply();listenerSettings()}
-                granted || smsState==AccessUiState.RESTRICTED->appSettings()
+                check.runtime || smsState==AccessUiState.RESTRICTED->appSettings()
                 else->failed=runCatching{smsRequest.launch(RECEIVE_SMS)}.isFailure
             }
         }
