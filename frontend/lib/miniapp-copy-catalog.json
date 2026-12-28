@@ -2808,5 +2808,185 @@
     "text": "تحویل کانفیگ پس از تأیید پرداخت",
     "kind": "text",
     "group": "checkout"
+  },
+  "home.text.details": {
+    "text": "جزئیات اشتراک",
+    "kind": "text",
+    "group": "home"
+  },
+  "home.text.client": {
+    "text": "مدیریت مشتری",
+    "kind": "text",
+    "group": "home"
+  },
+  "home.text.partner": {
+    "text": "پنل نمایندگی",
+    "kind": "text",
+    "group": "home"
+  },
+  "home.text.metered": {
+    "text": "نمایندگی مصرفی",
+    "kind": "text",
+    "group": "home"
+  },
+  "home.text.panels": {
+    "text": "پنل‌های من",
+    "kind": "text",
+    "group": "home"
+  },
+  "home.text.validity": {
+    "text": "اعتبار",
+    "kind": "text",
+    "group": "home"
+  },
+  "home.text.volume": {
+    "text": "حجم قابل ساخت",
+    "kind": "text",
+    "group": "home"
+  },
+  "home.text.allowance": {
+    "text": "تخصیص فعال",
+    "kind": "text",
+    "group": "home"
+  },
+  "home.text.amount": {
+    "text": "مبلغ",
+    "kind": "text",
+    "group": "home"
+  },
+  "home.text.balance": {
+    "text": "اعتبار فعلی",
+    "kind": "text",
+    "group": "home"
+  },
+  "home.text.after_credit": {
+    "text": "اعتبار تخمینی پس از شارژ",
+    "kind": "text",
+    "group": "home"
+  },
+  "home.text.rate": {
+    "text": "نرخ هر گیگ",
+    "kind": "text",
+    "group": "home"
+  },
+  "home.text.hour_rate": {
+    "text": "نرخ ساعتی",
+    "kind": "text",
+    "group": "home"
+  },
+  "home.text.limit": {
+    "text": "سقف کاربران",
+    "kind": "text",
+    "group": "home"
+  },
+  "home.text.hours": {
+    "text": "کارکرد (ساعت)",
+    "kind": "text",
+    "group": "home"
+  },
+  "home.text.trial_short": {
+    "text": "تست رایگان",
+    "kind": "text",
+    "group": "home"
+  },
+  "home.text.support_short": {
+    "text": "پشتیبانی",
+    "kind": "text",
+    "group": "home"
+  },
+  "home.text.guide_short": {
+    "text": "آموزش",
+    "kind": "text",
+    "group": "home"
+  },
+  "home.text.intro": {
+    "text": "خوش آمدی",
+    "kind": "text",
+    "group": "home"
+  },
+  "home.text.new_balance": {
+    "text": "حجم تخمینی پس از ساخت",
+    "kind": "text",
+    "group": "home"
+  },
+  "home.text.current_volume": {
+    "text": "حجم فعلی",
+    "kind": "text",
+    "group": "home"
+  },
+  "home.button.open_panel": {
+    "text": "ورود به پنل",
+    "kind": "button",
+    "group": "home"
+  },
+  "checkout.text.method": {
+    "text": "روش پرداخت",
+    "kind": "text",
+    "group": "checkout"
+  },
+  "checkout.text.tracking": {
+    "text": "پیگیری سفارش",
+    "kind": "text",
+    "group": "checkout"
+  },
+  "checkout.text.plan": {
+    "text": "تعرفه",
+    "kind": "text",
+    "group": "checkout"
+  },
+  "checkout.text.name": {
+    "text": "نام کانفیگ",
+    "kind": "text",
+    "group": "checkout"
+  },
+  "checkout.text.from_wallet": {
+    "text": "کیف پول",
+    "kind": "text",
+    "group": "checkout"
+  },
+  "checkout.text.by_card": {
+    "text": "کارت به کارت",
+    "kind": "text",
+    "group": "checkout"
+  },
+  "checkout.text.receipt_hint": {
+    "text": "ارسال تصویر رسید",
+    "kind": "text",
+    "group": "checkout"
+  },
+  "checkout.button.continue_payment": {
+    "text": "ادامه پرداخت",
+    "kind": "button",
+    "group": "checkout"
+  },
+  "reseller.button.next": {
+    "text": "ادامه",
+    "kind": "button",
+    "group": "reseller"
+  },
+  "reseller.text.description_volume": {
+    "text": "خرید بسته و تخصیص حجم",
+    "kind": "text",
+    "group": "reseller"
+  },
+  "reseller.text.description_payg": {
+    "text": "کسر هزینه از اعتبار",
+    "kind": "text",
+    "group": "reseller"
+  },
+  "reseller.text.description_panel": {
+    "text": "مدیریت از طریق وب",
+    "kind": "text",
+    "group": "reseller"
+  },
+  "actions.button.fewer_devices": {
+    "text": "کاهش تعداد دستگاه‌ها",
+    "kind": "button",
+    "group": "actions"
+  },
+  "actions.button.more_devices": {
+    "text": "افزایش تعداد دستگاه‌ها",
+    "kind": "button",
+    "group": "actions"
   }
 }

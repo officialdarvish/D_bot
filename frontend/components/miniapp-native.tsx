@@ -1,4 +1,5 @@
 'use client';
+import { DeviceLimit } from './miniapp-device-limit';
 import { useMiniAppCopy, type MiniAppCopy } from '@/lib/miniapp-copy';
 import {uploadMiniAppReceipt} from '@/lib/miniapp-http';
 import {MiniAppPaymentCard} from './miniapp-payment-card';
@@ -17,7 +18,7 @@ const titles = (copy: MiniAppCopy): Record<string, string> => ({
   hwid: copy('actions.text.titles_hwid'),
 });
 const operationKey=(action:string,sid?:number)=>`dbot_native_${new URLSearchParams(window.Telegram?.WebApp.initData||'').get('user')||'user'}_${action}_${sid||0}`;
-export function MiniAppNativeAction({action,service,reseller,api,onDone,onBack}:{action:string;service?:any;reseller:boolean;api:API;onDone:(service?:any)=>void;onBack:()=>void}){
+export function MiniAppNativeAction({action,service,reseller,available,api,onDone,onBack}:{available?:number;action:string;service?:any;reseller:boolean;api:API;onDone:(service?:any)=>void;onBack:()=>void}){
  const copy = useMiniAppCopy();
  const [servers,setServers]=useState<{id:number;name:string;provider:string}[]>([]),[server,setServer]=useState(''),[name,setName]=useState(''),[volume,setVolume]=useState('20'),[days,setDays]=useState('30'),[hwid,setHwid]=useState('1');
  const [restoring,setRestoring]=useState(!!service?.panel_id);
@@ -30,14 +31,22 @@ export function MiniAppNativeAction({action,service,reseller,api,onDone,onBack}:
  },[operation?.id,operation?.status,api]);
  async function submit(){if(busy)return;setBusy(true);setError('');try{const body={key,action,service_id:service?.id,server_id:action==='create'?Number(server):undefined,username:name,volume:Number(operation?.request?.volume||volume),days:Number(operation?.request?.days||days),hwid_limit:Number(hwid),confirmed:true};const r=await api<any>(service?.panel_id?`/panels/${service.panel_id}/configurations/${service.panel_operation_id}/actions`:reseller?'/reseller/actions':`/services/${service.id}/actions`,body);setOperation(r)}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
  const finished=operation?.status==='done',failed=['failed','review'].includes(operation?.status),pending=operation&&['queued','processing'].includes(operation.status);
- return <section><div className="ma-page-title"><button className="ma-icon" onClick={onBack} aria-label={copy('actions.text.back')}><ArrowRight/></button><h1>{titles(copy)[action]}</h1></div><div className="ma-card ma-checkout">
+ return <section className="ma-operation" data-action={action}><div className="ma-page-title"><button className="ma-icon" onClick={onBack} aria-label={copy('actions.text.back')}><ArrowRight/></button><h1>{titles(copy)[action]}</h1></div><div className="ma-card ma-checkout">
  {error&&<p className="ma-error" role="alert">{error}</p>}
  {operation?<><p className="ma-order-status" role="status">{finished?copy('actions.text.5c52616718'):failed?copy('actions.text.53c49ec80a'):copy('actions.text.716e124d07')}</p>{operation.result?.message&&<p>{operation.result.message}</p>}{pending&&<p className="ma-muted">{copy('actions.text.789ddc2f38')}</p>}{finished&&<button className="ma-primary" onClick={()=>{sessionStorage.removeItem(operationKey(action,service?.id));onDone(operation.result?.service)}}><Check/>{copy('actions.button.33cb61ca36')}</button>}{(failed||pending)&&service?.panel_id&&operation.result?.retryable&&<button className="ma-primary" disabled={busy} onClick={()=>void submit()}><RefreshCw/>{copy('actions.button.03c7513d90')}</button>}{failed&&<button className="ma-secondary" onClick={onBack}>{copy('actions.button.84cb484081')}</button>}</>:<>
  {service&&<p>{copy('actions.text.f2dabef730')} <bdi>{service.username}</bdi></p>}
  {action==='create'&&<><label>{copy('actions.text.f019da3ec8')}<select value={server} onChange={e=>setServer(e.target.value)}>{servers.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>{!servers.length&&<p className="ma-muted">{copy('actions.text.95a7c0b035')}</p>}<label>{copy('actions.text.8dd76cd53c')}<input value={name} dir="ltr" maxLength={32} onChange={e=>setName(e.target.value)} placeholder="MyCustomer"/></label></>}
+ {['create','renew','add_volume','add_days'].includes(action) && <div className="ma-grid">
  {['create','renew','add_volume'].includes(action)&&<label>{action==='add_volume'||service?.panel_id?copy('actions.text.09332798d7'):copy('actions.text.e8cd7667e6')}<input type="number" inputMode="decimal" value={volume} min={service?.panel_id?1:0.1} step={service?.panel_id?1:0.1} max="1000000" onChange={e=>setVolume(e.target.value)}/></label>}
  {['create','renew','add_days'].includes(action)&&<label>{action==='add_days'?copy('actions.text.077acb1e4d'):copy('actions.text.472aaff9de')}<input type="number" inputMode="numeric" min="1" max="3650" value={days} onChange={e=>setDays(e.target.value)}/></label>}
- {action==='create'&&<label>{copy('actions.text.6766bd7c12')}<input type="number" min="0" max="10" value={hwid} onChange={e=>setHwid(e.target.value)}/></label>}
+ </div>}
+ {action==='create'&&<DeviceLimit label={copy('actions.text.6766bd7c12')} value={hwid} disabled={busy} onChange={setHwid} />}
+ {action === 'create' && available != null && Number(volume) > 0 && Number(volume) * 1024**3 <= available && (
+   <div className="ma-total ma-row">
+     <span><ShieldCheck size={17} />{copy('home.text.new_balance')}</span>
+     <strong>{fa(available / 1024**3 - Number(volume))} گیگ</strong>
+   </div>
+ )}
  {service?.panel_id&&action==='renew'&&<p className="ma-muted">{copy('actions.text.36697d3eec')}</p>}{action==='delete'&&<p className="ma-error">{reseller?copy('actions.text.e6242b8d78'):copy('actions.text.8cee386881')}</p>}
  {action==='revoke'&&<p className="ma-muted">{copy('actions.text.d88dbcab73')}</p>}
  {action==='hwid'&&<p className="ma-muted">{copy('actions.text.25b50ba6af')}</p>}
@@ -47,7 +56,7 @@ export function MiniAppNativeAction({action,service,reseller,api,onDone,onBack}:
 }
 
 type Fund={id:number;key:string;kind:string;status:string;title:string;amount:number;card?:{number:string;owner:string};receipt_uploaded:boolean;rejection_reason?:string};
-export function MiniAppFunding({kind,payg,api,initialId,panelId,onBack,onDone,refreshKey=0}:{kind:string;payg:boolean;api:API;initialId?:number;panelId?:number;refreshKey?:number;onBack:()=>void;onDone:()=>void}){
+export function MiniAppFunding({kind,payg,credit,available,api,initialId,panelId,onBack,onDone,refreshKey=0}:{credit?:number|null;available?:number;kind:string;payg:boolean;api:API;initialId?:number;panelId?:number;refreshKey?:number;onBack:()=>void;onDone:()=>void}){
  const copy = useMiniAppCopy();
  const [packages,setPackages]=useState<{id:number;title:string;price:string;volume_gb:number;server_id:number;custom_tariff?:any}[]>([]),[pid,setPid]=useState(''),[amount,setAmount]=useState('100000'),[discount,setDiscount]=useState(''),[quote,setQuote]=useState<any>(null),[order,setOrder]=useState<Fund|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[file,setFile]=useState<File|null>(null);
  const [servers,setServers]=useState<{id:number;name:string}[]>([]),[serverId,setServerId]=useState('');
@@ -62,8 +71,9 @@ export function MiniAppFunding({kind,payg,api,initialId,panelId,onBack,onDone,re
  async function price(){if(busy)return;setBusy(true);setError('');try{setQuote(await api<any>('/funding/quote',payload))}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
  async function buy(method:string){if(busy||!quote)return;setBusy(true);setError('');try{setOrder(await api<Fund>('/funding',{...payload,method,expected_amount:quote.amount}))}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
  async function upload(){if(!file||!order||busy)return;setBusy(true);setError('');try{setOrder(await uploadMiniAppReceipt<Fund>(api,`/funding/${order.id}/receipt`,`/funding/${order.id}`,file));setFile(null)}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
+  const selectedPackage = packages.find(p => p.id === Number(pid) && p.server_id === Number(serverId));
   return (
-    <section>
+    <section className="ma-funding" data-fund={order ? 'receipt' : quote ? 'quote' : kind}>
       <div className="ma-page-title">
         <button className="ma-icon" onClick={onBack} aria-label={copy('actions.text.back')}>
           <ArrowRight />
@@ -77,6 +87,14 @@ export function MiniAppFunding({kind,payg,api,initialId,panelId,onBack,onDone,re
                 ? copy('actions.text.d4a4aa9e38')
                 : copy('actions.text.6ba359372c')}
         </h1>
+        {!order && !quote && credit != null && (
+          <div className="ma-current"><small>{copy('home.text.balance')}</small>
+            <strong>{fa(credit)} {copy('actions.text.306eba5069')}</strong></div>
+        )}
+        {!order && !quote && available != null && (
+          <div className="ma-current"><small>{copy('home.text.current_volume')}</small>
+            <strong>{fa(available / 1024**3)} گیگ</strong></div>
+        )}
       </div>
       <div className="ma-card ma-checkout">
         {error && (
@@ -191,18 +209,20 @@ export function MiniAppFunding({kind,payg,api,initialId,panelId,onBack,onDone,re
                     ))}
                   </select>
                 </label>
-                <label>
-                  {copy('actions.text.b6e8395389')}
-                  <select value={pid} onChange={(e) => setPid(e.target.value)}>
-                    {packages
-                      .filter((p) => p.server_id === Number(serverId))
-                      .map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.title} · {p.price}
-                        </option>
-                      ))}
-                  </select>
-                </label>
+                <fieldset className="ma-pick">
+                  <legend>{copy('actions.text.b6e8395389')}</legend>
+                  {packages.filter((p) => p.server_id === Number(serverId)).map((p) => (
+                    <label className={'ma-choice ma-card' + (p.id === Number(pid) ? ' is-chosen' : '')} key={p.id}>
+                      <Wallet size={19} />
+                      <span className="ma-option"><strong>{p.title}</strong>
+                        {!p.custom_tariff && <small>{fa(p.volume_gb)} گیگ</small>}
+                      </span>
+                      <b className="ma-price">{p.price}</b>
+                      <input type="radio" name="package" checked={p.id === Number(pid)}
+                        disabled={busy} onChange={() => setPid(String(p.id))} />
+                    </label>
+                  ))}
+                </fieldset>
                 <>
                   {custom && (
                     <>
@@ -299,6 +319,13 @@ export function MiniAppFunding({kind,payg,api,initialId,panelId,onBack,onDone,re
                 </label>
               </>
             )}
+            {kind === 'reseller_package' && selectedPackage && !custom && (
+              <div className="ma-total ma-row"><span>{copy('home.text.amount')}</span><strong>{selectedPackage.price}</strong></div>
+            )}
+            {(kind === 'wallet_topup' || kind === 'panel_wallet') && credit != null && Number(amount) >= 10000 && Number(amount) <= 10000000000 && (
+              <div className="ma-total ma-row"><span>{copy('home.text.after_credit')}</span>
+                <strong>{fa(Number(credit) + Number(amount))} {copy('actions.text.306eba5069')}</strong></div>
+            )}
             <button
               className="ma-primary"
               disabled={busy || (kind === 'reseller_package' && !pid)}
@@ -346,7 +373,7 @@ export function MiniAppRenewal({
     };
   }, [api, service.id]);
   return (
-    <section>
+    <section className="ma-renewal">
       {!chosen && (
         <>
           <div className="ma-page-title">

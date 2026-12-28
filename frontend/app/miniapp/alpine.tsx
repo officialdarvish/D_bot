@@ -1,15 +1,15 @@
 'use client';
 import { useState } from 'react';
-import { ArrowLeft, ArrowRight, Cloud, Layers3, Rocket, Ticket } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Coins, Layers3 } from 'lucide-react';
 import { useMiniAppCopy } from '@/lib/miniapp-copy';
 
 export function AlpineTitle({ context, title, back }: { context: string; title: string; back: () => void }) {
   const copy = useMiniAppCopy();
   return (
     <div className="ma-page-title">
-      <button className="ma-back" onClick={back} aria-label={copy('home.text.back')}>
+      <button className="ma-back" onClick={back} aria-label={copy('home.text.back')} title={context}>
         <ArrowRight size={17} />
-        {context}
+        <span className="sr-only">{context}</span>
       </button>
       <h1>{title}</h1>
     </div>
@@ -36,7 +36,6 @@ type Option = {
   custom_tariff?: unknown;
 };
 
-const icons = [Cloud, Layers3, Rocket];
 const fa = new Intl.NumberFormat('fa-IR', { maximumFractionDigits: 1 });
 
 // A visual selection stays local. Only Continue opens the existing checkout.
@@ -66,15 +65,12 @@ export function PlanChoices({
       <fieldset className="ma-plan-list">
         <legend className="sr-only">{copy('home.text.a162f5e489')}</legend>
         {items.map((plan, index) => {
-          const Icon = icons[index % icons.length];
           return (
             <label
               key={plan.id}
               className={'ma-card ma-plan ma-choice' + (selected?.id === plan.id ? ' is-chosen' : '')}
             >
-              <span className="ma-tile">
-                <Icon size={21} />
-              </span>
+              <span className="ma-peak" aria-hidden="true" data-peak={index % 3} />
               <span className="ma-option">
                 <strong>{plan.title}</strong>
                 {!plan.custom_tariff && (
@@ -98,10 +94,13 @@ export function PlanChoices({
       </fieldset>
       {items.length > 0 ? (
         <>
-          <p className="ma-tip">
-            <Ticket size={18} />
-            {copy('home.text.plan_hint')}
-          </p>
+          {selected && !selected.custom_tariff && (
+            <div className="ma-total ma-row" aria-live="polite">
+              <span><Coins size={18} /> {copy('home.text.amount')}</span>
+              <strong>{selected.price}</strong>
+            </div>
+          )}
+          <small className="ma-quote-note">{copy('home.text.plan_hint')}</small>
           <button
             className="ma-primary"
             disabled={!selected}

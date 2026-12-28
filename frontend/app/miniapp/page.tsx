@@ -1,6 +1,6 @@
 'use client';
 import { AlpineTitle, CapacityBar, PlanChoices } from './alpine';
-import { ArrowLeftRight, CalendarDays, ChevronLeft, BookOpen, Database, Fingerprint, Link2Off, ReceiptText, ScrollText, ShoppingBag, UserRound, UserRoundCheck } from 'lucide-react';
+import { Rocket, Clock3, Gauge, Coins, Calendar, ArrowLeftRight, CalendarDays, ChevronLeft, BookOpen, Database, Fingerprint, Link2Off, ReceiptText, ScrollText, ShoppingCart, UserRoundCheck } from 'lucide-react';
 import {miniAppRequest} from '@/lib/miniapp-http';
 import {MiniAppCopyContext, miniAppText, type CopyOverrides, type MiniAppCopy} from '@/lib/miniapp-copy';
 import {NxProfiles} from '@/components/nx-profiles';
@@ -8,14 +8,13 @@ import {RebeccaLinks} from '@/components/rebecca-links';
 import {MiniAppContent} from '@/components/miniapp-content';
 import {errorMessage} from '@/lib/error-message';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowUpRight, Check, Copy, Crown, ExternalLink, Headphones, Home, Layers3, Plus, QrCode, RefreshCw, Search, Server, Settings2, ShieldCheck, Sparkles, Trash2, Users, Wallet, X, Zap } from 'lucide-react';
+import { ArrowUpRight, Check, Copy, Crown, ExternalLink, Headphones, Home, Layers3, Plus, QrCode, RefreshCw, Search, Server, Settings2, ShieldCheck, Trash2, Users, Wallet, X, Zap } from 'lucide-react';
 import './miniapp.css';
 import {MiniAppConversion} from '@/components/miniapp-conversion';
 import {MiniAppResellerJoin} from '@/components/miniapp-reseller-join';
 import {MiniAppOwnership} from '@/components/miniapp-ownership';
 import {MiniAppTrial} from '@/components/miniapp-trial';
 import {PanelConfigCreate} from '@/components/panel-config-create';
-import {PanelWalletCard} from '@/components/panel-wallet-card';
 import {MiniAppNativeAction,MiniAppFunding,MiniAppRenewal,MiniAppTracking} from '@/components/miniapp-native';
 import {MiniAppPurchaseSteps} from '@/components/miniapp-purchase-steps';
 import { MiniAppCheckout, type MiniAppOrder } from '@/components/miniapp-checkout';
@@ -71,7 +70,7 @@ export default function MiniApp(){
    if(result.buttons.buy){const catalog=await api<{plans:Plan[];categories:Category[]}>('/plans');if(alive.current&&version===loadVersion.current){setPlans(catalog.plans);setCategories(catalog.categories)}}
  }catch(e){if(alive.current&&version===loadVersion.current)setError((e as Error).message)}finally{if(alive.current&&version===loadVersion.current)setLoading(false)}},[api]);
  useEffect(()=>{alive.current=true;let tries=0;let timer:number;
-   const connect=()=>{const tg=window.Telegram?.WebApp;if(!tg&&tries++<40){timer=window.setTimeout(connect,100);return;}setOutsideEnglish(!tg?.initData && /^en/i.test(navigator.language));telegram.current=tg||null;tg?.ready();tg?.expand();tg?.setHeaderColor?.('#021324');tg?.setBackgroundColor?.('#021324');if(tg?.isVersionAtLeast?.('7.10'))tg.setBottomBarColor?.('#021324');void load();};timer=window.setTimeout(connect,0);
+   const connect=()=>{const tg=window.Telegram?.WebApp;if(!tg&&tries++<40){timer=window.setTimeout(connect,100);return;}setOutsideEnglish(!tg?.initData && /^en/i.test(navigator.language));telegram.current=tg||null;tg?.ready();tg?.expand();tg?.setHeaderColor?.('#011224');tg?.setBackgroundColor?.('#001324');if(tg?.isVersionAtLeast?.('7.10'))tg.setBottomBarColor?.('#001121');void load();};timer=window.setTimeout(connect,0);
    return()=>{alive.current=false;clearTimeout(timer);if(qrRef.current)URL.revokeObjectURL(qrRef.current)};
  },[load]);
  useEffect(()=>{if(!data)return;let live=true,inFlight=false;const timer=setInterval(async()=>{if(document.visibilityState==='hidden'||inFlight)return;inFlight=true;const version=loadVersion.current;try{const r=await api<{panels:PurchasedPanel[]}>('/panels');if(live&&version===loadVersion.current)setData(old=>old?{...old,panels:r.panels}:old)}catch{}finally{inFlight=false}},10000);return()=>{live=false;clearInterval(timer)}},[!!data,api]);
@@ -145,11 +144,11 @@ export default function MiniApp(){
       : filtered.find((p) => p.id === chosen);
   const tabs = [
     { id: 'home' as Page, label: copy('home.button.tab_home'), icon: Home, enabled: true },
-    { id: 'buy' as Page, label: copy('home.button.tab_buy'), icon: ShoppingBag, enabled: data?.buttons.buy },
+    { id: 'buy' as Page, label: copy('home.button.tab_buy'), icon: ShoppingCart, enabled: data?.buttons.buy },
     {
       id: 'services' as Page,
       label: copy('home.button.tab_services'),
-      icon: Layers3,
+      icon: Settings2,
       enabled: data?.buttons.my_services,
     },
     {
@@ -184,7 +183,6 @@ export default function MiniApp(){
   const card = (s: Service) => {
     const customer = page === 'reseller';
     const home = page === 'home';
-    const Icon = customer ? UserRound : ShieldCheck;
     const open = () => {
       setSelected(s);
       setError('');
@@ -193,15 +191,41 @@ export default function MiniApp(){
     const personal = !s.panel_id && !s.reseller;
     const origin =
       s.source_label || (s.reseller ? copy('home.button.cb281458d2') : copy('home.button.202a5a0d44'));
+    if (customer || home) {
+      return (
+        <button
+          key={[s.panel_id, s.reseller, s.id].join('-')}
+          className={home ? 'ma-card ma-featured' : 'ma-card ma-client'}
+          onClick={open}
+          title={copy('home.button.d0a7d1f83d')}
+        >
+          <span className="ma-sub-name">
+            <span className={'ma-badge ' + (s.active ? '' : 'off')}>
+              {s.active ? copy('home.button.6f63796667') : copy('home.button.d9ba416811')}
+            </span>
+            <strong><bdi>{s.username}</bdi></strong>
+            {s.title && s.title !== s.username && <small><bdi>{s.title}</bdi></small>}
+          </span>
+          <span className="ma-sub-info">
+            <span><Layers3 size={17} />{remaining(s)}</span>
+            <span><CalendarDays size={17} />{timeLeft(s)}</span>
+          </span>
+          {home && !s.unlimited && s.remaining_bytes !== null && <CapacityBar remaining={100 - pct(s)} />}
+          {customer && <ChevronLeft size={17} />}
+          {s.stale && <small className="ma-stale">{copy('home.text.64ad5cc2e6')}</small>}
+          <span className="sr-only">{s.server} · {origin} · {usage(s)} · {copy('home.button.d0a7d1f83d')}</span>
+        </button>
+      );
+    }
     return (
       <article
         key={[s.panel_id, s.reseller, s.id].join('-')}
-        className={'ma-card ma-service' + (customer ? ' ma-customer' : '')}
+        className="ma-card ma-service"
       >
         <button className="ma-service-open" onClick={open} title={copy('home.button.d0a7d1f83d')}>
           <span className="ma-row">
             <span className="ma-tile">
-              <Icon size={22} />
+              <ShieldCheck size={22} />
             </span>
             <span className="ma-service-title">
               <strong dir="auto">{s.username}</strong>
@@ -218,42 +242,27 @@ export default function MiniApp(){
               {s.active ? copy('home.button.6f63796667') : copy('home.button.d9ba416811')}
             </span>
           </span>
-          {home && (
-            <span className="ma-row ma-remaining">
-              <small>{copy('home.text.acc620dd99')}</small>
-              <strong>{remaining(s)}</strong>
-            </span>
-          )}
-          {!customer && s.remaining_bytes !== null && <CapacityBar remaining={100 - pct(s)} />}
+          {!s.unlimited && s.remaining_bytes !== null && <CapacityBar remaining={100 - pct(s)} />}
           <span className="ma-row ma-service-meta">
-            {!home && (
-              <span>
-                <Database size={16} />
-                {remaining(s)}
-              </span>
-            )}
-            <span>
-              <CalendarDays size={16} />
-              {timeLeft(s)}
-            </span>
-            {(customer || home) && <ChevronLeft size={17} />}
+            <span><Database size={16} />{remaining(s)}</span>
+            <span><CalendarDays size={16} />{timeLeft(s)}</span>
           </span>
           {s.stale && <small className="ma-stale">{copy('home.text.64ad5cc2e6')}</small>}
           <span className="sr-only">
             {copy('home.button.d0a7d1f83d')} · {usage(s)}
           </span>
         </button>
-        {!customer && personal && (
+        {personal && (
           <div className="ma-service-actions">
             <button
-              className={home ? 'ma-secondary' : 'ma-primary'}
+              className="ma-primary"
               disabled={busy}
               onClick={() => setRenewal(s)}
             >
               <RefreshCw size={17} />
               {copy('home.button.quick_renew')}
             </button>
-            {!home && s.active && s.provider !== 'mikrotik' && (
+            {s.active && s.provider !== 'mikrotik' && (
               <button className="ma-secondary" disabled={busy} onClick={() => void getLink('copy', s)}>
                 <Copy size={17} />
                 {copy('home.button.ac0faf914a')}
@@ -408,6 +417,7 @@ export default function MiniApp(){
             ) : nativeAction ? (
               <MiniAppNativeAction
                 {...nativeAction}
+                available={!payg ? partner?.available_bytes : undefined}
                 api={api}
                 onBack={() => setNativeAction(null)}
                 onDone={(service) => {
@@ -422,6 +432,10 @@ export default function MiniApp(){
                 refreshKey={refreshKey}
                 key={funding.kind + ':' + (funding.id || 'new')}
                 kind={funding.kind}
+                credit={funding.kind === 'wallet_topup' ? data.user.balance :
+                  funding.kind === 'reseller_wallet' ? partner?.wallet_balance_irt :
+                  panels.find((p) => p.id === funding.panelId && p.billing_mode !== 'volume')?.balance}
+                available={funding.kind === 'reseller_package' ? partner?.available_bytes : undefined}
                 payg={!!payg}
                 initialId={funding.id}
                 panelId={funding.panelId}
@@ -446,54 +460,46 @@ export default function MiniApp(){
                 }}
               />
             ) : selected ? (
-              <section className="ma-detail">
+              <section className="ma-detail" data-client={!!(selected.reseller || selected.panel_id)}>
                 <AlpineTitle
-                  context={copy('home.text.7f1fb3358b')}
-                  title={selected.username}
+                  context={selected.username}
+                  title={copy('home.text.7f1fb3358b', undefined,
+                    copy(selected.reseller || selected.panel_id ? 'home.text.client' : 'home.text.details'))}
                   back={() => setSelected(null)}
                 />
                 {selected.checkout_delivery && selected.source !== 'trial' && (
                   <MiniAppPurchaseSteps current={5} />
                 )}
-                <div className="ma-card ma-detail-hero">
-                  <div className="ma-row">
-                    <span className="ma-tile">
-                      <ShieldCheck size={23} />
-                    </span>
-                    <div className="ma-service-title">
-                      <strong dir="auto">{selected.title || selected.username}</strong>
-                      <small>
-                        {selected.server} ·{' '}
-                        {selected.source_label ||
-                          (selected.reseller ? copy('home.text.cb281458d2') : copy('home.text.202a5a0d44'))}
-                      </small>
+                <div className="ma-detail-hero">
+                  {!selected.reseller && !selected.panel_id && (
+                    <div className="ma-meter" style={{ backgroundImage:
+                      'conic-gradient(var(--ma-accent) ' +
+                      (selected.unlimited ? 100 : 100 - pct(selected)) + '%, #345474 0)' }}>
+                      <b>{selected.unlimited ? '∞' : fa(100 - pct(selected)) + '٪'}</b>
                     </div>
+                  )}
+                  <div className="ma-owner">
+                    <h2><bdi>{selected.username}</bdi></h2>
                     <span className={'ma-badge ' + (selected.active ? '' : 'off')}>
                       {selected.active ? copy('home.text.6f63796667') : copy('home.text.d9ba416811')}
                     </span>
+                    <small>
+                      {selected.title && selected.title !== selected.username && <><bdi>{selected.title}</bdi> · </>}
+                      {selected.server} · {selected.source_label ||
+                        (selected.reseller ? copy('home.text.cb281458d2') : copy('home.text.202a5a0d44'))}
+                    </small>
                   </div>
-                  <div className="ma-row ma-remaining">
-                    <span>{copy('home.text.acc620dd99')}</span>
-                    <strong>{remaining(selected)}</strong>
+                  <div className="ma-stats">
+                    <div><small><Layers3 size={16} /> {copy('home.text.acc620dd99')}</small>
+                      <b>{remaining(selected)}</b>
+                    </div>
+                    <div><small><CalendarDays size={16} /> {copy('home.text.validity')}</small>
+                      <b>{timeLeft(selected)}</b>
+                    </div>
                   </div>
-                  {selected.remaining_bytes !== null && <CapacityBar remaining={100 - pct(selected)} />}
-                  <div className="ma-row ma-muted">
+                  <div className="ma-row ma-muted ma-detail-usage">
                     <span>{usage(selected)}</span>
-                    {!selected.unlimited && (
-                      <span>
-                        {fa(pct(selected))}٪ {copy('home.text.5877b032a2')}
-                      </span>
-                    )}
-                  </div>
-                  <div className="ma-row ma-expiry">
-                    <span>
-                      {copy('home.text.c1185c0e7c')} · {date(selected.expires_at)}
-                    </span>
-                    <b>
-                      {days(selected.expires_at) === null
-                        ? copy('home.text.975a84eddd')
-                        : copy('home.text.days_until_end', { days: fa(days(selected.expires_at)!) })}
-                    </b>
+                    <span>{copy('home.text.c1185c0e7c')} · {date(selected.expires_at)}</span>
                   </div>
                   {selected.stale && <small className="ma-stale">{copy('home.text.64ad5cc2e6')}</small>}
                 </div>
@@ -557,10 +563,20 @@ export default function MiniApp(){
                 )}
                 {selected.provider !== 'mikrotik' && (
                   <>
-                    <button className="ma-primary" disabled={busy} onClick={() => void getLink('happ')}>
-                      <ArrowUpRight size={20} />
-                      {copy('home.button.69e3a2eefc')}
-                    </button>
+                    <div className="ma-connect">
+                      <button className="ma-secondary" disabled={busy} onClick={() => void getLink('happ')}>
+                        <ArrowUpRight size={20} />
+                        {copy('home.button.69e3a2eefc')}
+                      </button>
+                      <button className="ma-secondary" disabled={busy} onClick={() => void getLink('copy')}>
+                        <Copy size={18} />
+                        {copy('home.button.ac0faf914a')}
+                      </button>
+                      <button className="ma-secondary" disabled={busy} onClick={() => void getLink('qr')}>
+                        <QrCode size={18} />
+                        {copy('home.button.9dadc0483d')}
+                      </button>
+                    </div>
                     {happ && (
                       <button
                         className="ma-primary"
@@ -573,16 +589,6 @@ export default function MiniApp(){
                         {copy('home.button.491a239671')}
                       </button>
                     )}
-                    <div className="ma-grid">
-                      <button className="ma-secondary" disabled={busy} onClick={() => void getLink('copy')}>
-                        <Copy size={18} />
-                        {copy('home.button.ac0faf914a')}
-                      </button>
-                      <button className="ma-secondary" disabled={busy} onClick={() => void getLink('qr')}>
-                        <QrCode size={18} />
-                        {copy('home.button.9dadc0483d')}
-                      </button>
-                    </div>
                   </>
                 )}
                 {selected.panel_id ? (
@@ -608,7 +614,7 @@ export default function MiniApp(){
                         >
                           <a.icon size={22} />
                           <span>{a.label}</span>
-                          <small>{copy('home.text.2d20e0f1c7')}</small>
+                          <ChevronLeft size={17} />
                         </button>
                       ))}
                     </div>
@@ -639,7 +645,7 @@ export default function MiniApp(){
                         >
                           <a.icon size={22} />
                           <span>{a.label}</span>
-                          <small>{copy('home.text.5334991787')}</small>
+                          <ChevronLeft size={17} />
                         </button>
                       ))}
                     </div>
@@ -724,7 +730,7 @@ export default function MiniApp(){
                     <small>{partner ? copy('home.text.911e4a98e8') : copy('home.text.9aea9b005a')}</small>
                   )}
                   <h1>{copy('home.text.greeting', { name: data.user.name })}</h1>
-                  {data.config.welcome && <p>{data.config.welcome}</p>}
+                  <p>{data.config.welcome || copy('home.text.intro')}</p>
                 </div>
                 {data.buttons.account && (
                   <div className="ma-card ma-wallet">
@@ -797,9 +803,9 @@ export default function MiniApp(){
                 {data.buttons.my_services && (
                   <>
                     <div className="ma-row ma-section">
-                      <h2>{copy('home.text.567d19e848')}</h2>
+                      <h2><Layers3 size={20} /> {copy('home.text.567d19e848')}</h2>
                       <button className="ma-text" onClick={() => go('services')}>
-                        {copy('home.button.view_all')}
+                        {copy('home.button.view_all')} <ChevronLeft size={15} />
                       </button>
                     </div>
                     {services.length ? (
@@ -813,6 +819,26 @@ export default function MiniApp(){
                   </>
                 )}
 
+                <div className="ma-shortcuts ma-quick">
+                  {data.buttons.tutorials && (
+                    <button onClick={() => setContent('tutorials')}>
+                      <BookOpen size={23} />
+                      {copy('home.button.tutorials', undefined, copy('home.text.guide_short'))}
+                    </button>
+                  )}
+                  {data.config.show_support && data.config.support_url && (
+                    <button title={copy('home.text.4164823b31')} onClick={support}>
+                      <Headphones size={23} />
+                      {copy('home.button.support', undefined, copy('home.text.support_short'))}
+                    </button>
+                  )}
+                  {data.buttons.test_account && (
+                    <button title={copy('home.text.9e3b609e32')} onClick={() => setTrial(true)}>
+                      <Rocket size={23} />
+                      {copy('home.button.trial', undefined, data.button_labels?.test_account || copy('home.text.trial_short'))}
+                    </button>
+                  )}
+                </div>
                 {!!data.config.links.length && (
                   <div className="ma-shortcuts">
                     {data.config.links.map((l) => (
@@ -824,20 +850,6 @@ export default function MiniApp(){
                     ))}
                   </div>
                 )}
-                <div className="ma-shortcuts">
-                  {data.buttons.tutorials && (
-                    <button onClick={() => setContent('tutorials')}>
-                      <BookOpen size={21} />
-                      {copy('home.button.tutorials', undefined, 'آموزش اتصال')}
-                    </button>
-                  )}
-                  {data.config.show_support && data.config.support_url && (
-                    <button title={copy('home.text.4164823b31')} onClick={support}>
-                      <Headphones size={21} />
-                      {copy('home.button.support')}
-                    </button>
-                  )}
-                </div>
                 {data.buttons.my_services && (
                   <div className="ma-grid">
                     <div className="ma-card ma-stat">
@@ -861,18 +873,6 @@ export default function MiniApp(){
                     <ScrollText size={21} />
                     {copy('home.button.rules', undefined, 'قوانین استفاده')}
                     <ChevronLeft size={18} />
-                  </button>
-                )}
-                {data.buttons.test_account && (
-                  <button className="ma-action ma-trial-action" onClick={() => setTrial(true)}>
-                    <span className="ma-support-art">
-                      <Sparkles size={25} />
-                    </span>
-                    <span className="ma-action-copy">
-                      <b>{copy('home.button.trial', undefined, data.button_labels?.test_account)}</b>{' '}
-                      <small>{copy('home.text.9e3b609e32')}</small>
-                    </span>
-                    <ArrowUpRight size={20} />
                   </button>
                 )}
                 {data.buttons.reseller_request && !partner && !panels.length && (
@@ -1013,129 +1013,82 @@ export default function MiniApp(){
               <section className="ma-panels">
                 <AlpineTitle
                   context={copy('home.text.44e84e7aba', undefined, copy('home.button.tab_reseller'))}
-                  title={copy('home.text.db20495cb7')}
+                  title={copy('home.text.db20495cb7', undefined, copy('home.text.panels'))}
                   back={() => go('home')}
                 />
+                {panels.map((panel) => {
+                  const volume = panel.billing_mode === 'volume';
+                  return (
+                    <article key={panel.id} className="ma-sales">
+                      <div className="ma-sales-face" data-theme={panel.theme}>
+                        <h2><bdi>{panel.username}</bdi></h2>
+                        <small>{panel.server}</small>
+                        <span className={'ma-badge ' + (panel.active && !panel.suspended ? '' : 'off')}>
+                          {panel.active && !panel.suspended ? copy('home.text.6f63796667') : copy('home.text.d9ba416811')}
+                        </span>
+                        <small>{copy(volume ? 'home.text.volume' : 'home.text.balance')}</small>
+                        <strong>{volume ? gb(panel.available_bytes || 0) : fa(panel.balance) + ' ' + copy('home.text.306eba5069')}</strong>
+                        <small><bdi>{panel.holder || data.user.name}</bdi> · #{fa(panel.id)}</small>
+                      </div>
+                      <div className="ma-grid">
+                        <button className="ma-primary"
+                          disabled={!!panel.transition || !panel.active ||
+                            (volume ? (panel.available_bytes || 0) < 1024 ** 3 : panel.balance <= 0)}
+                          onClick={() => setPanelCreate(panel.id)}>
+                          <Plus size={18} /> {copy('home.button.46e627cc25')}
+                        </button>
+                        <button className="ma-secondary" disabled={!!panel.transition}
+                          onClick={() => setFunding({ kind: 'panel_wallet', panelId: panel.id })}>
+                          <Coins size={18} /> {copy('wallet.button.d4a4aa9e38')}
+                        </button>
+                      </div>
+                      {panel.suspended && <p className="ma-error">{copy('home.text.59af21c99e')}</p>}
+                      <dl className="ma-card ma-ledger">
+                        <div><dt><Layers3 />{copy('home.text.d68461d9f6')}</dt><dd>{gb(panel.traffic_bytes)}</dd></div>
+                        <div><dt><ReceiptText />{copy('home.text.026e85dd54')}</dt><dd>{fa(panel.charged)} {copy('home.text.306eba5069')}</dd></div>
+                        <div><dt><Gauge />{copy('home.text.rate')}</dt><dd>{fa(panel.gb_price)} {copy('home.text.306eba5069')}</dd></div>
+                        <div><dt><Clock3 />{copy('home.text.hour_rate')}</dt><dd>{fa(panel.hourly_price)} {copy('home.text.306eba5069')}</dd></div>
+                        <div><dt><Calendar />{copy('home.text.hours')}</dt><dd>{fa(panel.billable_seconds / 3600)}</dd></div>
+                        <div><dt><Users />{copy('home.text.limit')}</dt><dd>{panel.max_users ? fa(panel.max_users) : copy('home.text.58c54168f8')}</dd></div>
+                      </dl>
+                      {panel.login_url && (
+                        <button className="ma-text ma-open-panel" onClick={() => openLink(panel.login_url)}>
+                          <ExternalLink size={18} />{copy('home.button.08523c24ae', undefined, copy('home.button.open_panel'))}
+                        </button>
+                      )}
+                    </article>
+                  );
+                })}
                 <p className="ma-muted">{copy('home.text.90165ef9e6')}</p>
-                {panels.map((panel) => (
-                  <div key={panel.id} className="ma-card">
-                    <div className="ma-row">
-                      <h2 dir="ltr">{panel.username}</h2>
-                      <span className={'ma-badge ' + (panel.active ? '' : 'off')}>
-                        {panel.active ? copy('home.text.6f63796667') : copy('home.text.d9ba416811')}
-                      </span>
-                    </div>
-                    <p className="ma-muted">{panel.server}</p>
-                    <PanelWalletCard
-                      theme={panel.theme}
-                      holder={panel.holder || data.user.name}
-                      reference={String(panel.id)}
-                      balance={panel.balance}
-                      volume={panel.billing_mode === 'volume'}
-                      available={panel.available_bytes || 0}
-                      suspended={panel.suspended}
-                      disabled={!!panel.transition}
-                      onRecharge={() => setFunding({ kind: 'panel_wallet', panelId: panel.id })}
-                    />
-                    <button
-                      className="ma-panel-build"
-                      disabled={
-                        !!panel.transition ||
-                        !panel.active ||
-                        (panel.billing_mode === 'volume'
-                          ? (panel.available_bytes || 0) < 1024 ** 3
-                          : panel.balance <= 0)
-                      }
-                      onClick={() => setPanelCreate(panel.id)}
-                    >
-                      <Layers3 size={22} />
-                      <span>
-                        <b>{copy('home.button.46e627cc25')}</b>
-                        <small>{copy('home.text.067ecee8d3')}</small>
-                      </span>
-                      <Plus size={20} />
-                    </button>
-                    <div className="ma-stats">
-                      <div>
-                        <small>{copy('home.text.d68461d9f6')}</small>
-                        <b>{gb(panel.traffic_bytes)}</b>
-                      </div>
-                      <div>
-                        <small>{copy('home.text.026e85dd54')}</small>
-                        <b>
-                          {fa(panel.charged)} {copy('home.text.306eba5069')}
-                        </b>
-                      </div>
-                    </div>
-                    <p className="ma-muted">
-                      {copy('home.text.b7b3c0f305')} {fa(panel.gb_price)} {copy('home.text.3f80f9eae7')}{' '}
-                      {fa(panel.hourly_price)} {copy('home.text.306eba5069')}
-                    </p>
-                    <p className="ma-muted">
-                      {copy('home.text.7c2f786216')}{' '}
-                      {panel.max_users ? fa(panel.max_users) : copy('home.text.58c54168f8')}{' '}
-                      {copy('home.text.92233170cf')} {fa(panel.billable_seconds / 3600)}{' '}
-                      {copy('home.text.4dbe762d48')}
-                    </p>
-                    {panel.suspended && <p className="ma-error">{copy('home.text.59af21c99e')}</p>}
-                    {panel.login_url && (
-                      <button className="ma-secondary" onClick={() => openLink(panel.login_url)}>
-                        <ExternalLink size={18} />
-                        {copy('home.button.08523c24ae')}
-                      </button>
-                    )}
-                  </div>
-                ))}
                 {!panels.length && <p className="ma-muted">{copy('home.text.4e513ba0a7')}</p>}
               </section>
             ) : page === 'reseller' && partner ? (
-              <section className="ma-partner-page">
+              <section className="ma-partner-page" data-metered={payg}>
                 <AlpineTitle
                   context={copy('home.text.c54b8bee56', undefined, copy('home.text.sales'))}
-                  title={copy('home.text.8c4ff8e20c')}
+                  title={copy('home.text.8c4ff8e20c', undefined, copy(payg ? 'home.text.metered' : 'home.text.partner'))}
                   back={() => go('home')}
                 />
-                <div className="ma-partner-hero">
-                  <p>{payg ? copy('home.text.dd48ba3ebd') : copy('home.text.04f337aec5')}</p>
-                  <div className="ma-partner-orbit" aria-hidden="true">
-                    <Crown size={60} />
-                  </div>
-                  <div className="ma-row">
-                    <span className={'ma-badge ' + (partner.active ? '' : 'off')}>
-                      {partner.active ? copy('home.text.349800a698') : copy('home.text.179823c5b4')}
-                    </span>
-                    <small>
-                      {copy('home.text.e18fd29fef')} {date(partner.expires_at)}
-                    </small>
-                  </div>
-                </div>
-                <div className="ma-card ma-inventory">
-                  <small>{payg ? copy('home.text.3a9c2c3c5e') : copy('home.text.d0d38a5006')}</small>
-                  <strong>{payg ? fa(partner.wallet_balance_irt || 0) : gb(partner.available_bytes)}</strong>
+                <div className="ma-inventory">
+                  <span className={'ma-badge ' + (partner.active ? '' : 'off')}>
+                    {partner.active ? copy('home.text.349800a698') : copy('home.text.179823c5b4')}
+                  </span>
+                  <small>{payg ? copy('home.text.3a9c2c3c5e') : copy('home.text.volume')}</small>
+                  <strong>{payg ? fa(partner.wallet_balance_irt || 0) + ' ' + copy('home.text.306eba5069') : gb(partner.available_bytes)}</strong>
                   {!payg && (
-                    <div className="ma-progress">
-                      <span
-                        style={{
-                          width:
-                            Math.min(
-                              100,
-                              (partner.available_bytes /
-                                Math.max(partner.available_bytes + partner.reserved_bytes, 1)) *
-                                100,
-                            ) + '%',
-                        }}
-                      />
-                    </div>
+                    <CapacityBar remaining={partner.available_bytes / Math.max(partner.available_bytes + partner.reserved_bytes, 1) * 100} />
                   )}
-                  <div className="ma-row ma-muted">
-                    <span>
-                      {payg
-                        ? copy('home.text.7906beaeba')
-                        : copy('home.text.active_allocation', { volume: gb(partner.reserved_bytes) })}
-                    </span>
-                    <span>
-                      {gb(partner.used_bytes)} {copy('home.text.f41e4ce483')}
-                    </span>
+                </div>
+                <div className="ma-card ma-allocation">
+                  <div>
+                    <Database size={18} />
+                    <span><small>{payg ? copy('home.text.f41e4ce483') : copy('home.text.allowance')}</small>
+                    <b>{gb(payg ? partner.used_bytes : partner.reserved_bytes)}</b></span>
+                  </div>
+                  <div>
+                    <CalendarDays size={18} /><span><small>{copy('home.text.validity')}</small>
+                    <b>{days(partner.expires_at) === null ? copy('home.text.975a84eddd') :
+                      copy('home.text.days_remaining', { days: fa(days(partner.expires_at)!) })}</b></span>
                   </div>
                 </div>
                 <div className="ma-grid">
@@ -1155,18 +1108,6 @@ export default function MiniApp(){
                     <Wallet size={19} />
                     {payg ? copy('home.button.ea3291e63c') : copy('home.button.016013349e')}
                   </button>
-                </div>
-                <div className="ma-grid">
-                  <div className="ma-card ma-stat">
-                    <Users />
-                    <small>{copy('home.text.6bd75dc4bd')}</small>
-                    <b>{fa(partner.services.length)}</b>
-                  </div>
-                  <div className="ma-card ma-stat">
-                    <ShieldCheck />
-                    <small>{copy('home.text.f6cea64de6')}</small>
-                    <b>{fa(partner.services.filter((s) => s.active).length)}</b>
-                  </div>
                 </div>
                 {payg && (
                   <div className="ma-card">
@@ -1189,7 +1130,7 @@ export default function MiniApp(){
                   </div>
                 )}
                 <div className="ma-section">
-                  <h2>{copy('home.text.f6b1931dab')}</h2>
+                  <h2><Users size={20} /> {copy('home.text.f6b1931dab')}</h2>
                 </div>
                 {searchbox}
                 {partner.services.length ? (
@@ -1203,6 +1144,22 @@ export default function MiniApp(){
                 {partner.services.length > 0 && !search(partner.services).length && (
                   <div className="ma-empty">{copy('home.text.a2186438a0')}</div>
                 )}
+                <div className="ma-grid">
+                  <div className="ma-card ma-stat">
+                    <Users />
+                    <small>{copy('home.text.6bd75dc4bd')}</small>
+                    <b>{fa(partner.services.length)}</b>
+                  </div>
+                  <div className="ma-card ma-stat">
+                    <ShieldCheck />
+                    <small>{copy('home.text.f6cea64de6')}</small>
+                    <b>{fa(partner.services.filter((s) => s.active).length)}</b>
+                  </div>
+                </div>
+                <p className="ma-muted">
+                  {payg ? copy('home.text.dd48ba3ebd') : copy('home.text.04f337aec5')} · {date(partner.expires_at)}
+                  {!payg && <> · {gb(partner.used_bytes)} {copy('home.text.f41e4ce483')}</>}
+                </p>
               </section>
             ) : (
               <section className="ma-account">
@@ -1211,28 +1168,22 @@ export default function MiniApp(){
                   title={copy('home.text.9b93495188')}
                   back={() => go('home')}
                 />
-                <div className="ma-card ma-balance">
-                  <span className="ma-tile">
-                    <Wallet size={34} />
-                  </span>
+                <div className="ma-balance">
                   <div>
                     <small>{copy('home.text.293640f9d7')}</small>
                     <strong>
                       {fa(data.user.balance || 0)} <small>{copy('home.text.306eba5069')}</small>
                     </strong>
                   </div>
+                  {data.buttons.wallet_topup && (
+                    <button className="ma-small-primary" disabled={busy}
+                      onClick={() => setFunding({ kind: 'wallet_topup' })}>
+                      <Plus />
+                      {copy('home.button.top_up')}
+                    </button>
+                  )}
                 </div>
-                {data.buttons.wallet_topup && (
-                  <button
-                    className="ma-primary"
-                    disabled={busy}
-                    onClick={() => setFunding({ kind: 'wallet_topup' })}
-                  >
-                    <Plus />
-                    {copy('home.button.top_up')}
-                  </button>
-                )}
-                <h2 className="ma-section">{copy('home.text.d91f6a6d19')}</h2>
+                <h2 className="ma-section"><ReceiptText size={20} /> {copy('home.text.d91f6a6d19')}</h2>
                 {data.orders.length > 0 && data.orders.length % 20 === 0 && (
                   <button
                     className="ma-text"
@@ -1303,6 +1254,7 @@ export default function MiniApp(){
               {tabs.map((t) => (
                 <button
                   key={t.id}
+                  data-tab={t.id}
                   aria-current={page === t.id ? 'page' : undefined}
                   className={page === t.id ? 'active' : ''}
                   onClick={() => go(t.id)}

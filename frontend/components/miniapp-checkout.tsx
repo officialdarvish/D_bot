@@ -3,7 +3,7 @@ import { useMiniAppCopy, type MiniAppCopy } from '@/lib/miniapp-copy';
 import {uploadMiniAppReceipt} from '@/lib/miniapp-http';
 import {MiniAppPaymentCard} from './miniapp-payment-card';
 import {useEffect,useRef,useState} from 'react';
-import {ArrowRight,Check,Clock3,Layers3,CreditCard,ImagePlus,RefreshCw,ShieldCheck,Wallet} from 'lucide-react';
+import {ArrowLeft,ArrowRight,Check,Clock3,Layers3,CreditCard,ImagePlus,RefreshCw,ShieldCheck,Wallet,Tag} from 'lucide-react';
 import {MiniAppPurchaseSteps} from '@/components/miniapp-purchase-steps';
 export type MiniAppOrder={id:number;plan_id:number;provider:string;key:string;status:string;amount_irt:number;username:string;title:string;method:string;receipt_uploaded:boolean;bridge?:{url?:string;invoice_id?:string;display:string};card?:{number:string;owner:string};created_at:string;rejection_reason?:string;service?:any};
 type Order=MiniAppOrder;
@@ -44,6 +44,18 @@ export function MiniAppCheckout({plan,api,onDelivered,initialOrder,renewalServic
  async function cancel(exit=true){if(!order||busy)return;setBusy(true);setError('');try{await api(`/checkout/orders/${order.id}/cancel`,{});clearStorage();setKey(crypto.randomUUID());setOrder(null);setFile(null);if(exit){setQuote(null);onBack?.()}}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
  async function back(){if(busy||restoring)return;if(order){if(order.status==='waiting_receipt'&&!order.receipt_uploaded)await cancel(false);else if(onBack)onBack();else fresh()}else if(quote)setQuote(null);else onBack?.()}
  useEffect(()=>{const listener=()=>void back();window.addEventListener('dbot:checkout-back',listener);return()=>window.removeEventListener('dbot:checkout-back',listener)},[busy,restoring,order,quote,onBack]);
+  // Local choice only. The existing purchase handler still submits the server quote.
+  const [pickedMethod, pickMethod] = useState<{ quote: Quote; method: string } | null>(null);
+  const choices = quote ? [
+    { id: 'wallet', icon: Wallet, name: copy('checkout.text.from_wallet'),
+      hint: fa(quote.balance) + ' ' + copy('checkout.text.306eba5069'), disabled: quote.balance < quote.amount_irt },
+    { id: 'bridge', icon: Layers3, name: 'Darvish Bridge', hint: quote.bridge?.display, disabled: !quote.bridge },
+    { id: 'card', icon: CreditCard, name: copy('checkout.text.by_card'),
+      hint: copy('checkout.text.receipt_hint'), disabled: false },
+  ].filter((item) => quote.methods.includes(item.id) && (item.id !== 'bridge' || quote.bridge)) : [];
+  const method = choices.find((item) =>
+    !item.disabled && pickedMethod?.quote === quote && pickedMethod?.method === item.id
+  ) ?? choices.find((item) => item.id === 'card' && !item.disabled);
   const step = order
     ? order.status === 'paid'
       ? 5
@@ -66,7 +78,7 @@ export function MiniAppCheckout({plan,api,onDelivered,initialOrder,renewalServic
     copy('checkout.text.title_delivery'),
   ];
   return (
-    <section className="ma-native-checkout">
+    <section className="ma-native-checkout" data-step={step}>
       <div className="ma-page-title">
         <button
           className="ma-back"
@@ -75,13 +87,9 @@ export function MiniAppCheckout({plan,api,onDelivered,initialOrder,renewalServic
           onClick={() => void back()}
         >
           <ArrowRight size={17} />
-          {order
-            ? copy('checkout.text.bea6a97262') + ' ' + fa(order.id)
-            : renewalService
-              ? copy('home.button.144e4ae028')
-              : copy('home.button.purchase')}
         </button>
-        <h1>{titles[step]}</h1>
+        <h1>{step === 4 ? copy('checkout.text.title_review', undefined, copy('checkout.text.tracking')) :
+          step === 3 && !order ? copy('checkout.text.title_payment', undefined, copy('checkout.text.method')) : titles[step]}</h1>
       </div>
       <MiniAppPurchaseSteps current={step} />
       {error && (
@@ -312,10 +320,14 @@ export function MiniAppCheckout({plan,api,onDelivered,initialOrder,renewalServic
             </>
           ) : (
             <>
-              <p>{quote.plan_title}</p>
-              <p className="ma-muted">
-                {copy('checkout.text.4b32ad7606')} <bdi>{quote.username}</bdi>
-              </p>
+              <dl className="ma-ledger">
+                <div><dt><Tag />{copy('checkout.text.name')}</dt><dd><bdi>{quote.username}</bdi></dd></div>
+                <div><dt><Layers3 />{copy('checkout.text.plan')}</dt><dd>{quote.plan_title}</dd></div>
+                {!quote.methods.includes('admin_free') && (
+                  <div><dt><Wallet />{copy('checkout.text.ebd5a0ee37')}</dt>
+                    <dd>{fa(quote.amount_irt)} {copy('checkout.text.306eba5069')}</dd></div>
+                )}
+              </dl>
               {quote.methods.includes('admin_free') ? (
                 <>
                   <p className="ma-order-status">{copy('checkout.text.caf93635ba')}</p>
@@ -326,12 +338,6 @@ export function MiniAppCheckout({plan,api,onDelivered,initialOrder,renewalServic
                 </>
               ) : (
                 <>
-                  <div className="ma-row">
-                    <span>{copy('checkout.text.ebd5a0ee37')}</span>
-                    <strong>
-                      {fa(quote.amount_irt)} {copy('checkout.text.306eba5069')}
-                    </strong>
-                  </div>
                   {quote.base_amount_irt !== quote.amount_irt && (
                     <p className="ma-muted">
                       {copy('checkout.text.7cb388337d')} {fa(quote.base_amount_irt)}{' '}
@@ -345,39 +351,39 @@ export function MiniAppCheckout({plan,api,onDelivered,initialOrder,renewalServic
                       {fa(quote.pricing.usd_rate_tmn || 0)} {copy('checkout.text.306eba5069')}
                     </p>
                   )}
-                  <p className="ma-muted">
-                    {copy('checkout.text.8b3d74843b')} {fa(quote.balance)} {copy('checkout.text.306eba5069')}
-                  </p>
-                  {quote.methods.includes('wallet') && (
-                    <button
-                      className="ma-primary"
-                      disabled={busy || quote.balance < quote.amount_irt}
-                      onClick={() => void purchase('wallet')}
-                    >
-                      <Wallet />
-                      {copy('checkout.button.29444d5c43')} {fa(quote.amount_irt)}{' '}
-                      {copy('checkout.button.d3aa444d11')}
-                    </button>
-                  )}
-                  {quote.balance < quote.amount_irt && (
+                  <fieldset className="ma-pick">
+                    <legend className="sr-only">{copy('checkout.text.method')}</legend>
+                    {choices.map(({ id, name, hint, icon: Icon, disabled }) => (
+                      <label key={id} className={'ma-choice ma-card' + (method?.id === id ? ' is-chosen' : '')}>
+                        <Icon size={21} />
+                        <strong>{name}</strong>
+                        <small>{hint}</small>
+                        <input type="radio" name="payment" checked={method?.id === id}
+                          disabled={busy || disabled} onChange={() => pickMethod({ quote, method: id })} />
+                      </label>
+                    ))}
+                  </fieldset>
+                  {quote.balance < quote.amount_irt && quote.methods.includes('wallet') && (
                     <small className="ma-muted">{copy('checkout.text.05142b5ac6')}</small>
                   )}
-                  {quote.methods.includes('bridge') && quote.bridge && (
-                    <button className="ma-secondary" disabled={busy} onClick={() => void purchase('bridge')}>
-                      Darvish Bridge · {quote.bridge.display}
-                    </button>
-                  )}
-                  {quote.methods.includes('card') && (
-                    <button className="ma-secondary" disabled={busy} onClick={() => void purchase('card')}>
-                      <CreditCard />
-                      {copy('checkout.button.f7aea907e3')}
-                    </button>
-                  )}
+                  {!choices.length && <p className="ma-error" role="alert">{copy('actions.text.726b162fda')}</p>}
+                  <button className="ma-primary" disabled={busy || !method}
+                    onClick={() => method && void purchase(method.id)}>
+                    {busy ? <RefreshCw size={18} className="ma-spin" /> : <ArrowLeft size={18} />}
+                    {method?.id === 'wallet'
+                      ? <>{copy('checkout.button.29444d5c43')} {fa(quote.amount_irt)} {copy('checkout.button.d3aa444d11')}</>
+                      : copy('checkout.button.continue_payment')}
+                  </button>
                 </>
               )}
             </>
           )}
         </div>
+      )}
+      {!order && !restoring && (
+        <button className="ma-text ma-return" disabled={busy} onClick={() => void back()}>
+          <ArrowRight size={16} />{copy('home.text.back')}
+        </button>
       )}
     </section>
   );
