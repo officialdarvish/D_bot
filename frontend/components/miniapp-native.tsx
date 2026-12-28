@@ -62,24 +62,343 @@ export function MiniAppFunding({kind,payg,api,initialId,panelId,onBack,onDone,re
  async function price(){if(busy)return;setBusy(true);setError('');try{setQuote(await api<any>('/funding/quote',payload))}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
  async function buy(method:string){if(busy||!quote)return;setBusy(true);setError('');try{setOrder(await api<Fund>('/funding',{...payload,method,expected_amount:quote.amount}))}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
  async function upload(){if(!file||!order||busy)return;setBusy(true);setError('');try{setOrder(await uploadMiniAppReceipt<Fund>(api,`/funding/${order.id}/receipt`,`/funding/${order.id}`,file));setFile(null)}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
- return <section><div className="ma-page-title"><button className="ma-icon" onClick={onBack} aria-label={copy('actions.text.back')}><ArrowRight/></button><h1>{kind==='reseller_package'?copy('actions.text.2e1b536a53'):kind==='wallet_topup'?copy('actions.text.ea3291e63c'):kind==='panel_wallet'?copy('actions.text.d4a4aa9e38'):copy('actions.text.6ba359372c')}</h1></div><div className="ma-card ma-checkout">
- {error&&<p className="ma-error" role="alert">{error}</p>}
- {order?<><h2>{order.title}</h2><p>{fa(order.amount)} {copy('actions.text.306eba5069')}</p><p className={'ma-order-status '+(order.status==='rejected'?'ma-rejected':'')} role="status">{({waiting_receipt:copy('actions.text.b561a38c73'),waiting_approval:copy('actions.text.df25593c51'),paid:copy('actions.text.dbb5d10fd7'),rejected:copy('actions.text.83ac20913e')} as Record<string,string>)[order.status]||order.status}</p>{order.rejection_reason&&<p className={order.status==='rejected'?'ma-rejected':''}>{copy('actions.text.25cb4bdd45')} {order.rejection_reason}</p>}
- {order.status==='waiting_receipt'&&<><MiniAppPaymentCard card={order.card}/><label className="ma-receipt-input"><ImagePlus/><span>{file?.name||copy('actions.text.79d04d97f3')}</span><input type="file" disabled={busy} accept="image/jpeg,image/png,image/webp" onChange={e=>setFile(e.target.files?.[0]||null)}/></label><button className="ma-primary" disabled={busy||!file} onClick={()=>void upload()}>{copy('actions.button.817c48b942')}</button></>}
- {order.status==='waiting_approval'&&<><p className="ma-muted">{copy('actions.text.edcdedd059')}</p><button className="ma-secondary" onClick={onDone}>{copy('actions.button.37ba1f7455')}</button></>}
- {order.status==='paid'&&<button className="ma-primary" onClick={onDone}>{copy('actions.button.fd83292118')}</button>}
- </>:quote?<><h2>{quote.title}</h2><p>{copy('actions.text.e6c51a5ef1')} {fa(quote.amount)} {copy('actions.text.306eba5069')}</p><p className="ma-muted">{copy('actions.text.4f7d611ca7')} {fa(quote.balance)} {copy('actions.text.306eba5069')}</p>{quote.methods.includes('wallet')&&<button className="ma-primary" disabled={busy||quote.balance<quote.amount} onClick={()=>void buy('wallet')}><Wallet/>{copy('actions.button.f22a5b1569')}</button>}{quote.methods.includes('card')&&<button className="ma-secondary" disabled={busy} onClick={()=>void buy('card')}><CreditCard/>{copy('actions.button.f7aea907e3')}</button>}{!quote.methods.length&&<p className="ma-error">{copy('actions.text.726b162fda')}</p>}<button className="ma-text" disabled={busy} onClick={()=>setQuote(null)}>{copy('actions.button.ac60ae7a68')}</button></>:<>
- {kind==='reseller_package'?<><label>{copy('actions.text.f3bfe93fc0')}<select value={serverId} onChange={e=>{setServerId(e.target.value);setPid(String(packages.find(p=>p.server_id===Number(e.target.value))?.id||''));setQuote(null)}}>{servers.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label><label>{copy('actions.text.b6e8395389')}<select value={pid} onChange={e=>setPid(e.target.value)}>{packages.filter(p=>p.server_id===Number(serverId)).map(p=><option key={p.id} value={p.id}>{p.title} · {p.price}</option>)}</select></label><>{custom&&<><label>{copy('actions.text.92eb221dbe')}<input type="number" min={custom.min_gb} max={custom.max_gb} value={customGB} onChange={e=>setCustomGB(e.target.value)}/></label><label>{copy('actions.text.c48a4b443d')}<input type="number" min={custom.min_days} max={custom.max_days} value={customDays} onChange={e=>setCustomDays(e.target.value)}/></label></>}</><label>{copy('actions.text.64b010fb5b')}<input dir="ltr" value={discount} onChange={e=>setDiscount(e.target.value)}/></label></>:<>{kind==='panel_wallet'&&<div className="ma-panel-amount-picker"><div className="ma-row"><span className="ma-panel-wallet-icon"><Wallet size={22}/></span><div><b>{copy('actions.text.621534fe9d')}</b><p>{copy('actions.text.c486e27680')}</p></div></div><div className="ma-panel-amounts" role="group" aria-label={copy('actions.text.240611948d')}>{[100000,200000,500000,1000000].map(value=><button type="button" key={value} disabled={busy} aria-pressed={Number(amount)===value} onClick={()=>setAmount(String(value))}><Plus size={16}/><b>{fa(value)}</b><small>{copy('actions.text.306eba5069')}</small></button>)}</div><small className="ma-panel-safe"><ShieldCheck size={14}/> {copy('actions.text.948759e2f5')}</small></div>}<label>{copy('actions.text.8aa61be419')}<input type="number" min="10000" max="10000000000" inputMode="numeric" value={amount} onChange={e=>setAmount(e.target.value)}/></label></>}
- <button className="ma-primary" disabled={busy||(kind==='reseller_package'&&!pid)} onClick={()=>void price()}>{copy('actions.button.b069d41cf0')}</button>
- </>}
- </div></section>
+  return (
+    <section>
+      <div className="ma-page-title">
+        <button className="ma-icon" onClick={onBack} aria-label={copy('actions.text.back')}>
+          <ArrowRight />
+        </button>
+        <h1>
+          {kind === 'reseller_package'
+            ? copy('actions.text.2e1b536a53')
+            : kind === 'wallet_topup'
+              ? copy('actions.text.ea3291e63c')
+              : kind === 'panel_wallet'
+                ? copy('actions.text.d4a4aa9e38')
+                : copy('actions.text.6ba359372c')}
+        </h1>
+      </div>
+      <div className="ma-card ma-checkout">
+        {error && (
+          <p className="ma-error" role="alert">
+            {error}
+          </p>
+        )}
+        {order ? (
+          <>
+            <h2>{order.title}</h2>
+            <p>
+              {fa(order.amount)} {copy('actions.text.306eba5069')}
+            </p>
+            <p
+              className={'ma-order-status ' + (order.status === 'rejected' ? 'ma-rejected' : '')}
+              role="status"
+            >
+              {(
+                {
+                  waiting_receipt: copy('actions.text.b561a38c73'),
+                  waiting_approval: copy('actions.text.df25593c51'),
+                  paid: copy('actions.text.dbb5d10fd7'),
+                  rejected: copy('actions.text.83ac20913e'),
+                } as Record<string, string>
+              )[order.status] || order.status}
+            </p>
+            {order.rejection_reason && (
+              <p className={order.status === 'rejected' ? 'ma-rejected' : ''}>
+                {copy('actions.text.25cb4bdd45')} {order.rejection_reason}
+              </p>
+            )}
+            {order.status === 'waiting_receipt' && (
+              <>
+                <MiniAppPaymentCard card={order.card} />
+                <label className="ma-receipt-input">
+                  <ImagePlus />
+                  <span>{file?.name || copy('actions.text.79d04d97f3')}</span>
+                  <input
+                    type="file"
+                    disabled={busy}
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={(e) => setFile(e.target.files?.[0] || null)}
+                  />
+                </label>
+                <button className="ma-primary" disabled={busy || !file} onClick={() => void upload()}>
+                  {copy('actions.button.817c48b942')}
+                </button>
+              </>
+            )}
+            {order.status === 'waiting_approval' && (
+              <>
+                <p className="ma-muted">{copy('actions.text.edcdedd059')}</p>
+                <button className="ma-secondary" onClick={onDone}>
+                  {copy('actions.button.37ba1f7455')}
+                </button>
+              </>
+            )}
+            {order.status === 'paid' && (
+              <button className="ma-primary" onClick={onDone}>
+                {copy('actions.button.fd83292118')}
+              </button>
+            )}
+          </>
+        ) : quote ? (
+          <>
+            <h2>{quote.title}</h2>
+            <p>
+              {copy('actions.text.e6c51a5ef1')} {fa(quote.amount)} {copy('actions.text.306eba5069')}
+            </p>
+            <p className="ma-muted">
+              {copy('actions.text.4f7d611ca7')} {fa(quote.balance)} {copy('actions.text.306eba5069')}
+            </p>
+            {quote.methods.includes('wallet') && (
+              <button
+                className="ma-primary"
+                disabled={busy || quote.balance < quote.amount}
+                onClick={() => void buy('wallet')}
+              >
+                <Wallet />
+                {copy('actions.button.f22a5b1569')}
+              </button>
+            )}
+            {quote.methods.includes('card') && (
+              <button className="ma-secondary" disabled={busy} onClick={() => void buy('card')}>
+                <CreditCard />
+                {copy('actions.button.f7aea907e3')}
+              </button>
+            )}
+            {!quote.methods.length && <p className="ma-error">{copy('actions.text.726b162fda')}</p>}
+            <button className="ma-text" disabled={busy} onClick={() => setQuote(null)}>
+              {copy('actions.button.ac60ae7a68')}
+            </button>
+          </>
+        ) : (
+          <>
+            {kind === 'reseller_package' ? (
+              <>
+                <label>
+                  {copy('actions.text.f3bfe93fc0')}
+                  <select
+                    value={serverId}
+                    onChange={(e) => {
+                      setServerId(e.target.value);
+                      setPid(String(packages.find((p) => p.server_id === Number(e.target.value))?.id || ''));
+                      setQuote(null);
+                    }}
+                  >
+                    {servers.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  {copy('actions.text.b6e8395389')}
+                  <select value={pid} onChange={(e) => setPid(e.target.value)}>
+                    {packages
+                      .filter((p) => p.server_id === Number(serverId))
+                      .map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.title} · {p.price}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+                <>
+                  {custom && (
+                    <>
+                      <label>
+                        {copy('actions.text.92eb221dbe')}
+                        <input
+                          type="number"
+                          min={custom.min_gb}
+                          max={custom.max_gb}
+                          value={customGB}
+                          onChange={(e) => setCustomGB(e.target.value)}
+                        />
+                      </label>
+                      <label>
+                        {copy('actions.text.c48a4b443d')}
+                        <input
+                          type="number"
+                          min={custom.min_days}
+                          max={custom.max_days}
+                          value={customDays}
+                          onChange={(e) => setCustomDays(e.target.value)}
+                        />
+                      </label>
+                    </>
+                  )}
+                </>
+                <label>
+                  {copy('actions.text.64b010fb5b')}
+                  <input dir="ltr" value={discount} onChange={(e) => setDiscount(e.target.value)} />
+                </label>
+              </>
+            ) : (
+              <>
+                {kind === 'wallet_topup' && (
+                  <div className="ma-panel-amounts" role="group" aria-label={copy('actions.text.8aa61be419')}>
+                    {[100000, 200000, 500000].map((value) => (
+                      <button
+                        type="button"
+                        key={value}
+                        aria-pressed={Number(amount) === value}
+                        disabled={busy}
+                        onClick={() => setAmount(String(value))}
+                      >
+                        {fa(value)}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {kind === 'panel_wallet' && (
+                  <div className="ma-panel-amount-picker">
+                    <div className="ma-row">
+                      <span className="ma-panel-wallet-icon">
+                        <Wallet size={22} />
+                      </span>
+                      <div>
+                        <b>{copy('actions.text.621534fe9d')}</b>
+                        <p>{copy('actions.text.c486e27680')}</p>
+                      </div>
+                    </div>
+                    <div
+                      className="ma-panel-amounts"
+                      role="group"
+                      aria-label={copy('actions.text.240611948d')}
+                    >
+                      {[100000, 200000, 500000, 1000000].map((value) => (
+                        <button
+                          type="button"
+                          key={value}
+                          disabled={busy}
+                          aria-pressed={Number(amount) === value}
+                          onClick={() => setAmount(String(value))}
+                        >
+                          <Plus size={16} />
+                          <b>{fa(value)}</b>
+                          <small>{copy('actions.text.306eba5069')}</small>
+                        </button>
+                      ))}
+                    </div>
+                    <small className="ma-panel-safe">
+                      <ShieldCheck size={14} /> {copy('actions.text.948759e2f5')}
+                    </small>
+                  </div>
+                )}
+                <label>
+                  {copy('actions.text.8aa61be419')}
+                  <input
+                    type="number"
+                    min="10000"
+                    max="10000000000"
+                    inputMode="numeric"
+                    value={amount}
+                    onChange={(e) => setAmount(e.target.value)}
+                  />
+                </label>
+              </>
+            )}
+            <button
+              className="ma-primary"
+              disabled={busy || (kind === 'reseller_package' && !pid)}
+              onClick={() => void price()}
+            >
+              {copy('actions.button.b069d41cf0')}
+            </button>
+          </>
+        )}
+      </div>
+    </section>
+  );
 }
 
-export function MiniAppRenewal({service,api,onDelivered,onBack,refreshKey=0}:{service:any;api:API;onDelivered:(service:any)=>void;onBack:()=>void;refreshKey?:number}){
- const copy = useMiniAppCopy();
- const [plans,setPlans]=useState<any[]>([]),[chosen,setChosen]=useState<any>(null),[category,setCategory]=useState(''),[error,setError]=useState('');
- useEffect(()=>{let alive=true;api<any>(`/services/${service.id}/renewal-plans`).then(r=>{if(alive){setPlans(r.plans);setCategory(r.plans[0]?.category||'')}}).catch(e=>setError(e.message));return()=>{alive=false}},[api,service.id]);
- return <section><div className="ma-page-title"><button className="ma-icon" onClick={onBack} aria-label={copy('actions.text.back')}><ArrowRight/></button><h1>{copy('actions.text.144e4ae028')}</h1></div><p className="ma-muted">{copy('actions.text.1f87d9e769')} {service.server} · <bdi>{service.username}</bdi></p>{error&&<p className="ma-error">{error}</p>}{!chosen?<><label className="ma-card">{copy('actions.text.307d325d73')}<select value={category} onChange={e=>setCategory(e.target.value)}>{Array.from(new Set(plans.map(p=>p.category))).map(c=><option key={c}>{c}</option>)}</select></label>{plans.filter(p=>p.category===category).map(p=><button key={p.id} className="ma-card ma-plan" onClick={()=>setChosen(p)}><div className="ma-row"><b>{p.title}</b><b>{p.price}</b></div><p className="ma-muted">{p.unlimited?copy('actions.button.58c54168f8'):fa(p.volume_gb)+' گیگ'} · {fa(p.duration_days)} {copy('actions.text.c48a4b443d')}</p></button>)}{!plans.length&&!error&&<p className="ma-muted">{copy('actions.text.ceb2f20fbf')}</p>}</>:<MiniAppCheckout plan={chosen} api={api} refreshKey={refreshKey} renewalService={service} onBack={()=>setChosen(null)} onDelivered={onDelivered}/>}</section>
+export function MiniAppRenewal({
+  service,
+  api,
+  onDelivered,
+  onBack,
+  refreshKey = 0,
+}: {
+  service: any;
+  api: API;
+  onDelivered: (service: any) => void;
+  onBack: () => void;
+  refreshKey?: number;
+}) {
+  const copy = useMiniAppCopy();
+  const [plans, setPlans] = useState<any[]>([]),
+    [chosen, setChosen] = useState<any>(null),
+    [category, setCategory] = useState(''),
+    [error, setError] = useState('');
+  useEffect(() => {
+    let alive = true;
+    api<any>(`/services/${service.id}/renewal-plans`)
+      .then((r) => {
+        if (alive) {
+          setPlans(r.plans);
+          setCategory(r.plans[0]?.category || '');
+        }
+      })
+      .catch((e) => setError(e.message));
+    return () => {
+      alive = false;
+    };
+  }, [api, service.id]);
+  return (
+    <section>
+      {!chosen && (
+        <>
+          <div className="ma-page-title">
+            <button className="ma-icon" onClick={onBack} aria-label={copy('actions.text.back')}>
+              <ArrowRight />
+            </button>
+            <h1>{copy('actions.text.144e4ae028')}</h1>
+          </div>
+          <p className="ma-muted">
+            {copy('actions.text.1f87d9e769')} {service.server} · <bdi>{service.username}</bdi>
+          </p>
+          {error && <p className="ma-error">{error}</p>}
+        </>
+      )}
+      {!chosen ? (
+        <>
+          <label className="ma-card">
+            {copy('actions.text.307d325d73')}
+            <select value={category} onChange={(e) => setCategory(e.target.value)}>
+              {Array.from(new Set(plans.map((p) => p.category))).map((c) => (
+                <option key={c}>{c}</option>
+              ))}
+            </select>
+          </label>
+          {plans
+            .filter((p) => p.category === category)
+            .map((p) => (
+              <button key={p.id} className="ma-card ma-plan" onClick={() => setChosen(p)}>
+                <div className="ma-row">
+                  <b>{p.title}</b>
+                  <b>{p.price}</b>
+                </div>
+                <p className="ma-muted">
+                  {p.unlimited ? copy('actions.button.58c54168f8') : fa(p.volume_gb) + ' گیگ'} ·{' '}
+                  {fa(p.duration_days)} {copy('actions.text.c48a4b443d')}
+                </p>
+              </button>
+            ))}
+          {!plans.length && !error && <p className="ma-muted">{copy('actions.text.ceb2f20fbf')}</p>}
+        </>
+      ) : (
+        <MiniAppCheckout
+          plan={chosen}
+          api={api}
+          refreshKey={refreshKey}
+          renewalService={service}
+          onBack={() => setChosen(null)}
+          onDelivered={onDelivered}
+        />
+      )}
+    </section>
+  );
 }
 
 type Tracked=MiniAppOrder&{track_kind:string;track_id:number;can_resend:boolean;kind?:string};

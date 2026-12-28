@@ -2743,5 +2743,70 @@
     "text": "صفحه اشتراک Rebecca",
     "kind": "button",
     "group": "profiles"
+  },
+  "home.text.access": {
+    "text": "مدیریت دسترسی",
+    "kind": "text",
+    "group": "home"
+  },
+  "home.text.category": {
+    "text": "فروشگاه",
+    "kind": "text",
+    "group": "home"
+  },
+  "home.text.choose_plan": {
+    "text": "انتخاب تعرفه",
+    "kind": "text",
+    "group": "home"
+  },
+  "home.text.subscription": {
+    "text": "مدیریت اشتراک",
+    "kind": "text",
+    "group": "home"
+  },
+  "home.text.personal": {
+    "text": "حساب شخصی",
+    "kind": "text",
+    "group": "home"
+  },
+  "home.text.sales": {
+    "text": "فروش و مشتریان",
+    "kind": "text",
+    "group": "home"
+  },
+  "home.button.continue": {
+    "text": "ادامه خرید",
+    "kind": "button",
+    "group": "home"
+  },
+  "home.button.category": {
+    "text": "تغییر دسته",
+    "kind": "button",
+    "group": "home"
+  },
+  "home.button.quick_renew": {
+    "text": "تمدید",
+    "kind": "button",
+    "group": "home"
+  },
+  "home.text.plan_hint": {
+    "text": "مبلغ نهایی پس از بررسی تخفیف نمایش داده می‌شود.",
+    "kind": "text",
+    "group": "home"
+  },
+  "steps.text.position": {
+    "text": "مرحلهٔ {step} از {count}",
+    "kind": "text",
+    "group": "steps"
+  },
+  "checkout.text.received": {
+    "text": "رسید دریافت شد",
+    "kind": "text",
+    "group": "checkout"
+  },
+  "checkout.text.delivery_pending": {
+    "text": "تحویل کانفیگ پس از تأیید پرداخت",
+    "kind": "text",
+    "group": "checkout"
   }
 }

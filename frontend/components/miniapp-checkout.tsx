@@ -3,7 +3,7 @@ import { useMiniAppCopy, type MiniAppCopy } from '@/lib/miniapp-copy';
 import {uploadMiniAppReceipt} from '@/lib/miniapp-http';
 import {MiniAppPaymentCard} from './miniapp-payment-card';
 import {useEffect,useRef,useState} from 'react';
-import {ArrowRight,Check,CreditCard,ImagePlus,RefreshCw,ShieldCheck,Wallet} from 'lucide-react';
+import {ArrowRight,Check,Clock3,Layers3,CreditCard,ImagePlus,RefreshCw,ShieldCheck,Wallet} from 'lucide-react';
 import {MiniAppPurchaseSteps} from '@/components/miniapp-purchase-steps';
 export type MiniAppOrder={id:number;plan_id:number;provider:string;key:string;status:string;amount_irt:number;username:string;title:string;method:string;receipt_uploaded:boolean;bridge?:{url?:string;invoice_id?:string;display:string};card?:{number:string;owner:string};created_at:string;rejection_reason?:string;service?:any};
 type Order=MiniAppOrder;
@@ -44,22 +44,343 @@ export function MiniAppCheckout({plan,api,onDelivered,initialOrder,renewalServic
  async function cancel(exit=true){if(!order||busy)return;setBusy(true);setError('');try{await api(`/checkout/orders/${order.id}/cancel`,{});clearStorage();setKey(crypto.randomUUID());setOrder(null);setFile(null);if(exit){setQuote(null);onBack?.()}}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
  async function back(){if(busy||restoring)return;if(order){if(order.status==='waiting_receipt'&&!order.receipt_uploaded)await cancel(false);else if(onBack)onBack();else fresh()}else if(quote)setQuote(null);else onBack?.()}
  useEffect(()=>{const listener=()=>void back();window.addEventListener('dbot:checkout-back',listener);return()=>window.removeEventListener('dbot:checkout-back',listener)},[busy,restoring,order,quote,onBack]);
- const step=order?(order.status==='paid'?5:order.receipt_uploaded||['processing','miniapp_queued','failed','rejected'].includes(order.status)?4:3):quote?3:2;
- const titles=[copy('checkout.text.title_category'), copy('checkout.text.title_plan'), copy('checkout.text.title_name'), copy('checkout.text.title_payment'), copy('checkout.text.title_review'), copy('checkout.text.title_delivery')];
- return <section className="ma-native-checkout"><MiniAppPurchaseSteps current={step}/><div className="ma-page-title"><button className="ma-icon" aria-label={copy('checkout.text.previous_step')} disabled={busy||restoring} onClick={()=>void back()}><ArrowRight/></button><h1>{titles[step]}</h1></div>{error&&<p role="alert" className="ma-error">{error}</p>}
- {restoring?<div className="ma-card" role="status">{copy('checkout.text.26581b8b4b')}</div>:order?<div className="ma-card"><div className="ma-row"><h2>{copy('checkout.text.bea6a97262')} {fa(order.id)}</h2><ShieldCheck size={23}/></div><p className="ma-muted"><bdi>{order.username}</bdi> · {order.method==='admin_free'?copy('checkout.text.06eecb9d7e'):fa(order.amount_irt)+' تومان'}</p><p className={'ma-order-status '+(order.status==='rejected'?'ma-rejected':'')} role="status">{order.status==='waiting_receipt'&&order.receipt_uploaded?copy('checkout.text.df25593c51'):labels(copy)[order.status]||copy('checkout.text.9f5e0f53a3')}</p>
- {order.status==='waiting_bridge'&&<><p>{copy('checkout.text.b4c18c7e02')} <bdi>{order.bridge?.display}</bdi></p>{order.bridge?.url?<a className="ma-primary" href={order.bridge.url} target="_blank" rel="noreferrer">{copy('checkout.button.e7f0ff4e3d')}</a>:null}<button className="ma-primary" disabled={busy} onClick={()=>void(async()=>{setBusy(true);setError('');try{setOrder(await api<Order>(`/checkout/orders/${order.id}/bridge-invoice`,{}))}catch(e){setError((e as Error).message)}finally{setBusy(false)}})()}>{order.bridge?.url?copy('checkout.button.check_bridge'):copy('checkout.button.311d9cf137')}</button><p className="ma-muted">{copy('checkout.text.9f4df0761f')}</p></>}
- {order.status==='waiting_receipt'&&!order.receipt_uploaded&&<><MiniAppPaymentCard card={order.card}/><p className="ma-muted">{copy('checkout.text.9115b7941a')} {fa(order.amount_irt)} {copy('checkout.text.eee330922b')}</p><label className="ma-receipt-input"><ImagePlus size={26}/><span>{file?file.name:copy('checkout.text.79d04d97f3')}</span><input type="file" accept="image/jpeg,image/png,image/webp" disabled={busy} onChange={e=>setFile(e.target.files?.[0]||null)}/></label>{preview&&<img className="ma-receipt-preview" src={preview} alt={copy('checkout.text.3be8be81f1')}/>}<button className="ma-primary" disabled={busy||!file} onClick={()=>void upload()}>{busy?<RefreshCw className="ma-spin"/>:<Check/>}{copy('checkout.button.817c48b942')}</button><button className="ma-text" disabled={busy} onClick={()=>void cancel()}>{copy('checkout.button.ad7ec9d6a5')}</button></>}
- {order.receipt_uploaded&&order.status==='waiting_receipt'&&<p className="ma-muted">{copy('checkout.text.fea8244b5d')}</p>}
- {['processing','miniapp_queued'].includes(order.status)&&<p className="ma-muted">{copy('checkout.text.bb762679c9')}</p>}
- {order.status==='rejected'&&<p className="ma-rejected" role="alert">{copy('checkout.text.51cbbbc39f')} {order.rejection_reason||copy('checkout.text.102759a40c')}</p>}
- {order.status==='failed'&&<p className="ma-muted">{copy('checkout.text.4ad3e27265')}</p>}
- {order.status==='paid'&&order.service&&<button className="ma-primary" onClick={()=>onDelivered(order.service)}><ShieldCheck/>{copy('checkout.button.bb6c2f402b')}</button>}
- {!['waiting_receipt','cancelled'].includes(order.status)&&(order.receipt_uploaded||order.method!=='card')&&<button className="ma-secondary" disabled={busy||checking} onClick={()=>void refresh(true)}><RefreshCw size={17} className={checking?'ma-spin':''}/>{copy('checkout.button.7bd1d8f702')}</button>}
- {['rejected','paid'].includes(order.status)&&<button className="ma-text" onClick={fresh}>{copy('checkout.button.f8d0fb9ce3')}</button>}</div>:<div className="ma-card ma-checkout">
- {!quote?<>{plan.custom_tariff&&<><label>{copy('checkout.text.4ea21c8752')}<input type="number" min={plan.custom_tariff.min_gb} max={plan.custom_tariff.max_gb} value={volume} onChange={e=>setVolume(Number(e.target.value))}/></label><label>{copy('checkout.text.25ea06227a')}<input type="number" min={plan.custom_tariff.min_days} max={plan.custom_tariff.max_days} value={duration} onChange={e=>setDuration(Number(e.target.value))}/></label></>}{renewalService&&<p className="ma-muted">{copy('checkout.text.23afae696e')}</p>}<label>{copy('checkout.text.8dd76cd53c')}<input disabled={!!renewalService} dir="ltr" value={name} maxLength={32} onChange={e=>setName(e.target.value)} placeholder="MyConnection" autoComplete="off"/></label><small className="ma-muted">{copy('checkout.text.91d57ab843')}</small>{!renewalService&&plan.provider==='mikrotik'&&<label>{copy('checkout.text.a04dcbda5c')}<input type="password" dir="ltr" value={password} maxLength={128} onChange={e=>setPassword(e.target.value)} autoComplete="new-password"/></label>}<label>{copy('checkout.text.64b010fb5b')}<input dir="ltr" value={discount} maxLength={64} onChange={e=>setDiscount(e.target.value)} autoComplete="off"/></label><button className="ma-primary" disabled={busy||!name.trim()||(!renewalService&&plan.provider==='mikrotik'&&!password)} onClick={()=>void price()}>{busy?<RefreshCw className="ma-spin"/>:<CreditCard/>}{copy('checkout.button.052da5fc32')}</button></>:<><p>{quote.plan_title}</p><p className="ma-muted">{copy('checkout.text.4b32ad7606')} <bdi>{quote.username}</bdi></p>
- {quote.methods.includes('admin_free')?<><p className="ma-order-status">{copy('checkout.text.caf93635ba')}</p><button className="ma-primary" disabled={busy} onClick={()=>void purchase('admin_free')}><ShieldCheck/>{copy('checkout.button.b571331efa')}</button></>:<><div className="ma-row"><span>{copy('checkout.text.ebd5a0ee37')}</span><strong>{fa(quote.amount_irt)} {copy('checkout.text.306eba5069')}</strong></div>{quote.base_amount_irt!==quote.amount_irt&&<p className="ma-muted">{copy('checkout.text.7cb388337d')} {fa(quote.base_amount_irt)} {copy('checkout.text.306eba5069')}</p>}{quote.pricing.currency==='USD'&&<p className="ma-muted">{copy('checkout.text.582560631b')}{quote.pricing.price_usd} {copy('checkout.text.8417c18b69')} {fa(quote.pricing.usd_rate_tmn||0)} {copy('checkout.text.306eba5069')}</p>}<p className="ma-muted">{copy('checkout.text.8b3d74843b')} {fa(quote.balance)} {copy('checkout.text.306eba5069')}</p>{quote.methods.includes('wallet')&&<button className="ma-primary" disabled={busy||quote.balance<quote.amount_irt} onClick={()=>void purchase('wallet')}><Wallet/>{copy('checkout.button.29444d5c43')} {fa(quote.amount_irt)} {copy('checkout.button.d3aa444d11')}</button>}{quote.balance<quote.amount_irt&&<small className="ma-muted">{copy('checkout.text.05142b5ac6')}</small>}{quote.methods.includes('bridge')&&quote.bridge&&<button className="ma-secondary" disabled={busy} onClick={()=>void purchase('bridge')}>Darvish Bridge · {quote.bridge.display}</button>}{quote.methods.includes('card')&&<button className="ma-secondary" disabled={busy} onClick={()=>void purchase('card')}><CreditCard/>{copy('checkout.button.f7aea907e3')}</button>}</>}</>}
- </div>}</section>
+  const step = order
+    ? order.status === 'paid'
+      ? 5
+      : order.receipt_uploaded ||
+          ['processing', 'miniapp_queued', 'failed', 'rejected'].includes(order.status)
+        ? 4
+        : 3
+    : quote
+      ? 3
+      : 2;
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [step]);
+  const titles = [
+    copy('checkout.text.title_category'),
+    copy('checkout.text.title_plan'),
+    copy('checkout.text.title_name'),
+    copy('checkout.text.title_payment'),
+    copy('checkout.text.title_review'),
+    copy('checkout.text.title_delivery'),
+  ];
+  return (
+    <section className="ma-native-checkout">
+      <div className="ma-page-title">
+        <button
+          className="ma-back"
+          aria-label={copy('checkout.text.previous_step')}
+          disabled={busy || restoring}
+          onClick={() => void back()}
+        >
+          <ArrowRight size={17} />
+          {order
+            ? copy('checkout.text.bea6a97262') + ' ' + fa(order.id)
+            : renewalService
+              ? copy('home.button.144e4ae028')
+              : copy('home.button.purchase')}
+        </button>
+        <h1>{titles[step]}</h1>
+      </div>
+      <MiniAppPurchaseSteps current={step} />
+      {error && (
+        <p role="alert" className="ma-error">
+          {error}
+        </p>
+      )}
+      {restoring ? (
+        <div className="ma-card" role="status">
+          {copy('checkout.text.26581b8b4b')}
+        </div>
+      ) : order ? (
+        <div className="ma-card ma-order" data-status={order.status}>
+          <div className="ma-row">
+            <h2>
+              {copy('checkout.text.bea6a97262')} {fa(order.id)}
+            </h2>
+            <ShieldCheck size={23} />
+          </div>
+          <p className="ma-muted">
+            <bdi>{order.username}</bdi> ·{' '}
+            {order.method === 'admin_free'
+              ? copy('checkout.text.06eecb9d7e')
+              : fa(order.amount_irt) + ' تومان'}
+          </p>
+          <p
+            className={'ma-order-status ' + (order.status === 'rejected' ? 'ma-rejected' : '')}
+            role="status"
+          >
+            {order.status === 'waiting_receipt' && order.receipt_uploaded
+              ? copy('checkout.text.df25593c51')
+              : labels(copy)[order.status] || copy('checkout.text.9f5e0f53a3')}
+          </p>
+          {order.status === 'waiting_bridge' && (
+            <>
+              <p>
+                {copy('checkout.text.b4c18c7e02')} <bdi>{order.bridge?.display}</bdi>
+              </p>
+              {order.bridge?.url ? (
+                <a className="ma-primary" href={order.bridge.url} target="_blank" rel="noreferrer">
+                  {copy('checkout.button.e7f0ff4e3d')}
+                </a>
+              ) : null}
+              <button
+                className="ma-primary"
+                disabled={busy}
+                onClick={() =>
+                  void (async () => {
+                    setBusy(true);
+                    setError('');
+                    try {
+                      setOrder(await api<Order>(`/checkout/orders/${order.id}/bridge-invoice`, {}));
+                    } catch (e) {
+                      setError((e as Error).message);
+                    } finally {
+                      setBusy(false);
+                    }
+                  })()
+                }
+              >
+                {order.bridge?.url
+                  ? copy('checkout.button.check_bridge')
+                  : copy('checkout.button.311d9cf137')}
+              </button>
+              <p className="ma-muted">{copy('checkout.text.9f4df0761f')}</p>
+            </>
+          )}
+          {order.status === 'waiting_receipt' && !order.receipt_uploaded && (
+            <>
+              <MiniAppPaymentCard card={order.card} />
+              <p className="ma-muted">
+                {copy('checkout.text.9115b7941a')} {fa(order.amount_irt)} {copy('checkout.text.eee330922b')}
+              </p>
+              <label className="ma-receipt-input">
+                <ImagePlus size={26} />
+                <span>{file ? file.name : copy('checkout.text.79d04d97f3')}</span>
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  disabled={busy}
+                  onChange={(e) => setFile(e.target.files?.[0] || null)}
+                />
+              </label>
+              {preview && (
+                <img className="ma-receipt-preview" src={preview} alt={copy('checkout.text.3be8be81f1')} />
+              )}
+              <button className="ma-primary" disabled={busy || !file} onClick={() => void upload()}>
+                {busy ? <RefreshCw className="ma-spin" /> : <Check />}
+                {copy('checkout.button.817c48b942')}
+              </button>
+              <button className="ma-text" disabled={busy} onClick={() => void cancel()}>
+                {copy('checkout.button.ad7ec9d6a5')}
+              </button>
+            </>
+          )}
+          {order.receipt_uploaded && order.status === 'waiting_receipt' && (
+            <>
+              <ol className="ma-trail">
+                <li>
+                  <Check size={18} />
+                  {copy('checkout.text.received')}
+                </li>
+                <li aria-current="step">
+                  <Clock3 size={18} />
+                  <span>
+                    {copy('checkout.text.df25593c51')}
+                    <small>{copy('checkout.text.fea8244b5d')}</small>
+                  </span>
+                </li>
+                <li>
+                  <Layers3 size={18} />
+                  {copy('checkout.text.delivery_pending')}
+                </li>
+              </ol>
+              <button className="ma-primary" disabled={busy || checking} onClick={() => void refresh(true)}>
+                <RefreshCw size={17} className={checking ? 'ma-spin' : ''} />
+                {copy('checkout.button.7bd1d8f702')}
+              </button>
+            </>
+          )}
+          {['processing', 'miniapp_queued'].includes(order.status) && (
+            <p className="ma-muted">{copy('checkout.text.bb762679c9')}</p>
+          )}
+          {order.status === 'rejected' && (
+            <p className="ma-rejected" role="alert">
+              {copy('checkout.text.51cbbbc39f')} {order.rejection_reason || copy('checkout.text.102759a40c')}
+            </p>
+          )}
+          {order.status === 'failed' && <p className="ma-muted">{copy('checkout.text.4ad3e27265')}</p>}
+          {order.status === 'paid' && order.service && (
+            <button className="ma-primary" onClick={() => onDelivered(order.service)}>
+              <ShieldCheck />
+              {copy('checkout.button.bb6c2f402b')}
+            </button>
+          )}
+          {!['waiting_receipt', 'cancelled'].includes(order.status) &&
+            (order.receipt_uploaded || order.method !== 'card') && (
+              <button className="ma-secondary" disabled={busy || checking} onClick={() => void refresh(true)}>
+                <RefreshCw size={17} className={checking ? 'ma-spin' : ''} />
+                {copy('checkout.button.7bd1d8f702')}
+              </button>
+            )}
+          {['rejected', 'paid'].includes(order.status) && (
+            <button className="ma-text" onClick={fresh}>
+              {copy('checkout.button.f8d0fb9ce3')}
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="ma-card ma-checkout">
+          {!quote ? (
+            <>
+              <div className="ma-summary">
+                <Layers3 size={22} />
+                <strong>{plan.title}</strong>
+              </div>
+              {plan.custom_tariff && (
+                <>
+                  <label>
+                    {copy('checkout.text.4ea21c8752')}
+                    <input
+                      type="number"
+                      min={plan.custom_tariff.min_gb}
+                      max={plan.custom_tariff.max_gb}
+                      value={volume}
+                      onChange={(e) => setVolume(Number(e.target.value))}
+                    />
+                  </label>
+                  <label>
+                    {copy('checkout.text.25ea06227a')}
+                    <input
+                      type="number"
+                      min={plan.custom_tariff.min_days}
+                      max={plan.custom_tariff.max_days}
+                      value={duration}
+                      onChange={(e) => setDuration(Number(e.target.value))}
+                    />
+                  </label>
+                </>
+              )}
+              {renewalService && <p className="ma-muted">{copy('checkout.text.23afae696e')}</p>}
+              <label>
+                {copy('checkout.text.8dd76cd53c')}
+                <input
+                  disabled={!!renewalService}
+                  dir="ltr"
+                  value={name}
+                  maxLength={32}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="MyConnection"
+                  autoComplete="off"
+                />
+              </label>
+              <small className="ma-muted">{copy('checkout.text.91d57ab843')}</small>
+              {!renewalService && plan.provider === 'mikrotik' && (
+                <label>
+                  {copy('checkout.text.a04dcbda5c')}
+                  <input
+                    type="password"
+                    dir="ltr"
+                    value={password}
+                    maxLength={128}
+                    onChange={(e) => setPassword(e.target.value)}
+                    autoComplete="new-password"
+                  />
+                </label>
+              )}
+              <label>
+                {copy('checkout.text.64b010fb5b')}
+                <input
+                  dir="ltr"
+                  value={discount}
+                  maxLength={64}
+                  onChange={(e) => setDiscount(e.target.value)}
+                  autoComplete="off"
+                />
+              </label>
+              <button
+                className="ma-primary"
+                disabled={
+                  busy || !name.trim() || (!renewalService && plan.provider === 'mikrotik' && !password)
+                }
+                onClick={() => void price()}
+              >
+                {busy ? <RefreshCw className="ma-spin" /> : <CreditCard />}
+                {copy('checkout.button.052da5fc32')}
+              </button>
+            </>
+          ) : (
+            <>
+              <p>{quote.plan_title}</p>
+              <p className="ma-muted">
+                {copy('checkout.text.4b32ad7606')} <bdi>{quote.username}</bdi>
+              </p>
+              {quote.methods.includes('admin_free') ? (
+                <>
+                  <p className="ma-order-status">{copy('checkout.text.caf93635ba')}</p>
+                  <button className="ma-primary" disabled={busy} onClick={() => void purchase('admin_free')}>
+                    <ShieldCheck />
+                    {copy('checkout.button.b571331efa')}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <div className="ma-row">
+                    <span>{copy('checkout.text.ebd5a0ee37')}</span>
+                    <strong>
+                      {fa(quote.amount_irt)} {copy('checkout.text.306eba5069')}
+                    </strong>
+                  </div>
+                  {quote.base_amount_irt !== quote.amount_irt && (
+                    <p className="ma-muted">
+                      {copy('checkout.text.7cb388337d')} {fa(quote.base_amount_irt)}{' '}
+                      {copy('checkout.text.306eba5069')}
+                    </p>
+                  )}
+                  {quote.pricing.currency === 'USD' && (
+                    <p className="ma-muted">
+                      {copy('checkout.text.582560631b')}
+                      {quote.pricing.price_usd} {copy('checkout.text.8417c18b69')}{' '}
+                      {fa(quote.pricing.usd_rate_tmn || 0)} {copy('checkout.text.306eba5069')}
+                    </p>
+                  )}
+                  <p className="ma-muted">
+                    {copy('checkout.text.8b3d74843b')} {fa(quote.balance)} {copy('checkout.text.306eba5069')}
+                  </p>
+                  {quote.methods.includes('wallet') && (
+                    <button
+                      className="ma-primary"
+                      disabled={busy || quote.balance < quote.amount_irt}
+                      onClick={() => void purchase('wallet')}
+                    >
+                      <Wallet />
+                      {copy('checkout.button.29444d5c43')} {fa(quote.amount_irt)}{' '}
+                      {copy('checkout.button.d3aa444d11')}
+                    </button>
+                  )}
+                  {quote.balance < quote.amount_irt && (
+                    <small className="ma-muted">{copy('checkout.text.05142b5ac6')}</small>
+                  )}
+                  {quote.methods.includes('bridge') && quote.bridge && (
+                    <button className="ma-secondary" disabled={busy} onClick={() => void purchase('bridge')}>
+                      Darvish Bridge · {quote.bridge.display}
+                    </button>
+                  )}
+                  {quote.methods.includes('card') && (
+                    <button className="ma-secondary" disabled={busy} onClick={() => void purchase('card')}>
+                      <CreditCard />
+                      {copy('checkout.button.f7aea907e3')}
+                    </button>
+                  )}
+                </>
+              )}
+            </>
+          )}
+        </div>
+      )}
+    </section>
+  );
 }
 
 export function MiniAppOrderHistory({api,onSelect}:{api:<T,>(path:string,body?:unknown)=>Promise<T>;onSelect:(order:MiniAppOrder)=>void}){

@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "version": "1.5.0",
-  "build": 41,
+  "build": 42,
   "channel": "main",
   "notes": {
-    "fa": "راه‌اندازی اختیاری DApp و کنترل جداگانهٔ دسترسی هر کارت، حفظ صف تا تأیید پنل و جلوگیری از ثبت تکراری. برنامهٔ گوشی جداگانه ارتقا می‌یابد. دریافت بانکی را برای کارت دلخواه دوباره فعال کنید.",
-    "en": "Optional DApp setup and per-card consent, safer retry and duplicate handling. Update the phone separately and opt in again for each desired card."
+    "fa": "طرح آبی کوهستانی برای مینی‌اپ تلگرام D BOT، انتخاب تعرفه پیش از ادامهٔ خرید، مدیریت اشتراک، پیگیری رسید، کیف پول و پنل نمایندگی. برای نمایش طرح، فرانت‌اند را همراه به‌روزرسانی بازسازی کنید.",
+    "en": "Midnight Alpine for the D BOT Telegram Mini App. Updated plan selection, subscriptions, receipts, wallet and reseller screens. Rebuild the frontend as part of the update."
   }
 }
