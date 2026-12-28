@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "version": "1.5.0",
-  "build": 44,
+  "build": 45,
   "channel": "main",
   "notes": {
-    "fa": "مرکز خطاها با گزارش فارسی، فایل فنی رمزگذاری‌شده در صف، تجمیع رخدادها و گزارش روزانه. هنگام به‌روزرسانی، فرانت‌اند را مجدداً بسازید.",
-    "en": "Incident center, Persian summaries, encrypted technical report retries, grouping and a daily digest. Rebuild the frontend during the update."
+    "fa": "تم مدرن وب‌پنل با لوگوی رسمی D BOT و چیدمان واکنش‌گرا اضافه شد. پس از ساخت مجدد فرانت‌اند، از بالای صفحهٔ ورود یا پنل، مدرن یا کلاسیک را انتخاب کنید.",
+    "en": "The Modern admin theme adds the official D BOT logo and responsive layouts. Rebuild the frontend, then choose Modern or Classic at the top of the login page or admin panel."
   }
 }

@@ -16,7 +16,9 @@ import { BackupProtectionSettings } from '@/components/backup-protection-setting
 import { InstallationCount } from '@/components/installation-count';
 import { BotHomeSettings } from '@/components/bot-home-settings';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import {BrandImage, Crystal, ModernPanel, SectionTabs, ThemePicker, usePanelTheme, type Artwork} from './panel-theme';
+import {ChevronsLeft, ChevronsRight, LineChart} from 'lucide-react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AdminDialog } from '@/components/admin-dialog';
 import {useUiLanguage} from '@/lib/ui-language';
 import { motion } from 'framer-motion';
@@ -215,6 +217,18 @@ type FieldConfig = {
   hidden?: boolean;
 };
 
+const sectionArt: Record<SectionKey,Artwork> = {
+  dashboard:'graph', 'service-types':'gift', categories:'layers', plans:'package',
+  payments:'payment', discounts:'discount', 'test-account':'trial', 'openvpn-profiles':'shield',
+  'pasarguard-panel-sales':'display', users:'users', resellers:'crown', servers:'servers',
+  connection:'router', incidents:'cpu', backup:'cloud', custom:'bot', miniapp:'phone',
+  licence:'key', settings:'settings',
+};
+const SectionArtwork = createContext<Artwork>('settings');
+function PanelIcon({name,children}:{name:Artwork;children?:React.ReactNode}) {
+  return useContext(ModernPanel) ? <Crystal name={name}/> : <>{children}</>;
+}
+
 const navGroups: { label: string; items: { key: SectionKey; title: string; href: string; icon: any }[] }[] = [
   { label: 'Main', items: [{ key: 'dashboard', title: 'Dashboard', href: '/admin', icon: LayoutDashboard }] },
   {
@@ -327,15 +341,21 @@ export function AdminDashboard({ initialSection }: { initialSection: SectionKey 
     document.addEventListener('input',changed,true);document.addEventListener('change',changed,true);
     return ()=>{document.removeEventListener('input',changed,true);document.removeEventListener('change',changed,true);document.documentElement.classList.remove('setup-embedded')};
   },[]);
-  useUiLanguage(); // Keep locale-sensitive display values in sync without remounting forms.
+  const fa = useUiLanguage().language === 'fa';
+  const theme = usePanelTheme();
+  const {modern} = theme;
+  const [rail,setRail] = useState(false);
+  const [poll,setPoll] = useState('unknown');
+  const chrome = (name:string) => modern ? 'db-'+name : name;
   const [section, setSection] = useState<SectionKey>(initialSection);
   const [sidebarHovered, setSidebarHovered] = useState(false);
   const [sidebarFocused,setSidebarFocused]=useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
-  const collapsed = !mobileOpen && !sidebarHovered && !sidebarFocused;
+  const collapsed = !modern && !mobileOpen && !sidebarHovered && !sidebarFocused;
   const [globalQuery, setGlobalQuery] = useState('');
   const searchInput = useRef<HTMLInputElement>(null);
-  const searchable = section === 'users' || section === 'resellers';
+  const searchable = section === 'users' || section === 'resellers' ||
+    (modern && ['servers','categories','plans','service-types','payments','discounts','openvpn-profiles'].includes(section));
   useEffect(() => { setGlobalQuery(''); }, [section]);
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
@@ -359,7 +379,7 @@ export function AdminDashboard({ initialSection }: { initialSection: SectionKey 
 
   useEffect(() => setSection(initialSection), [initialSection]);
   useEffect(() => {
-    setProfileAvatar(localStorage.getItem('dbot_admin_avatar') || '');
+    try { setProfileAvatar(localStorage.getItem('dbot_admin_avatar') || ''); } catch { /* Storage unavailable */ }
   }, []);
 
   useEffect(() => {
@@ -384,6 +404,7 @@ export function AdminDashboard({ initialSection }: { initialSection: SectionKey 
 
   useEffect(()=>{if((section==='openvpn-profiles'&&features?.openvpn===false)||(['resellers','pasarguard-panel-sales'].includes(section)&&features?.resellers===false))setSection('dashboard')},[section,features]);
   const title = sectionTitles[section];
+  const CurrentIcon = navGroups.flatMap(group=>group.items).find(item=>item.key===section)?.icon ?? LayoutDashboard;
   const heading = useRef<HTMLHeadingElement>(null);
   const moveFocus = useRef(false);
 
@@ -479,7 +500,7 @@ export function AdminDashboard({ initialSection }: { initialSection: SectionKey 
     return (
       <main className="login-state">
         <section className="card login-card">
-          <div className="logo-mark mx-auto mb-4"><span>D</span></div>
+           {modern ? <BrandImage/> : <div className="logo-mark mx-auto mb-4"><span>D</span></div>}
           <h1>Login required</h1>
           <p className="muted">Your admin session is not active. Login again to open the D BOT admin panel.</p>
           <a className="btn primary mt-4" href={publicWebPath('/login')}>Open Login</a>
@@ -490,54 +511,56 @@ export function AdminDashboard({ initialSection }: { initialSection: SectionKey 
   }
 
   return (
-    <div className={`shell section-${section}`}>
+    <ModernPanel.Provider value={modern}>
+    <SectionArtwork.Provider value={sectionArt[section]}>
+    <div className={`shell section-${section} ${modern?'db-modern':''} ${modern&&rail?'db-rail':''}`}>
       <div className="admin-ambient" aria-hidden="true">
         <span className="admin-ambient-glow" />
         <span className="admin-ambient-wave one" />
         <span className="admin-ambient-wave two" />
       </div>
       <aside
-        className={`sidebar ${collapsed ? 'collapsed' : ''} ${mobileOpen ? 'mobile-open' : ''}`}
-        onMouseEnter={() => setSidebarHovered(true)}
+        id="db-sidebar" className={`${chrome('sidebar')} ${collapsed ? 'collapsed' : ''} ${mobileOpen ? 'mobile-open' : ''}`}
+        onMouseEnter={() => !modern && setSidebarHovered(true)}
         onMouseLeave={() => setSidebarHovered(false)}
-        onFocusCapture={() => setSidebarFocused(true)}
+        onFocusCapture={() => !modern && setSidebarFocused(true)}
         onBlurCapture={(event) => {
           if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setSidebarFocused(false);
         }}
       >
-        <div className="sidebar-head">
-          <a className="brand" aria-label="D BOT" href={navPrefix + '/admin'} onClick={(event) => openSection({ key: 'dashboard', href: '/admin' }, event)}>
-            <div className="logo-mark"><span>D</span></div>
-            <div className="brand-copy"><strong>D BOT</strong></div>
+        <div className={chrome('sidebar-head')}>
+          <a className={chrome('brand')} aria-label="D BOT" href={navPrefix + '/admin'} onClick={(event) => openSection({ key: 'dashboard', href: '/admin' }, event)}>
+            {modern ? <BrandImage/> : <div className="logo-mark"><span>D</span></div>}
+            <div className={chrome('brand-copy')}><strong>D BOT</strong></div>
           </a>
-          <button className="sidebar-close" type="button" aria-label="Close sidebar" onClick={() => setMobileOpen(false)}>
+          <button className={chrome('sidebar-close')} type="button" aria-label="Close sidebar" onClick={() => setMobileOpen(false)}>
             <X size={21} />
           </button>
         </div>
-        <nav id="admin-navigation" className="sidebar-nav" aria-label="Admin navigation">
+        <nav id="admin-navigation" className={chrome('sidebar-nav')} aria-label="Admin navigation">
           {navGroups.map((group) => (
-            <div className="nav-section" key={group.label}>
-              <div className="nav-section-title">{group.label}</div>
+            <div className={chrome('nav-section')} key={group.label}>
+              <div className={chrome('nav-section-title')}>{group.label}</div>
               {group.items.filter(item=>!(item.key==='openvpn-profiles'&&features?.openvpn===false)&&!(['resellers','pasarguard-panel-sales'].includes(item.key)&&features?.resellers===false)).map((item) => {
                 const Icon = item.icon;
                 return (
-                  <a key={item.key} className={`nav-link ${section === item.key ? 'active' : ''}`} title={item.title} aria-label={item.title} aria-current={section === item.key ? 'page' : undefined} href={navPrefix + item.href} onClick={(event) => openSection(item, event)}>
-                    <Icon /> <span className="nav-title">{item.title}</span>
+                  <a key={item.key} className={`${chrome('nav-link')} ${section === item.key ? 'active' : ''}`} title={item.title} aria-label={item.title} aria-current={section === item.key ? 'page' : undefined} href={navPrefix + item.href} onClick={(event) => openSection(item, event)}>
+                    <Icon /> <span className={chrome('nav-title')}>{item.title}</span>
                   </a>
                 );
               })}
             </div>
           ))}
         </nav>
-        <div className="sidebar-footer">
-          <div className="sidebar-language-row" title="Language">
+        <div className={chrome('sidebar-footer')}>
+          <div className={chrome('sidebar-language-row')} title="Language">
             <Languages size={19} aria-hidden="true" />
-            <span className="sidebar-language-label">Language</span>
+            <span className={chrome('sidebar-language-label')}>Language</span>
             <LanguageSwitch compact />
           </div>
           <InstallationCount/>
           <a
-            className="sidebar-github"
+            className={chrome('sidebar-github')}
             href="https://github.com/officialdarvish/D_bot"
             target="_blank"
             rel="noopener noreferrer"
@@ -551,41 +574,58 @@ export function AdminDashboard({ initialSection }: { initialSection: SectionKey 
       </aside>
       <button
         type="button"
-        className={`sidebar-backdrop ${mobileOpen ? 'visible' : ''}`}
+        className={`${chrome('sidebar-backdrop')} ${mobileOpen ? 'visible' : ''}`}
         aria-label="Close navigation"
         tabIndex={mobileOpen ? 0 : -1}
         onClick={() => setMobileOpen(false)}
       />
 
-      <main className="main">
-        <header className="topbar">
-          <div className="top-left">
+      <main className={chrome('main')}>
+        <header className={chrome('topbar')}>
+          <div className={chrome('top-left')}>
             <button className="menu-btn" type="button" aria-label="Open navigation" aria-controls="admin-navigation" aria-expanded={mobileOpen} onClick={() => setMobileOpen((x) => !x)}><Menu /></button>
+            {modern && <>
+              <button type="button" className="db-rail-toggle" aria-controls="db-sidebar" aria-expanded={!rail}
+                aria-label={fa?'تغییر عرض منو':'Toggle sidebar'} onClick={()=>setRail(v=>!v)}>
+                {fa!==rail?<ChevronsRight size={17}/>:<ChevronsLeft size={17}/>}
+              </button>
+              <h1 ref={heading} tabIndex={-1}><CurrentIcon aria-hidden="true"/>{title.title}</h1>
+            </>}
             {searchable && <label className="searchbox"><Search size={18} /><input ref={searchInput} aria-label="Search admin panel" value={globalQuery} onChange={(e) => setGlobalQuery(e.target.value)} placeholder="Search anything..." /><span className="kbd" aria-hidden="true">Ctrl / ⌘ K</span></label>}
           </div>
-          <div className="top-actions only-profile">
+          <div className={modern?'db-top-tools':'top-actions only-profile'}>
+            {modern && section==='dashboard' && <span className={`db-poll ${poll}`} data-no-i18n="true" role="status">
+              {poll==='online' ? (fa?'تلگرام متصل':'Telegram connected') :
+               poll==='stale' ? (fa?'تلگرام بدون پاسخ':'Telegram unresponsive') :
+               (fa?'وضعیت تلگرام نامشخص':'Telegram status unknown')}
+            </span>}
+            {modern && section!=='dashboard' && <button className="db-refresh" type="button"
+              aria-label={fa?'تازه‌سازی':'Refresh'} onClick={()=>setReloadKey(x=>x+1)}><RefreshCw size={17}/></button>}
+            <ThemePicker {...theme}/>
             <button className="profile profile-button" onClick={() => setProfileOpen(true)}>
-              <div className="avatar">{profileAvatar ? <img src={profileAvatar} alt="Admin" /> : 'A'}</div>
+              <div className="avatar">{profileAvatar ? <img src={profileAvatar} alt="Admin" /> : modern ? <BrandImage/> : 'A'}</div>
               <div className="profile-copy"><b>Admin</b><small>Owner</small></div><ChevronDown size={16} />
             </button>
           </div>
         </header>
 
-        <div className="content">
-          <div className="page-title">
+        <div className={chrome('content')}>
+          {!modern && <div className="page-title">
             <div><h1 ref={heading} tabIndex={-1}>{title.title}</h1>{title.subtitle ? <p>{title.subtitle}</p> : null}</div>
             <div className="actions">
               {section !== 'dashboard' && <button className="btn" onClick={() => setReloadKey((x) => x + 1)}><RefreshCw size={16} /> Refresh</button>}
             </div>
-          </div>
+          </div>}
 
-          <SectionRenderer section={section} query={searchable ? globalQuery : ''} reloadKey={reloadKey} setAuthRequired={setAuthRequired} openModal={setModal} runAction={runAction} show={show} features={features} featuresError={capabilities.error} />
+          <SectionRenderer onPoll={setPoll} section={section} query={searchable ? globalQuery : ''} reloadKey={reloadKey} setAuthRequired={setAuthRequired} openModal={setModal} runAction={runAction} show={show} features={features} featuresError={capabilities.error} />
         </div>
       </main>
-      {modal && <FormModal onAuthRequired={() => setAuthRequired(true)} modal={modal} onClose={() => setModal(null)} onSubmit={submitModal} show={show} />}
+      {modal && <FormModal emblem={modern?<Crystal name={sectionArt[section]}/>:null} onAuthRequired={() => setAuthRequired(true)} modal={modal} onClose={() => setModal(null)} onSubmit={submitModal} show={show} />}
       {profileOpen && <ProfileModal avatar={profileAvatar} setAvatar={setProfileAvatar} onClose={() => setProfileOpen(false)} show={show} />}
       {toast && <div role="status" aria-live="polite" className={`toast ${toast.good ? 'good' : 'bad'}`}>{toast.text}</div>}
     </div>
+    </SectionArtwork.Provider>
+    </ModernPanel.Provider>
   );
 }
 
@@ -614,7 +654,7 @@ function ProfileModal({ avatar, setAvatar, onClose, show }: { avatar: string; se
   return (
     <AdminDialog label="Admin Profile" onClose={onClose}>
       <motion.div className="modal-card profile-modal" initial={{ scale: .96, opacity: 0 }} animate={{ scale: 1, opacity: 1 }}>
-        <div className="modal-head"><h2>Admin Profile</h2><button type="button" className="icon-btn" aria-label="Close dialog" onClick={onClose}><X size={18} /></button></div>
+        <div className="modal-head"><PanelIcon name="users"/><h2>Admin Profile</h2><button type="button" className="icon-btn" aria-label="Close dialog" onClick={onClose}><X size={18} /></button></div>
         <div className="profile-preview avatar">{avatar ? <img src={avatar} alt="Admin" /> : 'A'}</div>
         <p className="muted">Role: <b>Owner</b></p>
         <label className="btn primary file-btn"><Upload size={16} /> Upload profile image<input type="file" accept="image/*" onChange={(e) => upload(e.target.files?.[0])} /></label>
@@ -634,7 +674,8 @@ function ProfileModal({ avatar, setAvatar, onClose, show }: { avatar: string; se
   );
 }
 
-function SectionRenderer(props: { features?: Record<string, boolean>; featuresError: string; section: SectionKey; query: string; reloadKey: number; setAuthRequired: (v: boolean) => void; openModal: (form: ModalForm) => void; runAction: (path: string, message?: string) => void; show: (message: string, good?: boolean) => void }) {
+function SectionRenderer(props: { onPoll:(value:string)=>void; features?: Record<string, boolean>; featuresError: string; section: SectionKey; query: string; reloadKey: number; setAuthRequired: (v: boolean) => void; openModal: (form: ModalForm) => void; runAction: (path: string, message?: string) => void; show: (message: string, good?: boolean) => void }) {
+  const modern=useContext(ModernPanel);
   switch (props.section) {
     case 'dashboard': return <DashboardSection {...props} />;
     case 'users': return <UsersSection {...props} />;
@@ -645,11 +686,11 @@ function SectionRenderer(props: { features?: Record<string, boolean>; featuresEr
     case 'payments': return <PaymentsSection {...props} />;
     case 'discounts': return <DiscountsSection {...props} />;
     case 'resellers': return <ResellersSection {...props} />;
-    case 'custom': return <CustomSection reloadKey={props.reloadKey} setAuthRequired={props.setAuthRequired} show={props.show} />;
+    case 'custom': return <CustomSection emblem={modern?<Crystal name="bot"/>:undefined} reloadKey={props.reloadKey} setAuthRequired={props.setAuthRequired} show={props.show} />;
     case 'miniapp': return <MiniAppCustomization {...props} initialTab="settings" />;
-    case 'licence': return <LicenceSection reloadKey={props.reloadKey} setAuthRequired={props.setAuthRequired} />;
+    case 'licence': return <LicenceSection emblem={modern?<Crystal name="key"/>:undefined} reloadKey={props.reloadKey} setAuthRequired={props.setAuthRequired} />;
     case 'settings': return <SettingsSection {...props} />;
-    case 'incidents': return <IncidentCenter {...props} />;
+    case 'incidents': return <IncidentCenter emblem={modern?<Crystal name="cpu"/>:undefined} {...props} />;
     case 'backup': return <BackupSection {...props} />;
     case 'service-types': return <ServiceTypesSection {...props} />;
     case 'test-account': return <TestAccountSection {...props} />;
@@ -682,7 +723,9 @@ function useApi<T>(path: string, reloadKey: number, setAuthRequired: (v: boolean
   return { data, loading, error, setData, lastSuccess };
 }
 
-function DashboardSection({ reloadKey, setAuthRequired, show }: any) {
+function DashboardSection({ reloadKey, setAuthRequired, show, onPoll }: any) {
+  const modern=useContext(ModernPanel);
+  const [exportOpen,setExportOpen]=useState(false);
   const {language, t} = useUiLanguage();
   const [resetting, setResetting] = useState(false);
   const [refreshCycle, setRefreshCycle] = useState(0);
@@ -714,18 +757,19 @@ function DashboardSection({ reloadKey, setAuthRequired, show }: any) {
         {statCards.map((card, index) => <StatCard key={card.label} {...card} index={index} />)}
       </div>
       <div className="dashboard-status-row">
-        <SystemStatus resources={data.resources} setAuthRequired={setAuthRequired} />
-        <SystemUpdate />
+        <SystemStatus onPoll={onPoll} resources={data.resources} setAuthRequired={setAuthRequired} />
+        <SystemUpdate emblem={modern?<Crystal name="package"/>:undefined} />
       </div>
       <section className="panel revenue-panel dashboard-revenue-section">
           <div className="panel-head">
-            <div><h2>Revenue Overview</h2></div>
+            <div><h2 className="row-left">{modern&&<LineChart size={20}/>}Revenue Overview</h2></div>
             <div className="actions">
+              {modern&&<button type="button" className="btn" aria-expanded={exportOpen} onClick={()=>setExportOpen(v=>!v)}><Download size={16}/>{language==='fa'?'خروجی':'Export'}</button>}
               <button className="btn" type="button" disabled={resetting} onClick={async () => { if (!window.confirm(t('Start a new permanent 30-day display period? Previous sales remain in Export.'))) return; setResetting(true); try { await submitForm('/admin/api/v2/dashboard/revenue-reset', {}); setRefreshCycle((v) => v + 1); show?.('A new 30-day period has started. Previous sales remain in Export.', true); } catch (error) { show?.(String(error), false); } finally { setResetting(false); } }}><RefreshCw size={15} /> {resetting ? 'Resetting...' : 'Reset Display'}</button>
             </div>
           </div>
-          <RevenueExport cycleStart={data.revenue_cycle?.start} language={language} />
-          <div className="panel-title-value"><strong>{toman(displaySales)}</strong><span className="stat-trend">{pct(displayTrend)} vs previous range</span></div>
+          <div className="db-contents" hidden={modern&&!exportOpen}><RevenueExport cycleStart={data.revenue_cycle?.start} language={language} /></div>
+          <div className="panel-title-value"><strong>{toman(displaySales)}</strong><span className={displayTrend<0?"stat-trend negative":"stat-trend"}>{pct(displayTrend)} vs previous range</span></div>
           <div className="chart-wrap" dir="ltr">
             <RevenueChart data={chartData} ticks={chartTicks} />
           </div>
@@ -738,16 +782,21 @@ function DashboardSection({ reloadKey, setAuthRequired, show }: any) {
 function StatCard({ label, value, trend, comparison, icon: Icon, cls, index }: any) {
   return (
     <motion.div className={`card stat-card ${cls}`} initial={{ opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: index * .06 }}>
-      <div className="stat-head"><div><div className="stat-label">{label}</div><div className="stat-value">{value}</div>{trend!=null&&<div className="stat-trend">{pct(trend)} <span className="muted">{comparison||'vs previous range'}</span></div>}</div><div className="stat-icon"><Icon size={22} /></div></div>
+      <div className="stat-head"><div><div className="stat-label">{label}</div><div className="stat-value">{value}</div>{trend!=null&&<div className={trend<0?"stat-trend negative":"stat-trend"}>{pct(trend)} <span className="muted">{comparison||'vs previous range'}</span></div>}</div><PanelIcon name={(['wallet','orders','users','servers'] as const)[index as number]}><div className="stat-icon"><Icon size={22} /></div></PanelIcon></div>
     </motion.div>
   );
 }
 
-function SystemStatus({ resources, setAuthRequired }: { resources: ResourceMetric[]; setAuthRequired: (v: boolean) => void }) {
+function SystemStatus({ resources, setAuthRequired, onPoll }: { onPoll:(value:string)=>void; resources: ResourceMetric[]; setAuthRequired: (v: boolean) => void }) {
   const [rows, setRows] = useState<ResourceMetric[]>(resources || []);
+  const modern = useContext(ModernPanel);
   const [telegram,setTelegram]=useState('unknown');
   const [lastUpdated, setLastUpdated] = useState('');
   const [stale, setStale] = useState(false);
+  useEffect(()=>{
+    onPoll(stale?'unknown':telegram);
+    return ()=>onPoll('unknown');
+  },[telegram,stale,onPoll]);
   useEffect(() => {
     setRows(resources || []);
     setLastUpdated(new Date().toLocaleTimeString());
@@ -777,6 +826,7 @@ function SystemStatus({ resources, setAuthRequired }: { resources: ResourceMetri
         } else setStale(true);
       } finally { pending = false; }
     };
+    if (modern) void refresh();
     const interval = window.setInterval(() => { void refresh(); }, 5_000);
     const onVisible = () => { if (document.visibilityState === 'visible') void refresh(); };
     document.addEventListener('visibilitychange', onVisible);
@@ -786,17 +836,25 @@ function SystemStatus({ resources, setAuthRequired }: { resources: ResourceMetri
       document.removeEventListener('visibilitychange', onVisible);
       controller?.abort();
     };
-  }, [setAuthRequired]);
-  return <section className="panel system-status-wide"><div className="panel-head"><div><h2>System Status</h2><p className="muted">Telegram · {telegram==='online'?'Connected':telegram==='stale'?'No recent response':'Unknown'}</p><p className="muted system-status-subtitle">Auto update every 5 seconds{lastUpdated ? ` · ${lastUpdated}` : ''}</p></div><span className={`badge ${stale ? 'orange' : 'green'}`} role="status">{stale ? 'Retrying…' : 'Live'}</span></div><div className="progress-list system-status-list">{rows.map((r) => <div className={`progress-row ${r.cls}`} key={r.title}><div className="progress-name"><ResourceIcon title={r.title} /><span>{(/ram/i.test(r.title) ? 'RAM Usage' : /ssd|disk/i.test(r.title) ? 'Disk Usage' : /cpu/i.test(r.title) ? 'CPU Usage' : r.title)}</span></div><div className="progress-value-row"><div className="progress-track"><div className="progress-fill" style={{ width: `${Math.min(100, Math.max(0, Number(r.percent || 0)))}%` }} /></div><strong>{Math.round(Number(r.percent || 0))}%</strong></div><small className="system-resource-detail" dir="ltr">{r.detail || '—'}</small>{/ssd|disk/i.test(r.title)&&<DiskCleanup setAuthRequired={setAuthRequired} onClean={()=>{void fetchJson<{resources:ResourceMetric[]}>('/admin/api/v2/resources').then(d=>setRows(d.resources)).catch(()=>setStale(true))}} />}</div>)}</div></section>;
+  }, [setAuthRequired,modern]);
+  return <section className="panel system-status-wide"><div className="panel-head"><div><h2>System Status</h2><p className="muted">Telegram · {telegram==='online'?'Connected':telegram==='stale'?'No recent response':'Unknown'}</p><p className="muted system-status-subtitle">Auto update every 5 seconds{lastUpdated ? ` · ${lastUpdated}` : ''}</p></div><span className={`badge ${stale ? 'orange' : 'green'}`} role="status">{stale ? 'Retrying…' : 'Live'}</span></div><div className="progress-list system-status-list">{rows.map((r) => <div className={`progress-row ${r.cls}`} key={r.title}><div className="progress-name"><PanelIcon name={/ram/i.test(r.title)?'ram':/ssd|disk/i.test(r.title)?'disk':'cpu'}><ResourceIcon title={r.title} /></PanelIcon><span>{(/ram/i.test(r.title) ? 'RAM Usage' : /ssd|disk/i.test(r.title) ? 'Disk Usage' : /cpu/i.test(r.title) ? 'CPU Usage' : r.title)}</span></div><div className="progress-value-row"><div className="progress-track"><div className="progress-fill" style={{ width: `${Math.min(100, Math.max(0, Number(r.percent || 0)))}%` }} /></div><strong>{Math.round(Number(r.percent || 0))}%</strong></div><small className="system-resource-detail" dir="ltr">{r.detail || '—'}</small>{/ssd|disk/i.test(r.title)&&<DiskCleanup setAuthRequired={setAuthRequired} onClean={()=>{void fetchJson<{resources:ResourceMetric[]}>('/admin/api/v2/resources').then(d=>setRows(d.resources)).catch(()=>setStale(true))}} />}</div>)}</div></section>;
 }
 
 function RecentOrders({ orders }: { orders: OrderItem[] }) {
   const fa=useUiLanguage().language==='fa';
   if(!orders.length)return <section className="card"><h2>Recent Orders</h2><p className="muted">{fa?'سفارشی در این بازه ثبت نشده است.':'No orders in this period.'}</p></section>;
-  return <section className="card table-card"><div className="panel-head"><h2>Recent Orders</h2></div><div className="table-scroll" tabIndex={0} role="region" aria-label="Scrollable table"><table><thead><tr><th>Order ID</th><th>User</th><th>Plan</th><th>Amount</th><th>Payment</th><th>Status</th><th>Date</th></tr></thead><tbody>{orders.map((o) => <tr key={o.id}><td className="text-violet-300">#ORD-{o.id}</td><td><div className="row-left"><span className="tiny-avatar">{firstLetter(o.user?.full_name || o.user?.username)}</span>{o.user?.full_name || o.user?.username || o.user?.telegram_id || '-'}</div></td><td>{orderPlanTitle(o)}</td><td>{toman(o.amount_irt)}</td><td>{paymentLabel(o.payment_method)}</td><td><span className={`badge ${statusClass(o.status)}`}>{o.status}</span></td><td>{shortDate(o.created_at)}</td></tr>)}</tbody></table></div></section>;
+  return <section className="card table-card"><div className="panel-head"><h2 className="row-left"><PanelIcon name="orders"/>Recent Orders</h2></div><div className="table-scroll" tabIndex={0} role="region" aria-label="Scrollable table"><table><thead><tr><th>Order ID</th><th>User</th><th>Plan</th><th>Amount</th><th>Payment</th><th>Status</th><th>Date</th></tr></thead><tbody>{orders.map((o) => <tr key={o.id}><td className="text-violet-300">#ORD-{o.id}</td><td><div className="row-left"><span className="tiny-avatar">{firstLetter(o.user?.full_name || o.user?.username)}</span>{o.user?.full_name || o.user?.username || o.user?.telegram_id || '-'}</div></td><td>{orderPlanTitle(o)}</td><td>{toman(o.amount_irt)}</td><td>{paymentLabel(o.payment_method)}</td><td><span className={`badge ${statusClass(o.status)}`}>{o.status}</span></td><td>{shortDate(o.created_at)}</td></tr>)}</tbody></table></div></section>;
+}
+
+function Metrics({items}:{items:[Artwork,string,number][]}) {
+  const fa = useUiLanguage().language==='fa';
+  return <dl className="db-metrics" data-no-i18n="true">{items.map(([name,label,value])=>
+    <div key={label}><dt>{label}</dt><dd>{value.toLocaleString(fa?'fa-IR':'en-US')}</dd><Crystal name={name}/></div>
+  )}</dl>;
 }
 
 function UsersSection({ query, reloadKey, setAuthRequired }: any) {
+  const modern=useContext(ModernPanel);
   const userFa=useUiLanguage().language==='fa';
   const [{ page, search }, setRequest] = useState({ page: 1, search: '' });
   const [historyUser, setHistoryUser] = useState<UserItem | null>(null);
@@ -814,7 +872,14 @@ function UsersSection({ query, reloadKey, setAuthRequired }: any) {
   const total = Number(data.total || data.items.length || 0);
   const totalPages = Math.max(1, Math.ceil(total / Number(data.page_size || pageSize)));
   const table = <DataTable title={`Users (${money(total)})`} columns={['User', 'Telegram ID', 'Reseller', 'Referral', 'Purchases', 'Wallet', 'Status', 'Joined', userFa?'عملیات':'Actions']} rows={data.items.map((u) => [<div className="row-left" key="u"><span className="tiny-avatar">{firstLetter(u.full_name || u.username)}</span><div><b>{u.full_name || u.username || 'Unknown'}</b><div className="muted"><bdi dir="ltr">{u.username?'@'+u.username:(userFa?'بدون نام کاربری':'No username')}</bdi></div></div></div>, u.telegram_id, <span key="r" className={`status-icon ${u.is_reseller ? 'ok' : 'no'}`}>{u.is_reseller ? <CheckCircle2 size={18} /> : <XCircle size={18} />}</span>, u.referral_code || '-', u.purchases, toman(u.wallet_total), <span key="s" className={`badge ${u.is_blocked ? 'red' : 'green'}`}>{u.is_blocked ? 'Blocked' : 'Active'}</span>, shortDate(u.joined_at), <button key="list" className="btn mini" onClick={() => setHistoryUser(u)}>List</button>] )} />;
-  return <>{historyUser && <UserHistory user={historyUser} onClose={() => setHistoryUser(null)} setAuthRequired={setAuthRequired}/ >}{table}{totalPages > 1 && <div className="pagination-card"><button className="btn" disabled={page <= 1} onClick={() => setRequest(current => ({ ...current, page: Math.max(1, current.page - 1) }))}>Previous</button><span className="badge">Page {page} / {totalPages}</span><button className="btn primary" disabled={page >= totalPages} onClick={() => setRequest(current => ({ ...current, page: Math.min(totalPages, current.page + 1) }))}>Next</button></div>}</>;
+  return <>
+    {modern && <Metrics items={[
+      ['users',userFa?'کل نتایج':'All results',total],
+      ['crown',userFa?'نمایندگان این صفحه':'Resellers on page',data.items.filter(u=>u.is_reseller).length],
+      ['shield',userFa?'مسدود در این صفحه':'Blocked on page',data.items.filter(u=>u.is_blocked).length],
+      ['orders',userFa?'خریدهای این صفحه':'Purchases on page',data.items.reduce((n,u)=>n+Number(u.purchases||0),0)],
+    ]}/>}
+    {historyUser && <UserHistory user={historyUser} onClose={() => setHistoryUser(null)} setAuthRequired={setAuthRequired}/ >}{table}{totalPages > 1 && <div className="pagination-card"><button className="btn" disabled={page <= 1} onClick={() => setRequest(current => ({ ...current, page: Math.max(1, current.page - 1) }))}>Previous</button><span className="badge">Page {page} / {totalPages}</span><button className="btn primary" disabled={page >= totalPages} onClick={() => setRequest(current => ({ ...current, page: Math.min(totalPages, current.page + 1) }))}>Next</button></div>}</>;
 }
 
 
@@ -826,14 +891,19 @@ type PasarGuardSaleApi = {
 };
 
 function PasarGuardPanelSalesSection({ reloadKey, setAuthRequired, show }: any) {
+  const modern=useContext(ModernPanel);
+  const fa=useUiLanguage().language==='fa';
+  const [view,setView]=useState(0);
   const api = useApi<PasarGuardSaleApi>('/admin/api/v2/pasarguard-panel-sales', reloadKey, setAuthRequired);
   if (api.loading) return <SkeletonGrid />;
   if (api.error || !api.data) return <EmptyState message={api.error || 'Panel sale settings unavailable'} />;
   const data=api.data;
-  return <div className="pg-panel-sale-page">
-    <ResellerOnboardingSettings reloadKey={reloadKey} show={show} setAuthRequired={setAuthRequired}/>
+  return <div className="pg-panel-sale-page" data-view={modern?view:undefined}>
+    {modern && <SectionTabs label={fa?'فروش پنل نمایندگی':'Panel sales'} selected={view} onSelect={setView}
+      items={fa?['پنل‌های خریداری‌شده','تنظیمات فروش','درخواست‌های خرید']:['Purchased panels','Sales settings','Purchase requests']}/>}
+    <ResellerOnboardingSettings emblem={modern?<Crystal name="display"/>:undefined} reloadKey={reloadKey} show={show} setAuthRequired={setAuthRequired}/>
     <section className="panel">
-      <h2>Purchased panels and billing</h2>
+      <h2 className="row-left"><PanelIcon name="crown"/>Purchased panels and billing</h2>
       <div className="table-scroll" tabIndex={0} role="region" aria-label="Scrollable table"><table><thead><tr><th>Order</th><th>Username</th><th>Telegram ID</th><th>Purchase</th><th>Traffic (GB)</th><th>Debited</th><th>State</th></tr></thead><tbody>
         {data.orders.map((order) => <tr key={order.id}><td>#{order.id}</td><td>{order.username}</td><td>{order.telegram_id}</td><td>{toman(order.price_irt)}</td><td>{(order.traffic_bytes / 1073741824).toFixed(3)}</td><td>{toman(order.charged_irt)}</td><td>{order.suspended ? 'Suspended' : order.status}{order.last_error ? <div className="muted">{order.last_error}</div> : null}</td></tr>)}
         {!data.orders.length && <tr><td colSpan={7}>No panel orders yet</td></tr>}
@@ -1030,6 +1100,7 @@ type ConvertCategory = { id: number; name: string; servers: { id: number; name: 
 type ConvertRulesApi = { ok: boolean; categories: ConvertCategory[]; rules: Record<string, { price_per_gb_irt: number; server_ids: number[] }>; history?: { id: number; source_service_id: number; target_service_id?: number | null; user_id: number; status: string; error: string; created_at: string }[] };
 
 function ConvertSettings({ reloadKey, setAuthRequired, show }: any) {
+  const modern=useContext(ModernPanel);
   const api = useApi<ConvertRulesApi>('/admin/api/v2/plans/convert', reloadKey, setAuthRequired);
   const [rates, setRates] = useState<Record<string, string>>({});
   const [allowed, setAllowed] = useState<Record<string, number[]>>({});
@@ -1079,8 +1150,8 @@ function ConvertSettings({ reloadKey, setAuthRequired, show }: any) {
     } finally { setSaving(false); }
   }
   return <section className="plan-order-panel" style={{ marginBottom: 20 }}>
-    <div className="panel-head"><h2>Convert — Category Pricing</h2><button type="button" className="btn" onClick={() => setExpanded((open) => !open)}>{expanded ? 'Hide Convert' : 'Configure Convert'}</button></div>
-    {expanded && <div style={{ padding: 16 }}>
+    <div className="panel-head"><h2>Convert — Category Pricing</h2>{!modern&&<button type="button" className="btn" onClick={() => setExpanded((open) => !open)}>{expanded ? 'Hide Convert' : 'Configure Convert'}</button>}</div>
+    {(modern || expanded) && <div style={{ padding: 16 }}>
       <p className="muted">Enter the monetary value of 1 GB in each category (Toman). Select the destination and source servers allowed for conversions. The bot converts remaining traffic by value and preserves the original expiry. Price 0 disables that category.</p>
       {api.loading ? <p className="muted">Loading convert settings...</p> : api.error ? <p>{api.error}</p> : (api.data?.categories || []).map((cat) => <div key={cat.id} className="drag-card convert-rule-card" style={{ marginBottom: 12, display: 'block' }}>
         <div style={{ fontWeight: 650, marginBottom: 10 }}>{cat.name}</div>
@@ -1107,6 +1178,9 @@ function ConvertSettings({ reloadKey, setAuthRequired, show }: any) {
 }
 
 function PlansSection({ query, reloadKey, setAuthRequired, openModal, runAction, show }: any) {
+  const modern=useContext(ModernPanel);
+  const fa=useUiLanguage().language==='fa';
+  const [view,setView]=useState(0);
   const plans = useApi<PlansApi>('/admin/api/v2/plans', reloadKey, setAuthRequired);
   const cats = useApi<ApiList<CategoryItem>>('/admin/api/v2/categories', reloadKey, setAuthRequired);
   const srvs = useApi<ApiList<ServerItem>>('/admin/api/v2/servers', reloadKey, setAuthRequired);
@@ -1128,6 +1202,7 @@ function PlansSection({ query, reloadKey, setAuthRequired, openModal, runAction,
   const groupsByServer = new Map((groupApi.data?.items || []).map((row) => [Number(row.server_id), row.groups || []]));
   const serverItems = (srvs.data?.items || []).map((server) => ({ ...server, client_groups: groupsByServer.get(Number(server.id)) || [] }));
   const srvOpts = serverOptions(serverItems);
+  const canReorder = !query.trim();
   const publicPlans = filterItems(publicOrder, query, ['title']);
   const resellerPlans = filterItems(resellerOrder, query, ['title']);
 
@@ -1156,7 +1231,7 @@ function PlansSection({ query, reloadKey, setAuthRequired, openModal, runAction,
   }
 
   function onDropPlan(kind: 'public' | 'reseller', targetId: number) {
-    if (!dragging || dragging.kind !== kind) return;
+    if (!canReorder || !dragging || dragging.kind !== kind) return;
     if (kind === 'public') {
       const next = reorderList(publicOrder, dragging.id, targetId);
       setPublicOrder(next);
@@ -1171,23 +1246,35 @@ function PlansSection({ query, reloadKey, setAuthRequired, openModal, runAction,
 
   return <>
     <div className="filterbar">
-      <div className="actions"><button className="btn primary" onClick={() => openModal(planForm(catOpts, serverItems))}><Plus size={16} /> Add Plan</button></div>
+      <div className="actions"><button className="btn primary" onClick={() => openModal(modern&&view===1?resellerPlanForm(catOpts,serverItems):planForm(catOpts,serverItems))}><Plus size={16} />{modern&&view===1?'Add Reseller Plan':'Add Plan'}</button></div>
       <span className="badge">{publicPlans.length + resellerPlans.length} plans</span>
     </div>
-    <div className="plan-order-note"><ListChecks size={16} /> Drag and drop cards to change the order shown inside the Telegram bot sales list. {savingOrder && <b>Saving...</b>}</div>
-    <ConvertSettings reloadKey={reloadKey} setAuthRequired={setAuthRequired} show={show} />
-    <div className="plan-columns">
+    {modern && <SectionTabs label={fa?'نوع پلن':'Plans'} selected={view} onSelect={setView}
+      items={fa?['فروش عمومی','فروش نمایندگی','تبدیل تعرفه']:['Public sales','Reseller sales','Conversion']}/>}
+    {modern && view!==2 && <Metrics items={[
+      ['package',fa?'پلن‌های عمومی':'Public plans',publicPlans.length],
+      ['crown',fa?'پلن‌های نمایندگی':'Reseller plans',resellerPlans.length],
+      ['layers',fa?'دسته‌بندی‌ها':'Categories',cats.data?.items.length??0],
+      ['servers',fa?'سرورها':'Servers',serverItems.length],
+    ]}/>}
+    <div className="plan-order-note" hidden={modern&&view===2}><ListChecks size={16} />{canReorder?'Drag and drop cards to change the order shown inside the Telegram bot sales list.':'Clear search to reorder.'} {savingOrder && <b>Saving...</b>}</div>
+    <div className="db-contents" hidden={modern&&view!==2}>
+      <ConvertSettings reloadKey={reloadKey} setAuthRequired={setAuthRequired} show={show} />
+    </div>
+    <div className="plan-columns" hidden={modern&&view===2}>
       {!publicPlans.length && !resellerPlans.length && <EmptyState message="No items found. Add an item or clear the search." />}
-      <section className="plan-order-panel">
+      <section className="plan-order-panel" hidden={modern&&view!==0}>
         <div className="panel-head"><h2>Public Plans Order</h2><span className="badge green">Bot Sales</span></div>
         <div className="section-grid plan-sort-grid">
-          {publicPlans.map((p) => <div key={`p${p.id}`} className={`drag-card ${dragging?.id === p.id && dragging.kind === 'public' ? 'dragging' : ''}`} draggable onDragStart={() => setDragging({ kind: 'public', id: p.id })} onDragOver={(e) => e.preventDefault()} onDrop={() => onDropPlan('public', p.id)} onDragEnd={() => setDragging(null)}><EntityCard headingLevel={3} title={p.title} icon={<Package />} badge={p.is_active ? 'Public / Active' : 'Public / Inactive'} badgeClass={p.is_active ? 'green' : 'red'} kvs={[["Price", planPriceDisplay(p)], ['Volume', `${p.volume_gb} GB`], ['Duration', `${p.duration_days} days`], ['Server', p.server_id || '-'], ['Category', p.category_id || '-'], ['Inbound mode', p.inbound_mode === 'manual' ? 'Manual' : 'Automatic'], ['Inbounds', p.inbound_mode === 'manual' ? (p.inbound_ids?.length || 0) : 'All active'], ['Client group', p.group_name || 'None'], ['Happ link', p.happ_encrypted_sub ? 'Encrypted' : 'Normal'], ['HWID devices', Number(p.hwid_limit || 0) > 0 ? `${p.hwid_limit} max` : 'Unlimited']]} actions={<><span className="drag-handle"><ListChecks size={15} /> Drag</span><button className="btn" onClick={() => openModal(planForm(catOpts, serverItems, p))}>Edit</button><button className={p.is_active ? 'btn danger' : 'btn success'} onClick={() => runAction(`/admin/toggle/plans/${p.id}`, p.is_active ? 'Plan deactivated' : 'Plan activated')}>{p.is_active ? 'Deactivate' : 'Activate'}</button><button className="btn danger" onClick={() => runAction(`/admin/plans/${p.id}/delete`, 'Plan deleted')}>Delete</button></>} /></div>)}
+          {modern && !publicPlans.length && resellerPlans.length>0 && <EmptyInline/>}
+          {publicPlans.map((p) => <div key={`p${p.id}`} className={`drag-card ${dragging?.id === p.id && dragging.kind === 'public' ? 'dragging' : ''}`} draggable={canReorder} onDragStart={() => setDragging({ kind: 'public', id: p.id })} onDragOver={(e) => e.preventDefault()} onDrop={() => onDropPlan('public', p.id)} onDragEnd={() => setDragging(null)}><EntityCard headingLevel={3} title={p.title} icon={<Package />} badge={p.is_active ? 'Public / Active' : 'Public / Inactive'} badgeClass={p.is_active ? 'green' : 'red'} kvs={[["Price", planPriceDisplay(p)], ['Volume', `${p.volume_gb} GB`], ['Duration', `${p.duration_days} days`], ['Server', p.server_id || '-'], ['Category', p.category_id || '-'], ['Inbound mode', p.inbound_mode === 'manual' ? 'Manual' : 'Automatic'], ['Inbounds', p.inbound_mode === 'manual' ? (p.inbound_ids?.length || 0) : 'All active'], ['Client group', p.group_name || 'None'], ['Happ link', p.happ_encrypted_sub ? 'Encrypted' : 'Normal'], ['HWID devices', Number(p.hwid_limit || 0) > 0 ? `${p.hwid_limit} max` : 'Unlimited']]} actions={<><span className="drag-handle"><ListChecks size={15} /> Drag</span><button className="btn" onClick={() => openModal(planForm(catOpts, serverItems, p))}>Edit</button><button className={p.is_active ? 'btn danger' : 'btn success'} onClick={() => runAction(`/admin/toggle/plans/${p.id}`, p.is_active ? 'Plan deactivated' : 'Plan activated')}>{p.is_active ? 'Deactivate' : 'Activate'}</button><button className="btn danger" onClick={() => runAction(`/admin/plans/${p.id}/delete`, 'Plan deleted')}>Delete</button></>} /></div>)}
         </div>
       </section>
-      <section className="plan-order-panel">
+      <section className="plan-order-panel" hidden={modern&&view!==1}>
         <div className="panel-head"><h2>Reseller Plans Order</h2><span className="badge purple">Reseller Menu</span></div>
         <div className="section-grid plan-sort-grid">
-          {resellerPlans.map((p) => <div key={`r${p.id}`} className={`drag-card ${dragging?.id === p.id && dragging.kind === 'reseller' ? 'dragging' : ''}`} draggable onDragStart={() => setDragging({ kind: 'reseller', id: p.id })} onDragOver={(e) => e.preventDefault()} onDrop={() => onDropPlan('reseller', p.id)} onDragEnd={() => setDragging(null)}><EntityCard headingLevel={3} title={p.title} icon={<ShieldCheck />} badge={p.is_active ? 'Reseller / Active' : 'Reseller / Inactive'} badgeClass={p.is_active ? 'purple' : 'red'} kvs={[["Price", p.pricing_currency === 'USD' ? `$${p.price_usd || '0'}` : toman(p.price_irt)], ['Volume', `${p.volume_gb} GB`], ['Validity', `${p.reseller_validity_days} days`], ['Server', p.server_id || '-']]} actions={<><span className="drag-handle"><ListChecks size={15} /> Drag</span><button className="btn" onClick={() => openModal(resellerPlanForm(catOpts, serverItems, p))}>Edit</button><button className={p.is_active ? 'btn danger' : 'btn success'} onClick={() => runAction(`/admin/toggle/reseller-plans/${p.id}`, p.is_active ? 'Reseller plan deactivated' : 'Reseller plan activated')}>{p.is_active ? 'Deactivate' : 'Activate'}</button><button className="btn danger" onClick={() => runAction(`/admin/plans/reseller/${p.id}/delete`, 'Reseller plan deleted')}>Delete</button></>} /></div>)}
+          {modern && !resellerPlans.length && publicPlans.length>0 && <EmptyInline/>}
+          {resellerPlans.map((p) => <div key={`r${p.id}`} className={`drag-card ${dragging?.id === p.id && dragging.kind === 'reseller' ? 'dragging' : ''}`} draggable={canReorder} onDragStart={() => setDragging({ kind: 'reseller', id: p.id })} onDragOver={(e) => e.preventDefault()} onDrop={() => onDropPlan('reseller', p.id)} onDragEnd={() => setDragging(null)}><EntityCard headingLevel={3} title={p.title} icon={<ShieldCheck />} badge={p.is_active ? 'Reseller / Active' : 'Reseller / Inactive'} badgeClass={p.is_active ? 'purple' : 'red'} kvs={[["Price", p.pricing_currency === 'USD' ? `$${p.price_usd || '0'}` : toman(p.price_irt)], ['Volume', `${p.volume_gb} GB`], ['Validity', `${p.reseller_validity_days} days`], ['Server', p.server_id || '-']]} actions={<><span className="drag-handle"><ListChecks size={15} /> Drag</span><button className="btn" onClick={() => openModal(resellerPlanForm(catOpts, serverItems, p))}>Edit</button><button className={p.is_active ? 'btn danger' : 'btn success'} onClick={() => runAction(`/admin/toggle/reseller-plans/${p.id}`, p.is_active ? 'Reseller plan deactivated' : 'Reseller plan activated')}>{p.is_active ? 'Deactivate' : 'Activate'}</button><button className="btn danger" onClick={() => runAction(`/admin/plans/reseller/${p.id}/delete`, 'Reseller plan deleted')}>Delete</button></>} /></div>)}
         </div>
       </section>
     </div>
@@ -1195,16 +1282,25 @@ function PlansSection({ query, reloadKey, setAuthRequired, openModal, runAction,
 }
 
 function PaymentsSection({ query, reloadKey, setAuthRequired, openModal, runAction }: any) {
+  const modern=useContext(ModernPanel);
+  const fa=useUiLanguage().language==='fa';
+  const [view,setView]=useState(0);
   const payments = useApi<ApiList<PaymentItem>>('/admin/api/v2/payments', reloadKey, setAuthRequired);
   const srvs = useApi<ApiList<ServerItem>>('/admin/api/v2/servers', reloadKey, setAuthRequired);
   if (payments.loading || srvs.loading) return <SkeletonGrid />;
   if (payments.error || !payments.data) return <EmptyState message={payments.error || 'Payments could not be loaded.'} />;
   const paymentServers = (srvs.data?.items || []).filter((server) => server.is_active || payments.data?.items.some(p => p.server_id === server.id));
-  const rows = filterItems(payments.data.items, query, ['owner_name', 'card_number', 'server_type']);
-  return <PaymentMethods addCard={() => openModal(paymentForm(paymentServers))} accountCount={rows.length} query={query} reloadKey={reloadKey} setAuthRequired={setAuthRequired}>{rows.map((p) => <EntityCard key={p.id} title={p.owner_name} icon={<CreditCard />} badge={p.server_type === 'panel_reseller' ? 'Reseller panel' : p.server_type === 'reseller' ? 'Reseller' : 'Public'} badgeClass={p.is_active ? 'green' : 'red'} kvs={[["Card / Account", p.card_number], ['Server Type', p.server_type], ['Server ID', p.server_id || '-'], ['Receipt reviewer', p.reviewer_telegram_id || 'Main admins']]} actions={<><button className="btn" onClick={() => openModal(paymentForm(paymentServers, p))}>Edit</button><button className="btn danger" onClick={() => runAction(`/admin/payments/${p.id}/delete`, 'Payment account deleted')}>Delete</button></>} />)}</PaymentMethods>;
+  const rows = filterItems(payments.data.items,query,['owner_name','card_number','server_type'])
+    .filter(p=>!modern || view===0 || (p.server_type==='panel_reseller'?3:p.server_type==='reseller'?2:1)===view);
+  return <>
+    {modern && <SectionTabs label={fa?'حساب‌ها':'Accounts'} selected={view} onSelect={setView}
+      items={fa?['همهٔ حساب‌ها','فروش عمومی','نمایندگان','پنل نمایندگی']:['All accounts','Public','Resellers','Reseller panels']}/>}
+    <PaymentMethods addCard={() => openModal(paymentForm(paymentServers))} accountCount={rows.length} query={query} reloadKey={reloadKey} setAuthRequired={setAuthRequired}>{rows.map((p) => <EntityCard key={p.id} title={p.owner_name} icon={<CreditCard />} badge={p.server_type === 'panel_reseller' ? 'Reseller panel' : p.server_type === 'reseller' ? 'Reseller' : 'Public'} badgeClass={p.is_active ? 'green' : 'red'} kvs={[["Card / Account", p.card_number], ['Server Type', p.server_type], ['Server ID', p.server_id || '-'], ['Receipt reviewer', p.reviewer_telegram_id || 'Main admins']]} actions={<><button className="btn" onClick={() => openModal(paymentForm(paymentServers, p))}>Edit</button><button className="btn danger" onClick={() => runAction(`/admin/payments/${p.id}/delete`, 'Payment account deleted')}>Delete</button></>} />)}</PaymentMethods>
+  </>;
 }
 
 function DiscountsSection({ query, reloadKey, setAuthRequired, openModal, runAction }: any) {
+  const modern=useContext(ModernPanel);
   const [history, setHistory] = useState<DiscountItem>();
   const [showArchived, setShowArchived] = useState(false);
   const fa = useUiLanguage().language === 'fa';
@@ -1221,6 +1317,12 @@ function DiscountsSection({ query, reloadKey, setAuthRequired, openModal, runAct
   const form = (discount?: DiscountItem) => discountForm(srvOpts, categoryOpts, planOpts, timezone, fa, discount);
   const labels = {active: 'Active', inactive: 'Inactive', expired: 'Expired', archived: 'Archived'};
   return <>
+    {modern && <Metrics items={[
+      ['discount',fa?'تعداد کدها':'Codes',rows.length],
+      ['orders',fa?'تعداد استفاده':'Redemptions',rows.reduce((n,d)=>n+d.used_count,0)],
+      ['graph',fa?'درصدی':'Percentage',rows.filter(d=>d.discount_type==='percent').length],
+      ['wallet',fa?'مبلغ ثابت':'Fixed amount',rows.filter(d=>d.discount_type!=='percent').length],
+    ]}/>}
     {history && <DiscountHistory discount={history} onClose={() => setHistory(undefined)} onAuthRequired={setAuthRequired}/>}
     <p className="muted">Leave a scope empty for no restriction. When categories and plans are selected, both must match.</p>
     <div className="filterbar">
@@ -1416,6 +1518,7 @@ function ConnectionSection({ reloadKey, setAuthRequired, show }: any) {
     { key: 'v2ray', title: 'V2 / Xray', description: 'Use a VLESS, VMess, Trojan or Shadowsocks share link.', note: 'Encrypted tunnel', icon: Network },
     { key: 'mikrotik', title: 'MikroTik SOCKS', description: 'Route Telegram through a MikroTik SOCKS5 gateway.', note: 'Router gateway', icon: Router },
   ];
+  const methodArt: Record<ConnectionMode,Artwork> = {direct:'globe',proxy:'servers',v2ray:'shield',mikrotik:'router'};
   const selectedMode = modeCards.find((item) => item.key === mode) || modeCards[0];
   const activeMode = modeCards.find((item) => item.key === data.mode) || modeCards[0];
   const SelectedModeIcon = selectedMode.icon;
@@ -1455,17 +1558,17 @@ function ConnectionSection({ reloadKey, setAuthRequired, show }: any) {
 
     <div className="connection-route-map panel-card" aria-label="Telegram route preview">
       <div className="connection-route-node">
-        <span className="connection-route-icon"><Server size={21} /></span>
+        <span className="connection-route-icon"><PanelIcon name="bot"><Server size={21} /></PanelIcon></span>
         <div><small>Traffic Source</small><strong>D Bot Server</strong><em>Application traffic</em></div>
       </div>
       <div className="connection-route-line"><span /><ArrowRight size={18} /></div>
       <div className="connection-route-node gateway active">
-        <span className="connection-route-icon"><SelectedModeIcon size={21} /></span>
+        <span className="connection-route-icon"><PanelIcon name={methodArt[mode]}><SelectedModeIcon size={21} /></PanelIcon></span>
         <div><small>Selected gateway</small><strong>{selectedMode.title}</strong><em>{selectedMode.note}</em></div>
       </div>
       <div className="connection-route-line"><span /><ArrowRight size={18} /></div>
       <div className="connection-route-node telegram">
-        <span className="connection-route-icon"><Send size={21} /></span>
+        <span className="connection-route-icon"><PanelIcon name="telegram"><Send size={21} /></PanelIcon></span>
         <div><small>Destination</small><strong>Telegram API</strong><em>Bot polling & messages</em></div>
       </div>
     </div>
@@ -1489,7 +1592,7 @@ function ConnectionSection({ reloadKey, setAuthRequired, show }: any) {
           onClick={() => setMode(item.key)}
         >
           <span className="connection-mode-top">
-            <span className="connection-mode-icon"><Icon size={23} /></span>
+            <span className="connection-mode-icon"><PanelIcon name={methodArt[item.key]}><Icon size={23} /></PanelIcon></span>
             <span className="connection-mode-badges">{active ? <em>Active</em> : null}<span className="connection-mode-radio" /></span>
           </span>
           <strong>{item.title}</strong>
@@ -1621,6 +1724,8 @@ function ConnectionSection({ reloadKey, setAuthRequired, show }: any) {
 
 function SettingsSection({ reloadKey, setAuthRequired, openModal, show, features, featuresError }: any) {
   const {s, language, failure} = useSettingsLanguage();
+  const modern=useContext(ModernPanel);
+  const [view,setView]=useState(-1);
   const [appliedLogin, setAppliedLogin] = useState('');
   const { data, loading, error } = useApi<ApiList<SettingItem> & { web_session_timeout: WebSessionTimeout }>('/admin/api/v2/settings', reloadKey, setAuthRequired);
   if (loading) return <SkeletonGrid />;
@@ -1631,10 +1736,33 @@ function SettingsSection({ reloadKey, setAuthRequired, openModal, show, features
   const baseUrl = domain ? (activeUrl?.match(/^https?:\/\/[^/]+/)?.[0] || `https://${domain}`) : s('Not configured','تنظیم نشده');
   const loginUrl = activeUrl || (domain ? `${baseUrl}/${map.web_path || 'dbot'}/login` : '-');
 
+  const entries: [Artwork,string,string][] = [
+    ['layers',s('Modules','ماژول‌ها'),s('Manage available features','امکانات فعال پنل')],
+    ['bot',s('Reseller panel sales','فروش پنل نمایندگی'),s('Button visibility','نمایش دکمهٔ فروش در ربات')],
+    ['globe',s('Website & SSL','وب‌سایت و SSL'),s('Domain, sign-in and password','دامنه، ورود و رمز عبور')],
+    ['shield',s('Session','نشست مدیر'),s('Session timeout','مدت اعتبار نشست')],
+    ['key',s('Access','قوانین دسترسی'),s('Configure access rules','مدیریت دسترسی‌ها')],
+    ['package',s('Tutorials','آموزش‌ها'),s('Manage tutorials','مدیریت راهنماها')],
+  ];
   return <div className="section-grid settings-grid" data-no-i18n="true" dir={language === 'fa' ? 'rtl' : 'ltr'}>
+    {modern && (view===-1 ?
+      <div className="db-settings-menu">
+        {entries.map(([art,name,detail],i)=>i===3&&!data.web_session_timeout?null:
+          <button type="button" className="card" key={art} onClick={()=>setView(i)}>
+            <Crystal name={art}/><span><b>{name}</b><small>{detail}</small></span><ChevronDown size={18}/>
+          </button>)}
+      </div> :
+      <div className="db-settings-bar"><button type="button" className="btn" onClick={()=>setView(-1)}>
+        {language==='fa'?<ChevronsRight size={16}/>:<ChevronsLeft size={16}/>}{s('All settings','همهٔ تنظیمات')}</button>
+        <h2>{entries[view][1]}</h2></div>)}
+    <div className="db-contents" hidden={modern&&view!==0}>
     <ModuleSettings features={features} loadError={featuresError} />
+    </div>
+    <div className="db-contents" hidden={modern&&view!==1}>
     <BotHomeSettings map={map} show={show} setAuthRequired={setAuthRequired} section="panel" />
 
+    </div>
+    <div className="db-contents" hidden={modern&&view!==2}>
     <EntityCard
       title={s('Website & SSL','وب‌سایت و SSL')}
       icon={<Home />}
@@ -1651,10 +1779,18 @@ function SettingsSection({ reloadKey, setAuthRequired, openModal, show, features
       actions={<button className="btn primary" onClick={() => openModal(settingsWebsiteForm(map,language))}><KeyRound size={16} />{s('Edit website settings','ویرایش تنظیمات وب‌سایت')}</button>}
     />
     <WebsiteDomain domain={domain} setAuthRequired={setAuthRequired} onApplied={setAppliedLogin} />
+    </div>
+    <div className="db-contents" hidden={modern&&view!==3}>
     {data.web_session_timeout && <SessionTimeoutSettings config={data.web_session_timeout} show={show} setAuthRequired={setAuthRequired} />}
+    </div>
+    <div className="db-contents" hidden={modern&&view!==4}>
     <AccessRuleCards map={map} show={show} setAuthRequired={setAuthRequired} />
+    </div>
+    <div className="db-contents" hidden={modern&&view!==5}>
     <TutorialSettings show={show} setAuthRequired={setAuthRequired} />
 
+    </div>
+    <div className="db-contents" hidden={modern&&view!==-1}>
     <section className="card factory-reset-card">
       <div className="panel-head factory-reset-head">
         <div className="factory-reset-title">
@@ -1686,11 +1822,15 @@ function SettingsSection({ reloadKey, setAuthRequired, openModal, show, features
         }
       }}><Trash2 size={16} />{s('Factory reset','بازنشانی کارخانه')}</button></div>
     </section>
+    </div>
   </div>;
 }
 
 
 function BackupSection({ reloadKey, setAuthRequired, show }: any) {
+  const modern=useContext(ModernPanel);
+  const fa=useUiLanguage().language==='fa';
+  const [view,setView]=useState(0);
   const { data, loading, error, setData } = useApi<BackupSettings>('/admin/api/v2/backup/settings', reloadKey, setAuthRequired);
   const [form, setForm] = useState<BackupFormState>({ destination: 'channel', sender_mode: 'current', secondary_bot_token: '', chat_id: '', interval_minutes: '1440', include_database: '1', include_files: '1' });
   const [test, setTest] = useState<BackupTestState>({ status: 'idle', message: '' });
@@ -1818,9 +1958,11 @@ function BackupSection({ reloadKey, setAuthRequired, show }: any) {
   const senderLabel = form.sender_mode === 'secondary' ? (secondaryUsername ? `Secondary bot @${secondaryUsername}` : 'Secondary backup bot') : 'Current D BOT';
   const intervalLabel = ({ '60': 'Every 1 hour', '180': 'Every 3 hours', '360': 'Every 6 hours', '720': 'Every 12 hours', '1440': 'Every 24 hours', '10080': 'Every 7 days' } as Record<string, string>)[form.interval_minutes] || `${form.interval_minutes} min`;
 
-  return <div className="section-grid backup-grid">
+  return <div className="section-grid backup-grid" data-view={modern?view:undefined}>
+    {modern && <SectionTabs label={fa?'بکاپ و بازیابی':'Backup & Restore'} selected={view} onSelect={setView}
+      items={fa?['ارسال بکاپ','گزارش‌ها','حفاظت بکاپ','بازیابی','گزارش خطا']:['Delivery','Reports','Protection','Restore','Error reporting']}/>}
     <section className="card backup-settings-card">
-      <div className="panel-head"><h2>Backup Delivery</h2><span className={`badge ${status.configured ? 'green' : 'yellow'}`}>{status.configured ? 'Configured' : 'Not configured'}</span></div>
+      <div className="panel-head"><h2 className="row-left"><PanelIcon name="cloud"/>Backup Delivery</h2><span className={`badge ${status.configured ? 'green' : 'yellow'}`}>{status.configured ? 'Configured' : 'Not configured'}</span></div>
       <div className="form-grid compact-form">
         <label className="form-field"><span>Sender bot</span><select value={form.sender_mode} onChange={(e) => setField('sender_mode', e.target.value)}><option value="current">Current D BOT</option><option value="secondary">Secondary backup bot</option></select></label>
         <label className="form-field"><span>Backup cycle</span><select value={form.interval_minutes} onChange={(e) => setField('interval_minutes', e.target.value)}><option value="60">Every 1 hour</option><option value="180">Every 3 hours</option><option value="360">Every 6 hours</option><option value="720">Every 12 hours</option><option value="1440">Every 24 hours</option><option value="10080">Every 7 days</option></select></label>
@@ -1839,9 +1981,9 @@ function BackupSection({ reloadKey, setAuthRequired, show }: any) {
     <EntityCard title="Backup & Sales Reports" icon={<Archive />} badge={status.last_sales_report_status === 'ok' ? 'Sales PDF OK' : status.last_backup_status === 'ok' ? 'Last backup OK' : status.last_backup_status === 'error' ? 'Last backup error' : 'Encrypted v1'} badgeClass={status.last_sales_report_status === 'ok' ? 'green' : status.last_backup_status === 'ok' ? 'green' : status.last_backup_status === 'error' ? 'red' : 'purple'} kvs={[["Sender", senderLabel], ["Destination", destinationLabel], ['Target', form.chat_id || (form.destination === 'bot' ? 'First OWNER_ID' : '-')], ['Backup cycle', intervalLabel], ['Sales PDF cycle', 'Every 30 days'], ['Last backup', status.last_backup_at ? shortDate(status.last_backup_at) : '-'], ['Last sales PDF', status.last_sales_report_at ? shortDate(status.last_sales_report_at) : '-'], ['Sales PDF status', status.last_sales_report_message || 'Uses the same Telegram destination as backups']]} actions={<a className="btn" href={publicWebPath('/admin/backup/download')}><Download size={15} /> Download Backup</a>} />
 
     <ErrorLogSettings reloadKey={reloadKey} show={show} setAuthRequired={setAuthRequired} />
-    <BackupProtectionSettings reloadKey={reloadKey} show={show} setAuthRequired={setAuthRequired} onSaved={setData} />
+    <BackupProtectionSettings emblem={modern?<Crystal name="shield"/>:undefined} reloadKey={reloadKey} show={show} setAuthRequired={setAuthRequired} onSaved={setData} />
     <section className="card restore-card">
-      <div className="panel-head"><h2>Restore D BOT Backup</h2><span className="badge yellow">Cross-install Sync</span></div>
+      <div className="panel-head"><h2 className="row-left"><PanelIcon name="cloud"/>Restore D BOT Backup</h2><span className="badge yellow">Cross-install Sync</span></div>
       <p className="muted">Upload a database backup (.dbot or .json). Private-key backups accept a recovery key or key-list file. AES backups require the password used when they were created.</p>
       <label className="restore-drop"><Upload size={28} /><b>{restoreFile ? restoreFile.name : 'Choose portable backup file'}</b><small>Database backup · .dbot or .json</small><input type="file" accept=".dbot,.json,application/octet-stream,application/json" onChange={(e) => { setRestoreFile(e.target.files?.[0] || null); setRecoveryKey(''); setKeyRequired(false); setKeyBundle(null); setRestorePassword(''); setPasswordRequired(false); setLegacySecretRequired(false); setLegacySecret(''); }} /></label>
       <div className="form-grid compact-form">
@@ -2003,7 +2145,7 @@ function TestAccountSection({ reloadKey, setAuthRequired, show }: any) {
 
   return <div className="section-grid test-account-grid">
     <section className="card test-account-hero">
-      <div className="test-orb"><ShieldCheck size={34} /></div>
+      <PanelIcon name="trial"><div className="test-orb"><ShieldCheck size={34} /></div></PanelIcon>
       <h2>Multi-Server Trial Accounts</h2>
       <p className="muted">Select any combination of Sanaei / X-UI, PasarGuard and MikroTik / OpenVPN servers. One user request creates one independent trial account on every selected server.</p>
       <div className="kvs">
@@ -2061,13 +2203,16 @@ function TestAccountSection({ reloadKey, setAuthRequired, show }: any) {
   </div>;
 }
 
-function ServiceTypesSection({ reloadKey, setAuthRequired, openModal, runAction, show }: any) {
+function ServiceTypesSection({ query, reloadKey, setAuthRequired, openModal, runAction, show }: any) {
+  const modern = useContext(ModernPanel);
+  const fa = useUiLanguage().language==='fa';
   const { data, loading, error, setData } = useApi<ApiList<ServiceTypeItem>>('/api/admin/service-types?v=1.2.0-provider-routing', reloadKey, setAuthRequired);
   const [dragKey, setDragKey] = useState<string>('');
   const [savingOrder, setSavingOrder] = useState(false);
   if (loading) return <SkeletonGrid />;
   if (error || !data) return <EmptyState message={error || 'Service types could not be loaded.'} />;
   const serviceTypes = data.items || [];
+  const visible = filterItems(serviceTypes,query,['key','value','server_type']);
   async function saveOrder(items: ServiceTypeItem[]) {
     setSavingOrder(true);
     try {
@@ -2081,7 +2226,7 @@ function ServiceTypesSection({ reloadKey, setAuthRequired, openModal, runAction,
     } finally { setSavingOrder(false); }
   }
   function dropOn(targetKey: string) {
-    if (!dragKey || dragKey === targetKey) return;
+    if (query.trim() || !dragKey || dragKey === targetKey) return;
     const next = [...serviceTypes];
     const from = next.findIndex((x) => x.key === dragKey);
     const to = next.findIndex((x) => x.key === targetKey);
@@ -2091,19 +2236,29 @@ function ServiceTypesSection({ reloadKey, setAuthRequired, openModal, runAction,
     setDragKey('');
     saveOrder(next);
   }
-  return <><div className="filterbar"><button className="btn primary" onClick={() => openModal(serviceTypeForm())}><Plus size={16} /> Add Service Type</button><span className="badge">{serviceTypes.length} custom types</span>{savingOrder && <span className="badge yellow">Saving order...</span>}</div><div className="plan-order-note"><ListChecks size={16} /> Select V2Ray (Sanaei + PasarGuard) to show categories from both panels in one Telegram menu. Single-provider modes remain available; every plan is created on its own server.</div><div className="section-grid">{serviceTypes.length ? serviceTypes.map((s) => { const providerLabel = s.server_type === 'nx' ? 'NX Panel' : s.server_type === 'pasarguard' ? 'PasarGuard' : s.server_type === 'v2ray' ? 'V2Ray (Sanaei + PasarGuard)' : s.server_type === 'mikrotik' ? 'MikroTik / OpenVPN' : 'X-UI / 3x-ui'; return <div key={s.key} className={`drag-card ${dragKey === s.key ? 'dragging' : ''}`} draggable onDragStart={() => setDragKey(s.key)} onDragOver={(e) => e.preventDefault()} onDrop={() => dropOn(s.key)} onDragEnd={() => setDragKey('')}><EntityCard title={s.value} icon={<ListChecks style={{ color: s.badge_color }} />} badge={s.is_active ? 'Active' : 'Inactive'} badgeClass={s.is_active ? 'green' : 'red'} badgeColor={s.is_active ? s.badge_color : undefined} kvs={[["Value", s.value], ['Backend provider', s.server_type_mode === 'manual' ? providerLabel : `Auto → ${providerLabel}`], ['Display order', serviceTypes.findIndex((x) => x.key === s.key) + 1]]} actions={<><span className="drag-handle"><ListChecks size={15} /> Drag</span><button className="btn" onClick={() => openModal(serviceTypeForm(s))}>Edit</button><button className={s.is_active ? 'btn danger' : 'btn success'} onClick={() => runAction(`/admin/service-types/toggle?key=${encodeURIComponent(s.key)}`, s.is_active ? 'Service type deactivated' : 'Service type activated')}>{s.is_active ? 'Deactivate' : 'Activate'}</button><button className="btn danger" onClick={() => runAction(`/admin/service-types/delete?key=${encodeURIComponent(s.key)}`, 'Service type deleted')}>Delete</button></>} /></div>; }) : <EmptyState message="No custom service type found. Add V2Ray, OpenVPN, or any other service from here." />}</div></>;
+  return <><div className="filterbar"><button className="btn primary" onClick={() => openModal(serviceTypeForm())}><Plus size={16} /> Add Service Type</button><span className="badge">{serviceTypes.length} custom types</span>{savingOrder && <span className="badge yellow">Saving order...</span>}</div><div className="plan-order-note"><ListChecks size={16} /> Select V2Ray (Sanaei + PasarGuard) to show categories from both panels in one Telegram menu. Single-provider modes remain available; every plan is created on its own server.</div>
+    {modern&&query.trim()&&<p className="muted">Clear search to reorder.</p>}
+    <div className={modern?'db-service-layout':'db-contents'}><div className="section-grid">{visible.length ? visible.map((s) => { const providerLabel = s.server_type === 'nx' ? 'NX Panel' : s.server_type === 'pasarguard' ? 'PasarGuard' : s.server_type === 'v2ray' ? 'V2Ray (Sanaei + PasarGuard)' : s.server_type === 'mikrotik' ? 'MikroTik / OpenVPN' : 'X-UI / 3x-ui'; return <div key={s.key} className={`drag-card ${dragKey === s.key ? 'dragging' : ''}`} draggable={!query.trim()} onDragStart={() => setDragKey(s.key)} onDragOver={(e) => e.preventDefault()} onDrop={() => dropOn(s.key)} onDragEnd={() => setDragKey('')}><EntityCard title={s.value} icon={<ListChecks style={{ color: s.badge_color }} />} badge={s.is_active ? 'Active' : 'Inactive'} badgeClass={s.is_active ? 'green' : 'red'} badgeColor={s.is_active ? s.badge_color : undefined} kvs={[["Value", s.value], ['Backend provider', s.server_type_mode === 'manual' ? providerLabel : `Auto → ${providerLabel}`], ['Display order', serviceTypes.findIndex((x) => x.key === s.key) + 1]]} actions={<><span className="drag-handle"><ListChecks size={15} /> Drag</span><button className="btn" onClick={() => openModal(serviceTypeForm(s))}>Edit</button><button className={s.is_active ? 'btn danger' : 'btn success'} onClick={() => runAction(`/admin/service-types/toggle?key=${encodeURIComponent(s.key)}`, s.is_active ? 'Service type deactivated' : 'Service type activated')}>{s.is_active ? 'Deactivate' : 'Activate'}</button><button className="btn danger" onClick={() => runAction(`/admin/service-types/delete?key=${encodeURIComponent(s.key)}`, 'Service type deleted')}>Delete</button></>} /></div>; }) : <EmptyState message={query.trim()?'No items found.':'No custom service type found. Add V2Ray, OpenVPN, or any other service from here.'} />}</div>
+    {modern&&<aside className="panel db-service-preview" data-no-i18n="true">
+      <h2>{fa?'نمایش در ربات':'Bot preview'}</h2><Crystal name="gift"/>
+      <b>{fa?'انتخاب سرویس':'Choose a service'}</b>
+      <div>{serviceTypes.filter(x=>x.is_active).map(x=>
+        <span key={x.key} dir="auto"><i style={{background:x.badge_color||'var(--cyan)'}}/>{x.value}</span>)}</div>
+      {!serviceTypes.some(x=>x.is_active)&&<p className="muted">{fa?'سرویس فعالی وجود ندارد.':'No active services.'}</p>}
+    </aside>}</div></>;
 }
 
 function EntityCard({ title, icon, badge, badgeClass = 'purple', badgeColor, kvs, actions, headingLevel = 2 }: { title: string; icon: React.ReactNode; badge?: string; badgeClass?: string; badgeColor?: string; kvs: [string, any][]; actions?: React.ReactNode; headingLevel?: 2 | 3 }) {
+  const art = useContext(SectionArtwork);
   const Heading = headingLevel === 3 ? 'h3' : 'h2';
-  return <motion.section className="card entity-card" initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }}><div className="panel-head"><Heading className="row-left"><span className="tiny-avatar">{icon}</span><span data-no-i18n="true" dir="auto">{title}</span></Heading>{badge && <span className={`badge ${badgeClass}`} style={badgeColor ? { color: badgeColor, background: `${badgeColor}18`, borderColor: `${badgeColor}55` } : undefined}>{badge}</span>}</div><div className="kvs">{kvs.map(([k, v]) => <div className="kv" key={k}><span>{k}</span><b>{String(v ?? '-')}</b></div>)}</div>{actions && <div className="card-actions">{actions}</div>}</motion.section>;
+  return <motion.section className="card entity-card" initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }}><div className="panel-head"><Heading className="row-left"><PanelIcon name={art}><span className="tiny-avatar">{icon}</span></PanelIcon><span data-no-i18n="true" dir="auto">{title}</span></Heading>{badge && <span className={`badge ${badgeClass}`} style={badgeColor ? { color: badgeColor, background: `${badgeColor}18`, borderColor: `${badgeColor}55` } : undefined}>{badge}</span>}</div><div className="kvs">{kvs.map(([k, v]) => <div className="kv" key={k}><span>{k}</span><b>{String(v ?? '-')}</b></div>)}</div>{actions && <div className="card-actions">{actions}</div>}</motion.section>;
 }
 
 function DataTable({ title, columns, rows }: { title: string; columns: string[]; rows: React.ReactNode[][] }) {
   return <section className="card table-card"><div className="panel-head"><h2>{title}</h2><span className="badge">{rows.length} rows</span></div><div className="table-scroll" tabIndex={0} role="region" aria-label="Scrollable table"><table><thead><tr>{columns.map((c) => <th scope="col" key={c}>{c}</th>)}</tr></thead><tbody>{rows.length ? rows.map((r, i) => <tr key={i}>{r.map((cell, j) => <td key={j}>{cell}</td>)}</tr>) : <tr><td colSpan={columns.length}><EmptyInline /></td></tr>}</tbody></table></div></section>;
 }
 
-function FormModal({ modal, onClose, onSubmit, show, onAuthRequired }: { onAuthRequired: () => void; modal: ModalForm; onClose: () => void; onSubmit: (values: Record<string, any>) => Promise<void>; show: (m: string, good?: boolean) => void }) {
+function FormModal({ modal, onClose, onSubmit, show, onAuthRequired, emblem }: { emblem?:React.ReactNode; onAuthRequired: () => void; modal: ModalForm; onClose: () => void; onSubmit: (values: Record<string, any>) => Promise<void>; show: (m: string, good?: boolean) => void }) {
   const [values, setValues] = useState<Record<string, any>>(() => Object.fromEntries(modal.fields.map((f) => { const raw = modal.defaults?.[f.name]; return [f.name, Array.isArray(raw) ? raw.map(String).join(',') : String(raw ?? '')]; })));
   const [testing, setTesting] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -2202,7 +2357,7 @@ function FormModal({ modal, onClose, onSubmit, show, onAuthRequired }: { onAuthR
     } finally { setTesting(false); }
   }
   const isNewServer = modal.action === '/admin/servers/add' || modal.action.startsWith('/admin/servers/');
-  return <AdminDialog label={modal.title} onClose={onClose} busy={saving}><motion.div className="modal-card" initial={{ scale: .96, opacity: 0 }} animate={{ scale: 1, opacity: 1 }}><div className="modal-head"><h2>{modal.title}</h2><button type="button" className="icon-btn" aria-label="Close dialog" disabled={saving} onClick={onClose}><X size={18} /></button></div><form className={`form-grid ${modal.action.startsWith('/admin/plans')?'plan-form':''}`} aria-busy={saving} onSubmit={submitCurrentForm}>{modal.fields.filter((f) => !f.hidden).filter(visible).map((field) => { const grouped = ['user-search','reseller-inbounds','checkbox-group','multiselect'].includes(field.type || ''); const FieldTag = grouped ? 'div' : 'label'; return <FieldTag role={grouped ? 'group' : undefined} aria-label={grouped ? field.label : undefined} key={field.name} className={`form-field field-${field.name} ${field.full ? 'full' : ''}`}><span>{field.label}</span>{field.type === 'user-search' ? <UserSearchField onPick={mergeUser} /> : field.type === 'textarea' ? <textarea required={field.required} placeholder={field.placeholder} value={values[field.name] || ''} onChange={(e) => change(field.name, e.target.value)} /> : field.type === 'reseller-inbounds' ? <div className="multi-picker">{csvValues('allowed_server_ids').map((sid) => {
+  return <AdminDialog label={modal.title} onClose={onClose} busy={saving}><motion.div className="modal-card" initial={{ scale: .96, opacity: 0 }} animate={{ scale: 1, opacity: 1 }}><div className="modal-head">{emblem}<h2>{modal.title}</h2><button type="button" className="icon-btn" aria-label="Close dialog" disabled={saving} onClick={onClose}><X size={18} /></button></div><form className={`form-grid ${modal.action.startsWith('/admin/plans')?'plan-form':''}`} aria-busy={saving} onSubmit={submitCurrentForm}>{modal.fields.filter((f) => !f.hidden).filter(visible).map((field) => { const grouped = ['user-search','reseller-inbounds','checkbox-group','multiselect'].includes(field.type || ''); const FieldTag = grouped ? 'div' : 'label'; return <FieldTag role={grouped ? 'group' : undefined} aria-label={grouped ? field.label : undefined} key={field.name} className={`form-field field-${field.name} ${field.full ? 'full' : ''}`}><span>{field.label}</span>{field.type === 'user-search' ? <UserSearchField onPick={mergeUser} /> : field.type === 'textarea' ? <textarea required={field.required} placeholder={field.placeholder} value={values[field.name] || ''} onChange={(e) => change(field.name, e.target.value)} /> : field.type === 'reseller-inbounds' ? <div className="multi-picker">{csvValues('allowed_server_ids').map((sid) => {
     const configs = field.optionsBy?.map[sid] || [];
     const groupOptions=field.groupOptionsBy?.[sid]||[];
     if (!configs.length&&!groupOptions.length) return <div key={sid} className="muted" style={{padding:8}}>Server #{sid}: no inbound/group selection available (OpenVPN or not synchronized)</div>;

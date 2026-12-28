@@ -27,7 +27,7 @@ const labels:Record<string,[string,string]> = {
   test:['فقط حالت آزمایشی؛ بدون لایسنس واقعی','Simulation only; no live licence'],
 };
 
-export function LicenceSection({reloadKey,setAuthRequired}:{reloadKey:number;setAuthRequired:(required:boolean)=>void}) {
+export function LicenceSection({reloadKey,setAuthRequired,emblem}:{emblem?:React.ReactNode;reloadKey:number;setAuthRequired:(required:boolean)=>void}) {
   const fa=useUiLanguage().language==='fa';
   const t=(en:string, persian:string)=>fa?persian:en;
   const [config,setConfig]=useState<Config>();
@@ -175,7 +175,7 @@ export function LicenceSection({reloadKey,setAuthRequired}:{reloadKey:number;set
   return <div dir={fa?'rtl':'ltr'} className="section-grid settings-grid" data-no-i18n="true">
     <section className="card settings-wide licence-panel" aria-busy={busy}>
       <div className="licence-heading">
-        <h2><KeyRound size={20}/> {t('Receipt management app','اپ مدیریت رسید')}</h2>
+        <h2>{emblem??<KeyRound size={20}/>} {t('Receipt management app','اپ مدیریت رسید')}</h2>
         <span className={`badge ${active?'green':state&&state!=='unused'?'red':''}`} role="status">{status}</span>
       </div>
       {!active ? <form className="licence-row" onSubmit={activate}>

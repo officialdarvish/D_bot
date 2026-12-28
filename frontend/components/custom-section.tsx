@@ -42,7 +42,7 @@ const SECTION_LABELS: Record<string, string> = {
 
 type Catalog={ok:boolean;items:CustomItem[];total:number;modified:number};
 type Profile={id:string;name:string};
-export function CustomSection({reloadKey,setAuthRequired,show}:{reloadKey:number;setAuthRequired:(v:boolean)=>void;show:(message:string,good?:boolean)=>void}){
+export function CustomSection({reloadKey,setAuthRequired,show,emblem}:{emblem?:React.ReactNode;reloadKey:number;setAuthRequired:(v:boolean)=>void;show:(message:string,good?:boolean)=>void}){
  const {s,language,failure}=useSettingsLanguage(),fa=language==='fa';
  const [data,setData]=useState<Catalog|null>(null),[error,setError]=useState(''),[flow,setFlow]=useState('home'),[query,setQuery]=useState('');
  const [selected,setSelected]=useState<CustomItem|null>(null),[draft,setDraft]=useState(''),[enabled,setEnabled]=useState(true),[busy,setBusy]=useState(false),[revision,setRevision]=useState(0);
@@ -96,7 +96,7 @@ export function CustomSection({reloadKey,setAuthRequired,show}:{reloadKey:number
  return <div className="custom-journeys" dir={fa?'rtl':'ltr'} data-no-i18n="true">
   {surfaceMenu}
   <section className="panel cj-heading">
-   <span className="cj-bot-icon"><Bot size={25}/></span>
+   {emblem??<span className="cj-bot-icon"><Bot size={25}/></span>}
    <div><h2>{s('Design your bot','رباتت را طراحی کن')}</h2><p>{s('Choose a menu button, edit its messages, then save your own style.','دکمه منو را انتخاب کن، پیام‌هایش را تغییر بده و قالب خودت را بساز.')}</p></div>
   </section>
   {error&&<p role="alert" className="settings-error">{error}</p>}

@@ -4,7 +4,7 @@ import {fetchJson,submitForm} from '@/lib/api';
 import {publicWebPath} from '@/lib/web-path';
 import {useSettingsLanguage} from '@/lib/settings-language';
 const defaults:Record<string,string>={button_reseller_menu_enabled:'1',button_reseller_request_enabled:'1',reseller_join_volume_enabled:'1',reseller_join_payg_enabled:'1',reseller_payg_min_topup_irt:'10000',pasarguard_panel_sales_enabled:'0',pasarguard_panel_sales_server_id:'0',pasarguard_panel_sales_price_irt:'0',pasarguard_panel_sales_gb_price_irt:'0',pasarguard_panel_sales_hourly_price_irt:'0',pasarguard_panel_sales_max_users:'0',pasarguard_panel_sales_min_initial_gb:'100',pasarguard_panel_sales_volume_enabled:'1',pasarguard_panel_sales_payg_enabled:'1'};
-export function ResellerOnboardingSettings({reloadKey,show,setAuthRequired}:{reloadKey:number;show:(message:string,good?:boolean)=>void;setAuthRequired:(value:boolean)=>void}){
+export function ResellerOnboardingSettings({reloadKey,show,setAuthRequired,emblem}:{emblem?:React.ReactNode;reloadKey:number;show:(message:string,good?:boolean)=>void;setAuthRequired:(value:boolean)=>void}){
  const {language,s,failure}=useSettingsLanguage();
  const [data,setData]=useState<any>(null),[config,setConfig]=useState(defaults),[busy,setBusy]=useState(false),[error,setError]=useState('');
  async function load(){const r=await fetchJson<any>('/admin/api/v2/reseller-onboarding');setData(r);setConfig({...defaults,...r.settings})}
@@ -16,7 +16,7 @@ export function ResellerOnboardingSettings({reloadKey,show,setAuthRequired}:{rel
  const field=(key:string,en:string,fa:string,min=0)=><label className="form-field">{s(en,fa)}<input type="number" min={min} step={1} value={config[key]} disabled={busy} onChange={e=>update(key,e.target.value)}/></label>;
  const menu=on('button_reseller_menu_enabled'),requests=menu&&on('button_reseller_request_enabled');
  return <div className="reseller-sales-center" dir={language==='fa'?'rtl':'ltr'} data-no-i18n="true">
- <section className="panel reseller-onboarding-settings"><h2>{s('Reseller Sales Settings','تنظیمات فروش نمایندگی')}</h2>{error?<p role="alert">{error}</p>:!data?<p>{s('Loading…','در حال بارگذاری…')}</p>:<>
+ <section className="panel reseller-onboarding-settings"><h2 className="row-left">{emblem}{s('Reseller Sales Settings','تنظیمات فروش نمایندگی')}</h2>{error?<p role="alert">{error}</p>:!data?<p>{s('Loading…','در حال بارگذاری…')}</p>:<>
  <p className="muted">{s('Checked methods are available in Telegram and Mini App. Each reseller uses one billing model.','روش‌های تیک‌خورده در تلگرام و مینی‌اپ نمایش داده می‌شوند. هر نماینده یک مدل تعرفه دارد.')}</p>
  <div className="reseller-methods">{check('button_reseller_menu_enabled','Show reseller menu','نمایش منوی نمایندگی')}{menu&&check('button_reseller_request_enabled','Allow reseller requests','فعال بودن درخواست نمایندگی')}</div>
  {requests&&<div className="reseller-sales-group"><h3>{s('Sales methods','روش‌های فروش')}</h3><div className="reseller-methods">

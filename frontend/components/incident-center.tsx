@@ -7,7 +7,7 @@ import {useSettingsLanguage} from '@/lib/settings-language';
 import {ErrorLogSettings} from './error-log-settings';
 import styles from './incident-center.module.css';
 
-type Props={reloadKey:number; show:(text:string,good?:boolean)=>void; setAuthRequired:(value:boolean)=>void};
+type Props={emblem?:React.ReactNode;reloadKey:number; show:(text:string,good?:boolean)=>void; setAuthRequired:(value:boolean)=>void};
 type Row={ref:string;code:number;level:number;title:string;ids:string;created:string;updated:string;resolved?:string;delivery:string;count:number;attempts?:number;due?:string;same_route:boolean};
 type Policy={days:number;level:number;hour:number};
 type Result={items:Row[];total:number;open:Record<number,number>;closed:number;local_pending:number;timezone:string;policy:Policy};
@@ -44,7 +44,7 @@ export function IncidentCenter(props:Props){
  const counts=[data?.closed??0,...[1,2,3].map(n=>data?.open[n]??0)];
  return <div className={styles.center} dir={fa?'rtl':'ltr'} data-no-i18n="true">
    <section className="panel">
-    <div className="panel-head"><h2 className="row-left"><Activity size={19}/>{s('Incident history','تاریخچه رخدادها')}</h2>
+    <div className="panel-head"><h2 className="row-left">{props.emblem??<Activity size={19}/>}{s('Incident history','تاریخچه رخدادها')}</h2>
       <span className="muted">{s('Local queue','صف محلی')} {data?.local_pending??'—'} · {data?.timezone}</span></div>
     <div className={styles.summary}>{[1,2,3,0].map(i=><button type="button" key={i} onClick={()=>{setFilter({q:'',level:String(i),day:'',status:i?'open':'resolved'});setPage(1)}}>
      <span>{levels[i]} {i?s('· open','· باز'):''}</span><b>{data?counts[i]:'—'}</b>

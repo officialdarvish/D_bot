@@ -7,7 +7,8 @@ import {useSettingsLanguage} from '@/lib/settings-language';
 
 type Protection = {ok:boolean;settings:Record<string,string>;status:any};
 type Mode = 'normal'|'private'|'aes';
-export function BackupProtectionSettings({reloadKey=0,show,setAuthRequired,onSaved}: {
+export function BackupProtectionSettings({reloadKey=0,show,setAuthRequired,onSaved,emblem}: {
+ emblem?:React.ReactNode;
  reloadKey?:number;show:(text:string,good?:boolean)=>void;setAuthRequired:(value:boolean)=>void;onSaved?:(data:Protection)=>void;
 }) {
  const {language,s,failure}=useSettingsLanguage();
@@ -37,7 +38,7 @@ export function BackupProtectionSettings({reloadKey=0,show,setAuthRequired,onSav
   }catch(err){if(err instanceof Error&&err.message==='AUTH_REQUIRED')setAuthRequired(true);show(failure(err),false)}finally{setBusy(false)}
  }
  return <section className="card backup-security-card settings-wide" data-no-i18n="true" dir={language==='fa'?'rtl':'ltr'}>
-  <div className="panel-head"><h2><ShieldCheck size={18}/>{s('Backup Protection','حفاظت بکاپ')}</h2><span className={`badge ${savedMode==='normal'?'yellow':'green'}`}>{savedMode==='normal'?s('Unencrypted','بدون رمزنگاری'):'AES-256-GCM'}</span></div>
+  <div className="panel-head"><h2>{emblem??<ShieldCheck size={18}/>}{s('Backup Protection','حفاظت بکاپ')}</h2><span className={`badge ${savedMode==='normal'?'yellow':'green'}`}>{savedMode==='normal'?s('Unencrypted','بدون رمزنگاری'):'AES-256-GCM'}</span></div>
   {loading?<p className="muted">{s('Loading…','در حال بارگذاری…')}</p>:error?<p role="alert">{failure(error)}</p>:<>
    <label className="form-field"><span>{s('Backup mode','حالت بکاپ')}</span><select value={mode} disabled={busy} onChange={e=>{setMode(e.target.value as Mode);setPassword('');setConfirm('')}}>
     <option value="normal">{s('Normal — readable backup','عادی — بکاپ خوانا')}</option>

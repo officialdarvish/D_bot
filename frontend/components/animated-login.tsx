@@ -1,5 +1,6 @@
 'use client';
 
+import {BrandImage, ThemePicker, usePanelTheme} from './panel-theme';
 import { useMemo, useRef, useState, type FormEvent, type PointerEvent } from 'react';
 import { ArrowLeft, Bot, Eye, EyeOff, LockKeyhole, UserRound } from 'lucide-react';
 import { LanguageSwitch } from '@/lib/ui-language';
@@ -66,6 +67,7 @@ export default function AnimatedLogin({
   title = 'Sign in to Admin Panel',
   subtitle = 'Professional bot management in a simple and secure workspace',
 }: AnimatedLoginProps) {
+  const theme = usePanelTheme();
   const pageRef = useRef<HTMLElement | null>(null);
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -97,18 +99,19 @@ export default function AnimatedLogin({
   return (
     <main
       ref={pageRef}
-      className="dbot-login-page"
+      className={theme.modern?'dbot-login-page db-login':'dbot-login-page'}
       onPointerMove={handlePointerMove}
       onPointerLeave={handlePointerLeave}
     >
-      <AnimatedBackdrop />
+      {!theme.modern && <AnimatedBackdrop />}
 
       <header className="dbot-topbar">
         <div className="dbot-brand" aria-label="D Bot Panel">
-          <span className="dbot-brand-mark">D</span>
+          {theme.modern ? <BrandImage/> : <span className="dbot-brand-mark">D</span>}
           <span>{brand}</span>
         </div>
         <div className="dbot-topbar-actions">
+          <ThemePicker {...theme}/>
           <LanguageSwitch compact className="dbot-login-language" />
           <div className="dbot-status">
             <span className="dbot-status-dot" />
@@ -118,6 +121,7 @@ export default function AnimatedLogin({
       </header>
 
       <aside className="dbot-side-copy" aria-hidden="true">
+        {theme.modern && <BrandImage/>}
         <strong>Smart management</strong>
         <span>More peace of mind</span>
         <i />
@@ -126,7 +130,7 @@ export default function AnimatedLogin({
       <section className="dbot-login-card" aria-labelledby="dbot-login-title">
         <div className="dbot-card-shine" aria-hidden="true" />
         <div className="dbot-bot-icon" aria-hidden="true">
-          <Bot size={49} strokeWidth={1.75} />
+          {theme.modern?<BrandImage/>:<Bot size={49} strokeWidth={1.75} />}
         </div>
 
         <h1 id="dbot-login-title">{title}</h1>

@@ -12,7 +12,7 @@ export function updateText(value:string|undefined,fa:boolean){
  const localized=value.split(';').map(part=>{const halves=part.split(' / ');return (fa?halves[halves.length-1]:halves[0]).trim()}).join('; ');
  return !fa&&/[\u0600-\u06ff]/.test(localized)?'Update information is unavailable. Check the VPS connection and try again.':localized;
 }
-export function SystemUpdate(){
+export function SystemUpdate({emblem}:{emblem?:React.ReactNode}={}){
  const {language}=useUiLanguage(),fa=language==='fa';
  const [info,setInfo]=useState<Info|null>(null),[open,setOpen]=useState(false),[busy,setBusy]=useState(false),[checking,setChecking]=useState(false),[error,setError]=useState(''),[fetchError,setFetchError]=useState('');
  const request=useRef<AbortController|null>(null);
@@ -61,7 +61,7 @@ export function SystemUpdate(){
  const hostMessages:Record<string,string>={worker_missing:fa?'اجراکننده آپدیت روی این VPS نصب یا فعال نشده است.':'The update worker has not been installed or enabled on this VPS.',worker_offline:fa?'ارتباط اجراکننده VPS قطع است.':'The VPS update worker is offline.',queue_not_writable:fa?'پنل به پوشه مشترک اجراکننده VPS دسترسی نوشتن ندارد.':'The panel cannot write to the shared VPS update directory.'};
  const confirmDisabled=!info?.host_ready||busy||checking||running||!info?.available||!info?.commit||!!info?.check_error;
  return <section className="panel version-card" data-no-i18n="true" dir={fa?'rtl':'ltr'}>
-  <div className="panel-head"><div className="settings-card-head"><PackageCheck size={21}/><h2>{fa?'نسخه':'Version'}</h2></div><span className={`badge ${problem?'yellow':info?.available?'blue':'green'}`} role="status">{state}</span></div>
+  <div className="panel-head"><div className="settings-card-head">{emblem??<PackageCheck size={21}/>}<h2>{fa?'نسخه':'Version'}</h2></div><span className={`badge ${problem?'yellow':info?.available?'blue':'green'}`} role="status">{state}</span></div>
   <div className="version-current"><strong dir="ltr">{info?`v${info.installed.version}`:'—'}</strong><span className="muted">{fa?'بیلد':'Build'} {info?.installed.build??'—'}</span></div>
   <div className="version-host"><Server size={15}/><span className={`badge ${info?.host_ready?'green':'yellow'}`}>{info?.host_ready?(fa?'متصل به VPS':'VPS connected'):(fa?'اجراکننده VPS آماده نیست':'VPS worker unavailable')}</span></div>
   {info?.available&&info.latest&&<p className="muted">{fa?'نسخه جدید:':'Latest:'} <b dir="ltr">v{info.latest.version} · {info.latest.build}</b></p>}
