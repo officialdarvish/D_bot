@@ -88,6 +88,8 @@ const EN_FA: Record<string, string> = {
   'Resellers': 'نمایندگان',
   'Servers': 'سرورها',
   'Categories': 'دسته‌بندی‌ها',
+  'Incident Center': 'مرکز خطاها',
+  'Review errors, download reports and track delivery.': 'بررسی خطاها، دریافت گزارش فنی و پیگیری ارسال فایل',
   'Backup & Restore': 'بکاپ و بازیابی',
   'Custom': 'سفارشی‌سازی',
   'Licence': 'لایسنس',

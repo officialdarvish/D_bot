@@ -79,6 +79,7 @@ import { useSettingsLanguage } from '@/lib/settings-language';
 
 import { gbFromBytes, money, pct, shortDate, toman } from '@/lib/format';
 
+const IncidentCenter = dynamic(() => import('@/components/incident-center').then(module => module.IncidentCenter), { loading: SkeletonGrid });
 const CustomSection = dynamic(() => import('@/components/custom-section').then(module => module.CustomSection), { loading: SkeletonGrid });
 const MiniAppCustomization = dynamic(() => import('@/components/miniapp-customization').then(module => module.MiniAppCustomization), { loading: SkeletonGrid });
 const UserHistory = dynamic(() => import('@/components/user-history').then(module => module.UserHistory));
@@ -105,6 +106,7 @@ type SectionKey =
   | 'categories'
   | 'connection'
   | 'backup'
+  | 'incidents'
   | 'custom'
   | 'miniapp'
   | 'licence'
@@ -230,7 +232,7 @@ const navGroups: { label: string; items: { key: SectionKey; title: string; href:
     ]
   },
   { label: 'Users', items: [{ key: 'users', title: 'Users', href: '/admin/users', icon: Users }, { key: 'resellers', title: 'Resellers', href: '/admin/resellers', icon: UserCog }] },
-  { label: 'System', items: [{ key: 'servers', title: 'Servers', href: '/admin/servers', icon: Server }, { key: 'connection', title: 'Connection', href: '/admin/connection', icon: Wifi }, { key: 'backup', title: 'Backup & Restore', href: '/admin/backup', icon: Archive }, { key: 'custom', title: 'Custom', href: '/admin/custom', icon: Bot }, { key: 'licence', title: 'Licence', href: '/admin/licence', icon: KeyRound }, { key: 'settings', title: 'Settings', href: '/admin/settings', icon: Settings }] }
+  { label: 'System', items: [{ key: 'servers', title: 'Servers', href: '/admin/servers', icon: Server }, { key: 'connection', title: 'Connection', href: '/admin/connection', icon: Wifi }, { key: 'incidents', title: 'Incident Center', href: '/admin/incidents', icon: Activity }, { key: 'backup', title: 'Backup & Restore', href: '/admin/backup', icon: Archive }, { key: 'custom', title: 'Custom', href: '/admin/custom', icon: Bot }, { key: 'licence', title: 'Licence', href: '/admin/licence', icon: KeyRound }, { key: 'settings', title: 'Settings', href: '/admin/settings', icon: Settings }] }
 ];
 
 function internalAdminPath(pathname: string): string {
@@ -252,6 +254,7 @@ const sectionTitles: Record<SectionKey, { title: string; subtitle: string }> = {
   servers: { title: 'Servers', subtitle: '' },
   categories: { title: 'Categories', subtitle: 'Group servers and plans for a clean purchase flow.' },
   connection: { title: 'Connection', subtitle: 'Route Telegram traffic through direct, proxy, MikroTik SOCKS, or V2/Xray connections.' },
+  incidents: { title: 'Incident Center', subtitle: 'Review errors, download reports and track delivery.' },
   backup: { title: 'Backup & Restore', subtitle: 'Configure website and bot backups, test Telegram delivery, and restore local backup files safely.' },
   custom: { title: 'Custom', subtitle: 'Customize Telegram bot messages and Mini App texts, buttons and settings.' },
   miniapp: { title: 'MINI APP', subtitle: '' },
@@ -646,6 +649,7 @@ function SectionRenderer(props: { features?: Record<string, boolean>; featuresEr
     case 'miniapp': return <MiniAppCustomization {...props} initialTab="settings" />;
     case 'licence': return <LicenceSection reloadKey={props.reloadKey} setAuthRequired={props.setAuthRequired} />;
     case 'settings': return <SettingsSection {...props} />;
+    case 'incidents': return <IncidentCenter {...props} />;
     case 'backup': return <BackupSection {...props} />;
     case 'service-types': return <ServiceTypesSection {...props} />;
     case 'test-account': return <TestAccountSection {...props} />;

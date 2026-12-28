@@ -87,6 +87,7 @@ async def tick():
                     meta = order.pricing_meta or {}
                     tries = int(meta.get('ocr_attempts', 0)) + 1
                     if tries >= 5:
+                        log.error('Receipt OCR failed order_id=%d attempts=%d (%s)', order_id, tries, type(exc).__name__)
                         item = await s.get(ReceiptObservation, order_id)
                         if item and not item.analyzed:
                             record_extraction(item, Extracted(None, None, None, None))

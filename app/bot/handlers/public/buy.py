@@ -1643,6 +1643,8 @@ async def process_approved_order_background(
             await delivered_session.commit()
             delivery_recorded = True
         if evidence['attachment_pending']:
+            import logging as diagnostic_logging
+            diagnostic_logging.getLogger(__name__).error('Attachment delivery incomplete order_id=%s', order_id)
             await send_admin_notice(bot, admin_chat_id, f'⚠️ سفارش #{order_id} پرداخت شد. متن تحویل شد ولی ارسال فایل تأیید نشد. از صندوق رسیدها فقط فایل را دوباره بفرستید.')
             return
 

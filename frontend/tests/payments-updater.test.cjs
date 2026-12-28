@@ -448,3 +448,30 @@ test('Website HTTPS action queues the hostname and links to the verified new pan
  assert.equal(request,'new.example.com');assert.equal(applied,login);
  assert.equal(document.querySelector('a').href,login);
 });
+
+test('Incident center filters, downloads and retries a report using the configured panel path',async()=>{
+ const {IncidentCenter}=require('../components/incident-center.tsx');
+ window.history.replaceState({},'', '/private/admin/incidents');
+ const requests=[];
+ global.fetch=async (url,options={})=>{
+   requests.push(url);
+   if(options.method==='POST'){
+     assert.equal(options.headers['X-CSRF-Token'],'csrf');
+     return response({ok:true});
+   }
+   if(url.includes('error-logs/settings'))return response({ok:true,settings:{mode:'backup'}});
+   return response({ok:true,total:1,open:{1:1},closed:0,policy:{hour:9,level:3,days:7},timezone:'Asia/Tehran',
+     items:[{ref:'AC1234',code:4002,level:1,title:'ارسال سفارش',count:1,delivery:'pending',attempts:1,
+       created:'2026-01-02T00:00:00Z',due:'2026-01-02T00:01:00Z',same_route:true}]});
+ };
+ await render(React.createElement(IncidentCenter,{show:()=>{},setAuthRequired:()=>{},reloadKey:1}),'fa');
+ const settle=()=>act(async()=>{await new Promise(r=>setTimeout(r,320))});
+ await settle();
+ assert.ok(text().includes('ارسال سفارش'));
+ assert.equal(document.querySelector('a[download]').getAttribute('href'),'/private/admin/api/v2/incidents/AC1234/file');
+ await input(document.querySelector('input[maxlength="80"]'),'DB-4002');
+ await settle();
+ assert.ok(requests.some(url=>url.includes('q=DB-4002')));
+ await click('تلاش مجدد ارسال فایل');
+ assert.ok(requests.includes('/private/admin/api/v2/incidents/AC1234/retry'));
+});

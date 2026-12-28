@@ -227,6 +227,8 @@ async def api_service_types(_: str = Depends(_auth_user)):
 
 app.include_router(custom_texts_router, dependencies=[Depends(_auth_user)])
 app.include_router(admin_web_router)
+from app.api.incident_center import incident_router
+app.include_router(incident_router(_auth_user))
 from app.api.darvish_bridge import router as darvish_bridge_router
 app.include_router(darvish_bridge_router)
 from app.api.miniapp import router as miniapp_router

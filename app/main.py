@@ -39,7 +39,7 @@ from app.services.telegram_connection import (
 class UserSafeErrorMiddleware(BaseMiddleware):
     """Never expose technical exceptions to end users.
 
-    Full tracebacks are sent only to configured owner/admin IDs.
+    Technical traces are sent to the configured diagnostics destination.
     Users receive a fixed support message.
     """
 
@@ -441,7 +441,9 @@ async def main():
     from app.services.installation_counter import heartbeat
     scheduler.add_job(heartbeat, 'interval', minutes=5, id='anonymous_installation_heartbeat', replace_existing=True, next_run_time=datetime.now(scheduler.timezone))
     from app.services.error_backup import retry_errors
-    scheduler.add_job(retry_errors, 'interval', minutes=1, args=[bot], id='retry_errors', max_instances=1)
+    from app.services.incident_notices import notices
+    scheduler.add_job(notices, 'interval', minutes=1, args=[bot], id='incident_notices', max_instances=1)
+    scheduler.add_job(retry_errors, 'interval', minutes=1, args=[bot], id='retry_errors', max_instances=1, next_run_time=datetime.now(scheduler.timezone))
 
     async def track_poll(make_request, bot, method):
         from aiogram.methods import GetUpdates
@@ -450,6 +452,8 @@ async def main():
         if isinstance(method, GetUpdates):
             # Empty polls are also successes. Never retry a Telegram request on telemetry failure.
             try:
+                from app.services.incident_notices import record_successful_poll
+                record_successful_poll()
                 await redis.set('dbot:bot:poll', str(int(time.time())), ex=120)
             except Exception as exc:
                 logging.getLogger(__name__).debug('Poll telemetry unavailable (%s)',type(exc).__name__)

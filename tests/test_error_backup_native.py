@@ -20,7 +20,7 @@ def test_error_backup_uses_backup_destination_and_redacts_secrets(monkeypatch):
  assert seen[0][:3]==('backup-token','-100123','channel')
  assert 'RuntimeError' in seen[0][3]
  assert 'PRIVATE_TOKEN' not in seen[0][3] and 'secret' not in seen[0][3] and 'private.example' not in seen[0][3]
- assert seen[0][4]['filename']=='dbot-error-log.txt'
+ assert seen[0][4]['filename'].startswith('DBOT-9900-') and seen[0][4]['filename'].endswith('.txt')
 
 
 def test_runtime_error_handler_captures_traceback_without_recursive_reports(monkeypatch):

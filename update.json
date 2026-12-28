@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "version": "1.5.0",
-  "build": 43,
+  "build": 44,
   "channel": "main",
   "notes": {
-    "fa": "طرح کریستالی کوهستانی برای حساب کاربر، خرید، پرداخت، پیگیری سفارش و همهٔ مسیرهای نمایندگی در مینی‌اپ تلگرام D BOT. دکمه‌ها جمع‌وجورتر شده‌اند. هنگام به‌روزرسانی، فرانت‌اند را از سورس جدید بسازید.",
-    "en": "Alpine Crystal for D BOT Telegram Mini App accounts, purchases, payments, order tracking and reseller tools. Compact controls and local artwork. Rebuild the frontend during the update."
+    "fa": "مرکز خطاها با گزارش فارسی، فایل فنی رمزگذاری‌شده در صف، تجمیع رخدادها و گزارش روزانه. هنگام به‌روزرسانی، فرانت‌اند را مجدداً بسازید.",
+    "en": "Incident center, Persian summaries, encrypted technical report retries, grouping and a daily digest. Rebuild the frontend during the update."
   }
 }

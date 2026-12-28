@@ -1,0 +1,15 @@
+.center{display:grid;min-width:0;gap:18px}
+.center>section,.center>form{min-width:0}
+.summary,.filters{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:18px 0}
+.summary button{position:relative;text-align:start;padding:16px;border:1px solid #879dba42;border-radius:14px;background:#819ac00c;overflow:hidden;color:inherit;cursor:pointer}
+.summary button:hover,.summary button:focus-visible{background:#819ac025}
+.summary b{display:block;font-size:26px;margin-top:8px;font-variant-numeric:tabular-nums}
+.summary i{position:absolute;inset-inline-start:0;bottom:0;height:4px}
+.filters{grid-template-columns:2fr 1fr 1fr 1.15fr}
+.filters label,.filters input,.filters select{min-width:0;width:100%}
+.row{display:grid;grid-template-columns:1.55fr 1fr auto;align-items:center;gap:12px;line-height:1.95;font-size:13px;border-inline-start:3px solid;margin-bottom:12px;background:#859cb110;padding:12px 16px;border-radius:10px;overflow-wrap:anywhere}
+.row strong{font-size:15px}
+.row small,.row bdi{opacity:.82;font-variant-numeric:tabular-nums}
+.row>div:last-child{margin:0;flex-wrap:wrap}
+@media(max-width:1100px){.row{grid-template-columns:1fr 1fr}.row>div:last-child{grid-column:1/-1}.summary,.filters{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){.row,.filters{grid-template-columns:minmax(0,1fr)}.summary button{padding:10px}.row{gap:6px;padding:12px}}

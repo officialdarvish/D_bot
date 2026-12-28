@@ -5335,6 +5335,7 @@ async def _telegram_send_backup(
     return {
         'ok': ok,
         'admin_ok': ok,
+        'message_id': (data.get('result') or {}).get('message_id') if ok else None,
         'retryable': data.get('error_code') in {429, 500, 502, 503, 504},
         'retry_after': (data.get('parameters') or {}).get('retry_after'),
         'message': 'Document sent successfully' if ok else _telegram_error_message(data),
@@ -6272,6 +6273,10 @@ async def factory_reset_settings(
                         await session.execute(update(ReceiptCredential).values(revoked=True))
                     if 'receipt_lab_pairings' in receipt_tables:
                         await session.execute(delete(ReceiptPairing))
+                from app.database.models.core import ErrorIncident, ErrorRetry
+                for diagnostic in (ErrorRetry, ErrorIncident):
+                    if diagnostic.__tablename__ in receipt_tables:
+                        await session.execute(delete(diagnostic))
                 # Do not erase receipt_auto_claims: consumed reference protection
                 # is permanent and deliberately independent of order retention.
                 # Break the database's cyclic/self references before delete order.
@@ -6284,6 +6289,13 @@ async def factory_reset_settings(
                     await session.merge(Setting(key=key, value=value))
                 await session.merge(Setting(key='initial_setup_done', value='0'))
 
+        from app.services.incident_store import SPOOL
+        try:
+            (SPOOL / 'route').unlink(missing_ok=True)
+            for path in SPOOL.glob('*.inc'):
+                path.unlink(missing_ok=True)
+        except OSError:
+            logger.warning('Could not clear local diagnostic queue during reset')
         _failed_logins.clear()
         return JSONResponse({
             'ok': True,

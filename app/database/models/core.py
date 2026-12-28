@@ -463,3 +463,26 @@ class ErrorRetry(Base):
     due: Mapped[datetime] = mapped_column(DateTime, index=True)
     expires: Mapped[datetime] = mapped_column(DateTime, index=True)
     attempts: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class ErrorIncident(Base):
+    """Encrypted, sanitized evidence. Keep the old retry table compatible with upgrades."""
+    __tablename__ = 'error_incidents'
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    ref: Mapped[str] = mapped_column(String(12), unique=True)
+    code: Mapped[int] = mapped_column(Integer, index=True)
+    level: Mapped[int] = mapped_column(Integer)
+    title: Mapped[str] = mapped_column(String(120))
+    lookup: Mapped[str] = mapped_column(String(200))
+    fingerprint: Mapped[str] = mapped_column(String(64), index=True)
+    payload: Mapped[str] = mapped_column(Text, deferred=True)
+    created: Mapped[datetime] = mapped_column(DateTime, index=True)
+    updated: Mapped[datetime] = mapped_column(DateTime, index=True)
+    expires: Mapped[datetime] = mapped_column(DateTime, index=True)
+    resolved: Mapped[datetime | None] = mapped_column(DateTime)
+    occurrences: Mapped[int] = mapped_column(Integer, default=1)
+    delivery: Mapped[str] = mapped_column(String(24), default='pending')
+    message_id: Mapped[int | None] = mapped_column(BigInteger)
+    notified: Mapped[int] = mapped_column(Integer, default=0)
+    next_notice: Mapped[datetime] = mapped_column(DateTime)
+    closed_notice: Mapped[bool] = mapped_column(Boolean, default=False)

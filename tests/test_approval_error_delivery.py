@@ -65,7 +65,7 @@ async def test_order_trace_uses_selected_sender_once_without_disk(monkeypatch, m
     if mode == 'backup':
         sender, document = calls.pop(0)
         assert sender == secondary and isinstance(document, SendDocument)
-        assert document.chat_id == '-100123' and document.document.filename == 'dbot-error-log.txt'
+        assert document.chat_id == '-100123' and document.document.filename.startswith('DBOT-4002-') and document.document.filename.endswith('.txt')
         trace = document.document.data.decode()
         assert 'order_id=12' in trace and 'stage=buyer_delivery' in trace
         assert 'Traceback' in trace and 'OSError' in trace and 'test_approval_error_delivery.py' in trace

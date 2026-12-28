@@ -231,6 +231,7 @@ async def sync_all_servers() -> None:
                 server = await session.get(Server, server_id)
                 if not server or not server.is_active:
                     return server_id, 'missing', False, ''
+                provider = server.server_type
                 try:
                     if server.server_type == 'xui':
                         ok, old_ids, new_ids, err = await refresh_server_inbounds(session, server)
@@ -259,11 +260,18 @@ async def sync_all_servers() -> None:
                     return server_id, str(server.server_type or ''), True, ''
                 except Exception as exc:
                     await session.rollback()
-                    return server_id, str(getattr(server, 'server_type', '') or ''), False, str(exc)
+                    return server_id, str(provider or ''), False, str(exc)
 
     results = await asyncio.gather(*(_sync_one(server_id) for server_id in server_ids))
+    verified=[sid for sid,provider,ok,_ in results if ok and provider in {'xui','mikrotik','pasarguard'}]
+    if verified:
+        try:
+            from app.services.incident_store import resolve_servers
+            await resolve_servers(SessionLocal,verified)
+        except Exception:
+            logger.debug('Diagnostic state update unavailable')
     for server_id, server_type, ok, err in results:
-        if not ok:
+        if not ok and server_type != 'missing':
             logger.warning('Server sync failed server_id=%s type=%s: %s', server_id, server_type, err)
 
 
