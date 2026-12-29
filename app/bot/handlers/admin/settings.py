@@ -872,7 +872,7 @@ async def buttons_menu(event):
     bot_enabled = await get_setting_value('bot_enabled', '1')
     test_enabled = await get_setting_value('test_account_enabled', '1')
     test_visible = await get_setting_value('test_account_button_visible', '1')
-    text = '🔘 مدیریت دکمه‌ها و اکانت تست\n\nاز این بخش می‌توانید اکانت تست را On/Off کنید و مشخص کنید از کدام سرور و Inbound ساخته شود.'
+    text = '🔘 مدیریت دکمه‌ها و اکانت تست\n\nاینجا می‌توانید اکانت تست را فعال یا غیرفعال کنید. نوع سرویس، دسته‌ها و مقصدهای مجاز را در وب‌پنل انتخاب کنید.'
     if isinstance(event, CallbackQuery):
         await edit_or_answer(event, text, reply_markup=buttons_kb(bot_enabled, test_enabled, test_visible)); await event.answer()
     else:
@@ -1078,16 +1078,16 @@ async def test_config_text() -> str:
     return (
         '🎁 تنظیمات اکانت تست\n'
         '━━━━━━━━━━━━━━━━\n\n'
-        f'🖥 سرورهای انتخاب‌شده: {len(targets)}\n{server_text}\n\n'
+        f'🖥 مقصدهای پیش‌فرض برای دسته‌های تنظیم‌نشده: {len(targets)}\n{server_text}\n\n'
         f'💾 حجم هر اکانت: {volume} گیگ\n'
         f'📅 مدت هر اکانت: {duration} روز\n\n'
-        'ℹ️ انتخاب چند سرور و Inbound مستقل هر سرور از Web Admin → Test Account انجام می‌شود.'
+        'ℹ️ برای فعال‌کردن تست، نوع سرویس، دسته‌ها، سرورها و ورودی‌ها را در Web Admin → Test Account انتخاب و ذخیره کن.'
     )
 
 
 def test_config_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text='🖥 انتخاب سریع یک سرور', callback_data='testcfg:server')],
+        [InlineKeyboardButton(text='🖥 انتخاب سرور پیش‌فرض', callback_data='testcfg:server')],
         [InlineKeyboardButton(text='💾 تغییر حجم', callback_data='testcfg:volume')],
         [InlineKeyboardButton(text='📅 تغییر مدت', callback_data='testcfg:duration')],
         [InlineKeyboardButton(text='♻️ ریست دریافت‌کنندگان تست', callback_data='testcfg:reset_all')],
@@ -1104,7 +1104,7 @@ async def test_config_reset_all_confirm(callback: CallbackQuery):
         '⚠️ <b>ریست اکانت‌های تست</b>\n'
         '━━━━━━━━━━━━━━━━\n\n'
         f'👥 تعداد کاربرانی که قبلاً اکانت تست گرفته‌اند: <b>{count}</b>\n\n'
-        'با تایید این گزینه، همه این کاربران می‌توانند دوباره اکانت تست دریافت کنند.\n\n'
+        'فقط سهمیه‌های پایان‌یافته ریست می‌شوند. درخواست‌های در حال ساخت یا بررسی حفظ می‌شوند.\n\n'
         'آیا مطمئن هستید؟'
     )
     kb = InlineKeyboardMarkup(inline_keyboard=[
@@ -1118,14 +1118,14 @@ async def test_config_reset_all_confirm(callback: CallbackQuery):
 async def test_config_reset_all_do(callback: CallbackQuery):
     if not admin(callback.from_user.id): return
     async with SessionLocal() as session:
-        count = (await session.execute(select(func.count(TestAccountUsage.id)))).scalar_one()
-        await session.execute(delete(TestAccountUsage))
+        from app.services.trial_catalog import resettable_trials
+        count = (await session.execute(resettable_trials())).rowcount
         await session.commit()
     text = (
         '✅ <b>ریست انجام شد</b>\n'
         '━━━━━━━━━━━━━━━━\n\n'
         f'♻️ تعداد <b>{count}</b> رکورد دریافت اکانت تست ریست شد.\n'
-        'از این به بعد همه کاربران می‌توانند دوباره اکانت تست بگیرند.'
+        'درخواست‌های در حال ساخت یا بررسی حفظ شدند.'
     )
     await edit_or_answer(callback, text, reply_markup=InlineKeyboardMarkup(inline_keyboard=[[back_button('buttons:test_config')]]))
     await callback.answer('ریست شد.')
@@ -1151,7 +1151,7 @@ async def test_config_server_start(callback: CallbackQuery, state: FSMContext):
     ] + [[back_button('buttons:test_config')]])
     await edit_or_answer(
         callback,
-        '🖥 انتخاب سریع سرور اکانت تست\n\nاین گزینه تنظیم Multi-Server فعلی را با همین یک سرور جایگزین می‌کند. برای انتخاب چند سرور از Web Admin → Test Account استفاده کنید:',
+        '🖥 انتخاب سریع سرور اکانت تست\n\nاین انتخاب فقط پیشنهاد پیش‌فرض دسته‌های تنظیم‌نشده را تغییر می‌دهد. برای تأیید مقصد هر دسته به Web Admin → Test Account برو.',
         reply_markup=kb,
     )
     await callback.answer()
@@ -1198,7 +1198,7 @@ async def test_config_server_pick(callback: CallbackQuery):
     await set_value('test_account_inbound_ids', ','.join(str(i) for i in inbound_ids))
     await set_value('test_account_targets_json', json.dumps([{'server_id': int(sid), 'inbound_ids': inbound_ids}], separators=(',', ':')))
     await edit_or_answer(callback, await test_config_text(), reply_markup=test_config_kb())
-    await callback.answer('سرور اکانت تست ذخیره شد.')
+    await callback.answer('سرور پیش‌فرض ذخیره شد.')
 
 
 @router.callback_query(F.data.in_({'testcfg:inbounds','testcfg:volume','testcfg:duration'}))

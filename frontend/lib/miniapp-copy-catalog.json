@@ -1149,6 +1149,41 @@
     "kind": "button",
     "group": "conversion"
   },
+  "trial.text.choose_type": {
+    "text": "🧪 لطفاً نوع سرویس موردنظرت رو برای دریافت اکانت تست انتخاب کن.",
+    "kind": "text",
+    "group": "trial"
+  },
+  "trial.text.choose_category": {
+    "text": "📂 حالا دسته‌بندی سرویس مدنظرت رو انتخاب کن.",
+    "kind": "text",
+    "group": "trial"
+  },
+  "trial.text.ready": {
+    "text": "✅ اکانت تست شما آماده‌ست! از اطلاعات زیر برای اتصال استفاده کن.",
+    "kind": "text",
+    "group": "trial"
+  },
+  "trial.text.review": {
+    "text": "⏳ نتیجهٔ ساخت هنوز مشخص نیست. وضعیت رو بررسی کن یا به پشتیبانی پیام بده.",
+    "kind": "text",
+    "group": "trial"
+  },
+  "trial.text.failed": {
+    "text": "⚠️ اکانت ساخته نشد. لطفاً دوباره تلاش کن.",
+    "kind": "text",
+    "group": "trial"
+  },
+  "trial.text.empty": {
+    "text": "🧪 فعلاً گزینه‌ای برای دریافت تست موجود نیست.",
+    "kind": "text",
+    "group": "trial"
+  },
+  "trial.text.days": {
+    "text": "روز",
+    "kind": "text",
+    "group": "trial"
+  },
   "trial.text.88809848e5": {
     "text": "دریافت وضعیت تست انجام نشد.",
     "kind": "text",
@@ -1200,7 +1235,7 @@
     "group": "trial"
   },
   "trial.text.ca7830eb60": {
-    "text": "در حال ساخت اکانت تست… پس از بازگشت به این صفحه، نتیجه همین درخواست نمایش داده می‌شود.",
+    "text": "⏳ در حال ساخت اکانت تست شما هستیم، لطفاً چند لحظه صبر کن...",
     "kind": "text",
     "group": "trial"
   },

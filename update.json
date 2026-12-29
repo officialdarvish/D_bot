@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "version": "1.5.0",
-  "build": 45,
+  "build": 46,
   "channel": "main",
   "notes": {
-    "fa": "تم مدرن وب‌پنل با لوگوی رسمی D BOT و چیدمان واکنش‌گرا اضافه شد. پس از ساخت مجدد فرانت‌اند، از بالای صفحهٔ ورود یا پنل، مدرن یا کلاسیک را انتخاب کنید.",
-    "en": "The Modern admin theme adds the official D BOT logo and responsive layouts. Rebuild the frontend, then choose Modern or Classic at the top of the login page or admin panel."
+    "fa": "اکانت تست در ربات و مینی‌اپ با انتخاب نوع سرویس و دسته‌بندی ساخته می‌شود. فرانت‌اند را دوباره بسازید و در بخش اکانت تست، دسته‌ها و مقصدهای مجاز را انتخاب و ذخیره کنید.",
+    "en": "Trials in Telegram and the Mini App now use service types and categories. Rebuild the frontend, then enable and save the allowed categories and destinations in Test Account."
   }
 }

@@ -1115,7 +1115,7 @@ class PasarGuardService:
     async def _create_user_verified(self, server: Server, path: str, payload: dict, username: str, *, template_id: int = 0) -> dict:
         # An unguessable per-attempt marker proves that a read-back belongs to
         # this POST. A matching username/quota alone could expose another user.
-        marker = 'dbot:create:' + secrets.token_hex(16)
+        marker = getattr(self, 'trial_marker', None) or 'dbot:create:' + secrets.token_hex(16)
         payload = {**payload, 'note': marker}
         try:
             return await self._request(server, 'POST', path, json=payload)

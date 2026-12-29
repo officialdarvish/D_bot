@@ -3,14 +3,16 @@ import asyncio,logging,uuid
 from datetime import datetime,timedelta
 from fastapi import APIRouter,Depends,HTTPException
 from pydantic import BaseModel,Field
-from sqlalchemy import select
+from sqlalchemy import select, update
 from app.api.miniapp import customer,reseller_context,reseller_service,owned_service,service_data,telegram_bot,require_button
 from app.database.session import SessionLocal
 from app.database.models import User,Server,Plan,ClientService,ResellerAccount,ResellerPackage,MiniAppOperation,ResellerServiceActivity
 from app.services.reseller_billing import server_allows,is_payg
 from app.services.miniapp_runtime import native_event,NativeState
 from app.services.live_pricing import plan_price_label
-from app.services.trial_policy import trial_enabled, trial_duration
+from app.services.trial_policy import trial_enabled
+from app.services import trial_catalog
+from sqlalchemy.exc import IntegrityError
 from app.xui.client import SanaeiNodeApplyUnconfirmed
 
 router=APIRouter(prefix='/api/miniapp',tags=['Mini App native actions'])
@@ -40,7 +42,7 @@ async def operation_view(s,op):
         for sid in result.get('service_ids',[]):
             svc=await s.get(ClientService,sid)
             from app.services.service_grace import visible_in_my_services
-            if svc and svc.user_id==op.user_id and not svc.reseller_id and visible_in_my_services(svc):
+            if svc and svc.user_id==op.user_id and not svc.reseller_id and not svc.plan_id and visible_in_my_services(svc):
                 server=await s.get(Server,svc.server_id)
                 services.append({**service_data(svc,None,server),'title':'اکانت تست','source_label':'اکانت تست'})
         result['services']=services
@@ -56,65 +58,77 @@ async def operation(oid:int,user=Depends(customer)):
 async def trial_access():
     from app.api.miniapp import get_setting_value
     await require_button('test_account')
+    async with SessionLocal() as s:
+        if not await trial_catalog.miniapp_visible(s):
+            raise HTTPException(403,'دریافت اکانت تست در مینی‌اپ غیرفعال است.')
     if not trial_enabled(True, await get_setting_value('test_account_button_visible','1'), await get_setting_value('test_account_enabled','1')):
         raise HTTPException(403,'دریافت اکانت تست غیرفعال است.')
 
 
 @router.get('/trial')
 async def trial_info(user=Depends(customer)):
-    from app.api.miniapp import get_setting_value,settings
+    from app.api.miniapp import settings
     from app.database.models import TestAccountUsage
-    from app.bot.handlers.public.test_account import parse_volume_gb,_load_test_account_targets
+    from app.bot.handlers.public.test_account import latest
     await trial_access()
     async with SessionLocal() as s:
         used=bool(await s.scalar(select(TestAccountUsage.id).where(TestAccountUsage.telegram_id==user.telegram_id)))
-        op=await s.scalar(select(MiniAppOperation).where(MiniAppOperation.user_id==user.id,MiniAppOperation.kind=='trial').order_by(MiniAppOperation.id.desc()).limit(1))
+        values=await trial_catalog.snapshot(s)
+        try:
+            volume,days=trial_catalog.parameters(values)
+        except trial_catalog.TrialUnavailable:
+            raise HTTPException(403,'دریافت اکانت تست غیرفعال است.')
+        options=await trial_catalog.catalogue(s,values=values)
+        op=await latest(s,user.id)
         operation=await operation_view(s,op) if op else None
         rows=(await s.execute(select(ClientService,Server).outerjoin(Server,ClientService.server_id==Server.id).where(
             ClientService.user_id==user.id,ClientService.reseller_id.is_(None),ClientService.plan_id.is_(None),ClientService.client_username.ilike('test_%')
         ).order_by(ClientService.id.desc()))).all()
         from app.services.service_grace import visible_in_my_services
         services=[service_data(svc,None,server) for svc,server in rows if (svc.client_username or '').lower().startswith('test_') and visible_in_my_services(svc)]
-    used=used and user.telegram_id not in settings.admin_ids
     running=bool(op and op.status in ('queued','processing'))
-    return dict(used=used,can_request=not used and not running,can_repeat=user.telegram_id in settings.admin_ids,services=services,volume_gb=parse_volume_gb(await get_setting_value('test_account_volume_gb','1')),
-                duration_days=trial_duration(await get_setting_value('test_account_duration_days','1')),server_count=len(await _load_test_account_targets()),servers=await trial_server_choices(),operation=operation)
-
-
-async def trial_server_choices():
-    from app.bot.handlers.public.test_account import _load_test_account_targets
-    targets=await _load_test_account_targets()
-    async with SessionLocal() as session:
-        rows=(await session.execute(select(Server).where(Server.id.in_([t['server_id'] for t in targets]),Server.is_active.is_(True)))).scalars().all()
-    return [{'id':s.id,'name':s.name} for s in rows]
+    return dict(used=used,can_request=bool(options) and not used and not running,
+                can_repeat=user.telegram_id in settings.admin_ids,services=services,
+                volume_gb=volume,duration_days=days,types=trial_catalog.customer_menu(options),
+                generation=op.id if op else 0,operation=operation)
 
 
 class TrialRequest(BaseModel):
+    # Also used by the existing conversion confirmation endpoint.
     key:uuid.UUID
     server_id:int|None=Field(default=None,gt=0)
 
 
+class TrialSelection(BaseModel):
+    model_config={'extra':'forbid'}
+    key:uuid.UUID
+    service_type:str=Field(pattern='^[0-9a-f]{16}$')
+    category_id:int=Field(strict=True,gt=0,le=2147483647)
+    generation:int=Field(strict=True,ge=0)
+
+
 @router.post('/trial')
-async def request_trial(body:TrialRequest,user=Depends(customer)):
-    from app.api.miniapp import settings
-    from app.database.models import TestAccountUsage
-    from app.bot.handlers.public.test_account import _load_test_account_targets
+async def request_trial(body:TrialSelection,user=Depends(customer)):
+    from app.bot.handlers.public.test_account import enqueue
     await trial_access()
     async with SessionLocal() as s:
-        await s.get(User,user.id,with_for_update=True)
-        prior=await s.scalar(select(MiniAppOperation).where(MiniAppOperation.key==str(body.key)))
-        if prior:
-            if prior.user_id!=user.id or prior.kind!='trial':raise HTTPException(409,'شناسه درخواست معتبر نیست.')
-            return await operation_view(s,prior)
-        pending=await s.scalar(select(MiniAppOperation).where(MiniAppOperation.user_id==user.id,MiniAppOperation.kind=='trial',MiniAppOperation.status.in_(['queued','processing'])).order_by(MiniAppOperation.id.desc()).limit(1))
-        if pending:return await operation_view(s,pending)
-        if user.telegram_id not in settings.admin_ids and await s.scalar(select(TestAccountUsage.id).where(TestAccountUsage.telegram_id==user.telegram_id)):
-            raise HTTPException(409,'شما قبلاً یک بار اکانت تست دریافت کرده‌اید.')
-        targets=await _load_test_account_targets()
-        if not targets:raise HTTPException(409,'تنظیمات اکانت تست هنوز توسط مدیر کامل نشده است.')
-        if body.server_id is not None and body.server_id not in [t['server_id'] for t in targets]:raise HTTPException(400,'سرور تست معتبر نیست.')
-        op=MiniAppOperation(user_id=user.id,key=str(body.key),kind='trial',payload={'action':'trial','server_id':body.server_id})
-        s.add(op);await s.commit();return await operation_view(s,op)
+        try:
+            op=await enqueue(s,user,str(body.key),body.service_type,body.category_id,body.generation,origin='miniapp')
+            return await operation_view(s,op)
+        except (trial_catalog.TrialUnavailable,IntegrityError):
+            await s.rollback()
+            raise HTTPException(409,'این انتخاب دیگر معتبر نیست. وضعیت تست را به‌روز کن.')
+
+
+@router.post('/trial/{oid}/check')
+async def check_trial(oid:int,user=Depends(customer)):
+    from app.bot.handlers.public.test_account import queue_check
+    await trial_access()
+    async with SessionLocal() as s:
+        try:
+            return await operation_view(s,await queue_check(s,user,oid))
+        except trial_catalog.TrialUnavailable:
+            raise HTTPException(409,'درخواست قابل بررسی نیست.')
 
 
 @router.get('/reseller/catalog')
@@ -330,8 +344,13 @@ async def deliver_subscription(real,user,sid):
 
 async def process_operations():
     async with SessionLocal() as s:
-        ids=(await s.execute(select(MiniAppOperation.id).where(MiniAppOperation.status=='queued',MiniAppOperation.kind.in_(['reseller_'+x for x in ['create','add_volume','add_days','renew','delete','revoke','hwid']]+['public_revoke','public_hwid','public_delete','public_convert','trial'])).order_by(MiniAppOperation.id).limit(10))).scalars().all()
-    for oid in ids:
+        entries=(await s.execute(select(MiniAppOperation.id,MiniAppOperation.kind).where(MiniAppOperation.status=='queued',MiniAppOperation.kind.in_(['reseller_'+x for x in ['create','add_volume','add_days','renew','delete','revoke','hwid']]+['public_revoke','public_hwid','public_delete','public_convert','trial'])).order_by(MiniAppOperation.id).limit(10))).all()
+    for oid,kind in entries:
+        if kind=='trial':
+            from app.bot.handlers.public.test_account import process_trial
+            async with telegram_bot() as real:
+                await process_trial(real,oid)
+            continue
         async with SessionLocal() as s:
             op=await s.scalar(select(MiniAppOperation).where(MiniAppOperation.id==oid).with_for_update(skip_locked=True))
             if not op or op.status!='queued':continue
@@ -355,14 +374,6 @@ async def process_operations():
                         async with SessionLocal() as check:
                             claimed=await check.scalar(select(ServiceConversion.id).where(ServiceConversion.source_service_id==sid, ServiceConversion.status!='retry_ready'))
                         result={'retryable':not bool(claimed),'message':next((t for t in reversed(quiet.texts) if '⏳' not in t),'تبدیل تکمیل نشد؛ با پشتیبانی بررسی کنید.')}
-                elif kind=='trial':
-                    await trial_access()
-                    if not user or user.is_blocked:raise ValueError('User is blocked')
-                    from types import SimpleNamespace
-                    from app.bot.handlers.public.test_account import handle_test_account
-                    outcome=await handle_test_account(SimpleNamespace(bot=real),user.telegram_id,user.username,native=True,server_id=data.get('server_id'))
-                    result={k:v for k,v in outcome.items() if k!='ok'}
-                    status='done' if outcome['ok'] else 'failed'
                 elif action in {'revoke','hwid'}:
                     async with SessionLocal() as s:
                         if kind.startswith('reseller_'):await reseller_context(s,user,active=True)
@@ -428,7 +439,15 @@ async def process_operations():
 async def recover_operations():
     async with SessionLocal() as s:
         rows=(await s.execute(select(MiniAppOperation).where(MiniAppOperation.status=='processing',MiniAppOperation.kind.notin_(['reseller_switch','admin_reseller_renew','panel_create','panel_action','reseller_join']),MiniAppOperation.updated_at<datetime.utcnow()-timedelta(minutes=15)))).scalars().all()
-        for op in rows:op.status='failed';op.result={'message':'عملیات قطع شده و نیازمند بررسی پشتیبانی است؛ دوباره پرداخت نکنید.'}
+        for op in rows:
+            if op.kind=='trial' and op.payload.get('phase') in ('reserved','writing','review'):
+                # Reserved has no side effect. Writing and review can ONLY read back.
+                await s.execute(update(MiniAppOperation).where(
+                    MiniAppOperation.id==op.id,MiniAppOperation.status=='processing',
+                    MiniAppOperation.updated_at==op.updated_at,
+                ).values(status='queued',updated_at=datetime.utcnow()))
+                continue
+            op.status='failed';op.result={'message':'عملیات قطع شده و نیازمند بررسی پشتیبانی است؛ دوباره پرداخت نکنید.'}
         from app.services.reseller_onboarding import recover
         await recover(s)
         await s.commit()

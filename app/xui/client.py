@@ -197,6 +197,7 @@ class XuiClientPayload:
     # Sanaei / 3x-ui v3.8.0 registered-device limit (0 = unlimited).
     limit_hwid: int = 0
     enable: bool = True
+    trial_sub_id: str | None = None
 
     @property
     def total_bytes(self) -> int:
@@ -593,7 +594,7 @@ class XUIClient:
         existing_clients = settings.get("clients") if isinstance(settings, dict) else []
         sample = existing_clients[0] if isinstance(existing_clients, list) and existing_clients and isinstance(existing_clients[0], dict) else {}
         client_id = str(uuid.uuid4())
-        sub_id = secrets.token_urlsafe(12).replace("-", "").replace("_", "")[:16]
+        sub_id = getattr(payload, 'trial_sub_id', None) or secrets.token_urlsafe(12).replace("-", "").replace("_", "")[:16]
         client = {
             "id": client_id,
             "flow": sample.get("flow", ""),

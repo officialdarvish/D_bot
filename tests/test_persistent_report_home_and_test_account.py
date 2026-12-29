@@ -38,7 +38,7 @@ def test_new_user_join_report_has_persistent_home_button():
 
 def test_test_account_shows_progress_and_notifies_admin_with_identity_and_name():
     text = (ROOT / 'app/bot/handlers/public/test_account.py').read_text()
-    assert '⏳ در حال ساخت اکانت تست هستیم، لطفاً صبر کنید...' in text
+    assert '⏳ در حال ساخت اکانت تست شما هستیم، لطفاً چند لحظه صبر کن...' in text
     assert '🧪 گزارش دریافت اکانت تست' in text
     assert '🆔 آیدی عددی:' in text
     assert '🔗 یوزرنیم:' in text

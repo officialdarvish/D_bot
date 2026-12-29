@@ -110,7 +110,7 @@ class NxService:
         if await self.get_user(server,username):raise PasarGuardUsernameConflict('NX username already exists')
         ids=[int(x) for x in (plan.inbound_ids or (server.meta or {}).get('inbound_ids') or []) if int(x)>0]
         if not ids:raise ValueError('Select an NX template first')
-        marker='dbot:'+uuid.uuid4().hex
+        marker=getattr(plan,'trial_marker',None) or 'dbot:'+uuid.uuid4().hex
         volume=0 if getattr(plan,'is_unlimited',False) else gb_to_bytes(plan.volume_gb)
         expiry=int((datetime.now(timezone.utc)+timedelta(days=plan.duration_days)).timestamp()) if plan.duration_days else 0
         payload={'name':username,'enable':True,'desc':marker,'volume':volume,'expiry':expiry,'deviceLimit':int(getattr(plan,'hwid_limit',0) or 0),'allTemplates':False,'templateIds':ids}

@@ -1,0 +1,44 @@
+.test-account-grid .tr-editor,.test-account-grid .tr-save {grid-column:1/-1}
+.tr-editor {padding:20px;display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
+.tr-editor p,.tr-editor h2 {margin:0}
+.tr-heading,.tr-types,.tr-row,.tr-inbounds,.tr-editor label,.tr-inbounds small,.tr-save {
+  display:flex;align-items:center;gap:10px;flex-wrap:wrap
+}
+.tr-heading>svg,.tr-inbounds small svg {color:var(--cyan)}
+.tr-heading .badge,.tr-row button {margin-inline-start:auto}
+.tr-types .btn small {opacity:.85;direction:ltr}
+.tr-dot {width:7px;height:7px;border-radius:50%;background:#a0aec0}
+.tr-dot.on {background:#6df0bc}
+.tr-note {padding:10px 14px;border:1px solid #d5a45a66;background:#c5832710;border-radius:10px;font-size:13px;color:#ffd299}
+.tr-editor label {cursor:pointer;font-size:14px;min-height:32px;overflow-wrap:anywhere}
+.tr-editor input[type=checkbox] {width:17px;height:17px;min-height:0;margin:0;padding:0;accent-color:#199de7;cursor:pointer}
+.tr-editor label:has(input:disabled) {opacity:.6;cursor:not-allowed}
+.tr-enable {font-weight:600}
+.tr-cat {background:#030b182b;border-radius:12px;border:1px solid var(--line);min-width:0}
+.tr-cat.on {border-color:#29b0d166}
+.tr-row {padding:12px 16px}
+.tr-row label {font-weight:650;font-size:15px}
+.tr-row button[aria-expanded=true] svg:last-child {transform:rotate(180deg)}
+.tr-server {padding:12px 18px;border-top:1px solid var(--line)}
+.tr-server small {color:var(--muted);font-size:12px}
+.tr-inbounds {margin:8px 0 0;padding-inline-start:27px}
+.tr-inbounds label {padding:4px 11px;background:#819ac00e;border:1px solid var(--line);border-radius:8px;font-size:13px}
+.tr-inbounds label.on {background:#167ac631;border-color:#2289c9;color:#b9eeff}
+.tr-save {justify-content:space-between;margin-bottom:12px}
+.test-account-grid .test-account-hero .kvs {grid-template-columns:repeat(2,minmax(0,1fr))}
+.test-account-grid .test-account-hero h2 {font-size:19px}
+.test-account-grid .test-usage-card {margin-top:0}
+@media(min-width:1050px){
+  .section-test-account .test-account-grid {grid-template-columns:minmax(0,2fr) minmax(275px,1fr);align-items:stretch}
+  .test-account-grid .test-account-settings {grid-column:1;grid-row:1}
+  .test-account-grid .test-account-hero {grid-column:2;grid-row:1}
+}
+@media(max-width:1049px){.section-test-account .test-account-grid {grid-template-columns:minmax(0,1fr)}}
+@media(max-width:640px){
+ .tr-editor {padding:13px}
+ .tr-server,.tr-row {padding:10px}
+ .tr-inbounds {padding:0;gap:6px}
+ .tr-heading .badge,.tr-row button {margin-inline-start:0}
+ .tr-editor label {font-size:13px}
+ .tr-save .btn {width:100%}
+}

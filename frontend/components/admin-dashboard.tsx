@@ -1,4 +1,5 @@
 'use client';
+import {TrialRoutes,serializeRoutes,type TrialType} from './trial-routes';
 import {DiscountHistory} from '@/components/discount-history';
 import {RevenueExport} from '@/components/revenue-export';
 import {PaymentMethods} from '@/components/payment-methods';
@@ -153,7 +154,7 @@ type ConnectionApi = {
   last_test: { status: string; message: string; at: string; latency_ms: string };
 };
 type TestAccountTarget = { server_id: number; inbound_ids: number[] };
-type TestAccountApi = { ok: boolean; settings: Record<string, string>; targets?: TestAccountTarget[]; usage_count: number; usage_items?: { id: number; telegram_id: number; created_at?: string; service_id?: number | null; user?: UserItem | null }[]; servers: ServerItem[] };
+type TestAccountApi = { ok: boolean; catalogue:TrialType[]; configured:boolean; settings: Record<string, string>; targets?: TestAccountTarget[]; usage_count: number; usage_items?: { id: number; telegram_id: number; created_at?: string; service_id?: number | null; user?: UserItem | null }[]; servers: ServerItem[] };
 type OpenVPNProfileItem = { id: number; name: string; server_id?: number | null; file_name: string; content: string; is_active: boolean; created_at?: string };
 type OpenVPNProfilesApi = { ok: boolean; items: OpenVPNProfileItem[]; servers: ServerItem[] };
 
@@ -2009,193 +2010,105 @@ function BackupSection({ reloadKey, setAuthRequired, show }: any) {
 
 function TestAccountSection({ reloadKey, setAuthRequired, show }: any) {
   const { data, loading, error, setData } = useApi<TestAccountApi>('/admin/api/v2/test-account', reloadKey, setAuthRequired);
-  const [form, setForm] = useState<{ enabled: string; button_visible: string; targets: TestAccountTarget[]; volume_gb: string; duration_days: string }>({ enabled: '1', button_visible: '1', targets: [], volume_gb: '1', duration_days: '1' });
-  const [saving, setSaving] = useState(false);
-  const [deleteTelegramId, setDeleteTelegramId] = useState('');
-
-  function serverInbounds(server?: ServerItem): { id: number; remark?: string; protocol?: string }[] {
-    if (!server || server.server_type === 'mikrotik') return [];
-    const rows = server.inbounds?.length
-      ? server.inbounds
-      : (server.inbound_ids || []).map((raw: any) => ({ id: Number(typeof raw === 'object' ? raw.id : raw), remark: `Inbound ${typeof raw === 'object' ? raw.id : raw}`, protocol: '' }));
-    const seen = new Set<number>();
-    return (rows || []).filter((item: any) => {
-      const id = Number(item?.id || 0);
-      if (id <= 0 || seen.has(id)) return false;
-      seen.add(id);
-      return true;
-    }).map((item: any) => ({ id: Number(item.id), remark: item.remark, protocol: item.protocol }));
-  }
-
-  useEffect(() => {
-    if (!data?.settings) return;
-    let targets: TestAccountTarget[] = Array.isArray(data.targets) ? data.targets.map((x) => ({ server_id: Number(x.server_id), inbound_ids: (x.inbound_ids || []).map(Number).filter((n) => n > 0) })) : [];
-    if (!targets.length && Number(data.settings.server_id || 0) > 0) {
-      targets = [{ server_id: Number(data.settings.server_id), inbound_ids: String(data.settings.inbound_ids || '').split(/[\s,]+/).filter(Boolean).map(Number).filter((n) => n > 0) }];
-    }
-    setForm({
-      enabled: data.settings.enabled || '1',
-      button_visible: data.settings.button_visible || '1',
-      targets,
-      volume_gb: data.settings.volume_gb || '1',
-      duration_days: data.settings.duration_days || '1'
-    });
-  }, [data]);
-
-  if (loading) return <SkeletonGrid />;
-  if (error || !data) return <EmptyState message={error || 'Test account settings could not be loaded.'} />;
-
-  const publicServers = data.servers.filter((server) => server.is_active && server.scope !== 'reseller');
-  const targetFor = (serverId: number) => form.targets.find((target) => Number(target.server_id) === Number(serverId));
-  const selectedServers = publicServers.filter((server) => Boolean(targetFor(server.id)));
-  const totalInboundCount = form.targets.reduce((sum, target) => sum + (target.inbound_ids || []).length, 0);
-
-  function toggleServer(server: ServerItem) {
-    const current = targetFor(server.id);
-    if (current) {
-      setForm((prev) => ({ ...prev, targets: prev.targets.filter((target) => target.server_id !== server.id) }));
-      return;
-    }
-    const available = serverInbounds(server).map((item) => item.id);
-    const defaults = server.server_type === 'rebecca' && available.length > 1
-      ? available.filter(id => id === server.rebecca_default_service_id)
-      : available;
-    setForm((prev) => ({ ...prev, targets: [...prev.targets, { server_id: server.id, inbound_ids: defaults }] }));
-  }
-
-  function setServerInbounds(serverId: number, inboundIds: number[]) {
-    const clean = Array.from(new Set(inboundIds.map(Number).filter((id) => id > 0))).sort((a, b) => a - b);
-    setForm((prev) => ({
-      ...prev,
-      targets: prev.targets.map((target) => target.server_id === serverId ? { ...target, inbound_ids: clean } : target)
-    }));
-  }
-
-  function toggleInbound(serverId: number, inboundId: number) {
-    const target = targetFor(serverId);
-    if (!target) return;
-    if (publicServers.find(server => server.id === serverId)?.server_type === 'rebecca') {
-      setServerInbounds(serverId, [inboundId]);
-      return;
-    }
-    const selected = new Set(target.inbound_ids || []);
-    if (selected.has(inboundId)) selected.delete(inboundId); else selected.add(inboundId);
-    setServerInbounds(serverId, Array.from(selected));
-  }
+  const fa=useUiLanguage().language==='fa';
+  const t=(en:string,persian:string)=>fa?persian:en;
+  const [form,setForm]=useState({enabled:'1',button_visible:'1',volume_gb:'1',duration_days:'1'});
+  const [types,setTypes]=useState<TrialType[]>([]);
+  const [saving,setSaving]=useState(false);
+  const [deleteTelegramId,setDeleteTelegramId]=useState('');
+  useEffect(()=>{
+    if(!data?.settings)return;
+    const {enabled,button_visible,volume_gb,duration_days}=data.settings;
+    setForm({enabled,button_visible,volume_gb,duration_days});
+    setTypes(data.catalogue);
+  },[data?.settings,data?.catalogue]);
+  if(loading)return <SkeletonGrid/>;
+  if(error||!data)return <EmptyState message={error||t('Could not load trial settings.','تنظیمات تست دریافت نشد.')}/>;
+  const count=types.filter(x=>x.enabled).flatMap(x=>x.categories.filter(c=>c.enabled&&c.targets.length)).length;
 
   async function save() {
     if (!data) { show('Test account settings are not loaded yet', false); return; }
-    if (!form.targets.length) { show('Select at least one server for test accounts', false); return; }
-    const trialGb = Number(form.volume_gb.replace(',', '.'));
-    if (!Number.isFinite(trialGb) || trialGb <= 0 || trialGb * 1024 ** 3 < 1) {
-      show('Enter a valid positive volume in GB, e.g. 0.1 (about 100 MB) or 5', false); return;
+    const trialGb=Number(form.volume_gb.replace(',','.'));
+    if(!Number.isFinite(trialGb)||trialGb*1024**3<1||!Number.isInteger(Number(form.duration_days))||Number(form.duration_days)<1){
+      show(t('Enter a positive volume and a whole number of days.','حجم مثبت و تعداد روز کامل وارد کنید.'),false);return;
     }
-    for (const target of form.targets) {
-      const server = data.servers.find((item) => item.id === target.server_id);
-      if (server?.server_type === 'xui' && !(target.inbound_ids || []).length) {
-        show(`Select at least one inbound for ${server.display_name || server.name}`, false);
-        return;
+    for(const type of types)for(const cat of type.categories){
+      const missing=cat.targets.some(x=>cat.servers.find(s=>s.id===x.server_id)?.provider!=='mikrotik'&&!x.inbound_ids.length);
+      if((cat.enabled&&!cat.targets.length)||missing){
+        show(type.name+' / '+cat.name+' — '+t('Choose a server and its allowed inbounds.','سرور و ورودی‌های مجازش را انتخاب کنید.'),false);return;
       }
     }
     setSaving(true);
     try {
-      const first = form.targets[0];
-      await submitForm('/admin/test-account/save', {
-        enabled: form.enabled,
-        button_visible: form.button_visible,
-        targets_json: JSON.stringify(form.targets),
-        server_id: String(first?.server_id || 0),
-        inbound_ids: (first?.inbound_ids || []).join(','),
-        volume_gb: form.volume_gb,
-        duration_days: form.duration_days
-      });
+      await submitForm('/admin/test-account/save',{...form,catalogue_json:serializeRoutes(types)});
       const fresh = await fetchJson<TestAccountApi>('/admin/api/v2/test-account');
       setData(fresh);
-      show(`Test account settings saved for ${form.targets.length} server(s)`, true);
+      show(t('Trial settings saved.','تنظیمات اکانت تست ذخیره شد.'),true);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (msg === 'AUTH_REQUIRED') setAuthRequired(true);
-      show(msg === 'AUTH_REQUIRED' ? 'Please login again' : msg, false);
+      show(msg === 'AUTH_REQUIRED' ? 'Please login again' : fa?'ذخیره انجام نشد. دسته‌ها، سرورها و ورودی‌ها را بررسی کنید.':msg,false);
     } finally { setSaving(false); }
   }
 
   async function resetUsage() {
-    if (!window.confirm('Reset test account usage history? Users will be able to receive test accounts again.')) return;
+    if (!window.confirm(t('Reset completed trial allowances? Pending requests and unresolved attempts will be kept.','سهمیه‌های پایان‌یافته بازنشانی شوند؟ درخواست‌های در حال ساخت یا بررسی حفظ می‌شوند.'))) return;
     try {
       await getAction('/admin/test-account/reset-usages');
       const fresh = await fetchJson<TestAccountApi>('/admin/api/v2/test-account');
-      setData(fresh);
-      show('Usage history reset', true);
+      setData(prev=>prev?{...prev,usage_items:fresh.usage_items,usage_count:fresh.usage_count}:fresh);
+      show(t('Completed trial allowances reset.','سهمیه‌های پایان‌یافته بازنشانی شدند.'), true);
     } catch (err) { show(err instanceof Error ? err.message : String(err), false); }
   }
 
   async function deleteSingleUsage() {
     const tg = deleteTelegramId.trim();
-    if (!tg) { show('Enter User Telegram ID first', false); return; }
-    if (!/^\d+$/.test(tg)) { show('User Telegram ID must be numeric', false); return; }
-    if (!window.confirm(`Remove test account usage for Telegram ID ${tg}? This user will be able to receive test accounts again.`)) return;
+    if (!tg) { show(t('Enter User Telegram ID first','شناسهٔ تلگرام کاربر را وارد کنید.'), false); return; }
+    if (!/^\d+$/.test(tg)) { show(t('User Telegram ID must be numeric','شناسهٔ کاربر باید عددی باشد.'), false); return; }
+    if (!window.confirm(t(`Reset the trial allowance for Telegram ID ${tg}?`,`سهمیهٔ تست شناسهٔ ${tg} بازنشانی شود؟`))) return;
     try {
       await getAction(`/admin/test-account/delete-usage?telegram_id=${encodeURIComponent(tg)}`);
       const fresh = await fetchJson<TestAccountApi>('/admin/api/v2/test-account');
-      setData(fresh);
+      setData(prev=>prev?{...prev,usage_items:fresh.usage_items,usage_count:fresh.usage_count}:fresh);
       setDeleteTelegramId('');
-      show(`Test-account usage removed for ${tg}`, true);
-    } catch (err) { show(err instanceof Error ? err.message : String(err), false); }
+      show(t(`Test-account usage removed for ${tg}`,`سهمیهٔ تست کاربر ${tg} بازنشانی شد.`), true);
+    } catch (err) { show(t(err instanceof Error ? err.message : String(err),'بازنشانی انجام نشد. شناسه و وضعیت درخواست را بررسی کنید.'),false); }
   }
 
   return <div className="section-grid test-account-grid">
     <section className="card test-account-hero">
       <PanelIcon name="trial"><div className="test-orb"><ShieldCheck size={34} /></div></PanelIcon>
-      <h2>Multi-Server Trial Accounts</h2>
-      <p className="muted">Select any combination of Sanaei / X-UI, PasarGuard and MikroTik / OpenVPN servers. One user request creates one independent trial account on every selected server.</p>
-      <div className="kvs">
-        <div className="kv"><span>Status</span><b>{form.enabled === '1' ? 'Enabled' : 'Disabled'}</b></div>
-        <div className="kv"><span>Button</span><b>{form.button_visible === '1' ? 'Visible' : 'Hidden'}</b></div>
-        <div className="kv"><span>Selected servers</span><b>{selectedServers.length}</b></div>
-        <div className="kv"><span>Used by users</span><b>{data.usage_count}</b></div>
+      <div data-no-i18n="true">
+        <h2>{t('One account per user','یک حساب برای هر کاربر')}</h2>
+        <p className="muted">{t('One shared allowance in the bot and Mini App. Categories use the volume and validity set here.',
+          'سهمیهٔ ربات و مینی‌اپ مشترک است. حجم و اعتبار برای همهٔ دسته‌ها یکسان است.')}</p>
+        <div className="kvs">
+          <div className="kv"><span>{t('Selected categories','دسته‌های انتخابی')}</span><b>{count}</b></div>
+          <div className="kv"><span>{t('Usage records','سوابق دریافت')}</span><b>{data.usage_count}</b></div>
+        </div>
       </div>
-      <div className="card-actions"><button className="btn danger" onClick={resetUsage}><Trash2 size={16} /> Reset usage history</button></div>
     </section>
-
-    <section className="card test-account-settings">
-      <div className="panel-head"><h2>Test Account Settings</h2><span className={`badge ${form.enabled === '1' ? 'green' : 'red'}`}>{form.enabled === '1' ? 'Active' : 'Inactive'}</span></div>
+    <section className="card test-account-settings" data-no-i18n="true">
+      <div className="panel-head"><h2>{t('Trial settings','تنظیمات اکانت تست')}</h2><span className={`badge ${form.enabled === '1' ? 'green' : 'red'}`}>{form.enabled === '1' ? t('Active','فعال') : t('Inactive','غیرفعال')}</span></div>
       <div className="form-grid">
-        <label className="form-field"><span>Test account status</span><select value={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.value })}><option value="1">Enabled</option><option value="0">Disabled</option></select></label>
-        <label className="form-field"><span>Bot button visibility</span><select value={form.button_visible} onChange={(e) => setForm({ ...form, button_visible: e.target.value })}><option value="1">Show button</option><option value="0">Hide button</option></select></label>
-        <label className="form-field"><span>Volume per server (GB) — decimals supported (0.1 ≈ 100 MB; 0.2 ≈ 200 MB), no 1 GB cap</span><input type="number" min="0.000001" step="any" value={form.volume_gb} onChange={(e) => setForm({ ...form, volume_gb: e.target.value })} /></label>
-        <label className="form-field"><span>Duration per server (days)</span><input type="number" min="1" value={form.duration_days} onChange={(e) => setForm({ ...form, duration_days: e.target.value })} /></label>
+        <label className="form-field"><span>{t('Trial status','وضعیت اکانت تست')}</span><select value={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.value })}><option value="1">{t('Enabled','فعال')}</option><option value="0">{t('Disabled','غیرفعال')}</option></select></label>
+        <label className="form-field"><span>{t('Bot button','دکمهٔ اکانت تست')}</span><select value={form.button_visible} onChange={(e) => setForm({ ...form, button_visible: e.target.value })}><option value="1">{t('Show','نمایش')}</option><option value="0">{t('Hide','پنهان')}</option></select></label>
+        <label className="form-field"><span>{t('Volume (GB) · e.g. 0.2','حجم به گیگابایت، مثلاً ۰٫۲')}</span><input type="number" min="0.000001" step="any" value={form.volume_gb} onChange={(e) => setForm({ ...form, volume_gb: e.target.value })} /></label>
+        <label className="form-field"><span>{t('Validity (days)','مدت اعتبار به روز')}</span><input type="number" min="1" value={form.duration_days} onChange={(e) => setForm({ ...form, duration_days: e.target.value })} /></label>
       </div>
 
-      <div className="test-server-picker">
-        <div className="test-server-picker-head"><div><b>Trial servers</b><p className="muted">Select one or more servers. Inbound selection is stored separately for each server.</p></div><span className="badge">{form.targets.length} selected</span></div>
-        {publicServers.length ? publicServers.map((server) => {
-          const target = targetFor(server.id);
-          const selected = Boolean(target);
-          const inbounds = serverInbounds(server);
-          const selectedInboundIds = new Set(target?.inbound_ids || []);
-          const provider = server.server_type === 'rebecca' ? 'Rebecca' : server.server_type === 'pasarguard' ? 'PasarGuard' : server.server_type === 'mikrotik' ? 'MikroTik / OpenVPN' : 'Sanaei / X-UI';
-          return <div key={server.id} className={`test-server-row ${selected ? 'selected' : ''}`}>
-            <div className="test-server-main">
-              <button type="button" className={`btn ${selected ? 'success' : ''}`} onClick={() => toggleServer(server)}>{selected ? '✓ Selected' : '+ Select'}</button>
-              <div className="test-server-name"><b>{server.display_name || server.name}</b><span>{provider} · ID {server.id}</span></div>
-              <span className={`badge ${selected ? 'green' : ''}`}>{selected ? 'Included' : 'Not selected'}</span>
-            </div>
-            {selected && <div className="test-server-inbounds">
-              {server.server_type === 'mikrotik' ? <p className="muted">OpenVPN / MikroTik does not require Inbound selection. One trial user will be created on this server.</p> : inbounds.length ? <>
-                <div className="inbound-toolbar"><span>{server.server_type === 'rebecca' ? 'Select one Rebecca Service' : 'Inbounds / Groups for this server'}</span>{server.server_type !== 'rebecca' && <button className="btn mini" type="button" onClick={() => setServerInbounds(server.id, inbounds.map((item) => item.id))}>Select all</button>}</div>
-                <div className="test-inbound-list">{inbounds.map((inbound) => <button type="button" key={inbound.id} className={`inbound-chip ${selectedInboundIds.has(inbound.id) ? 'selected' : ''}`} onClick={() => toggleInbound(server.id, inbound.id)}><b>#{inbound.id}</b><span>{inbound.remark || `Inbound ${inbound.id}`}</span><small>{inbound.protocol || (server.server_type === 'pasarguard' ? 'group' : 'x-ui')}</small></button>)}</div>
-              </> : <p className="muted">No inbound/group list is exposed by this server. PasarGuard can use its automatic template/group policy; X-UI must be refreshed before saving.</p>}
-            </div>}
-          </div>;
-        }) : <EmptyInline />}
-      </div>
-
-      <div className="test-summary"><div><b>{form.targets.length}</b><span>Trial servers</span></div><div><b>{totalInboundCount}</b><span>Selected inbounds</span></div><div><b>{form.volume_gb} GB</b><span>Per server</span></div><div><b>{form.duration_days} days</b><span>Per server</span></div></div>
-      <div className="card-actions"><button className="btn primary" disabled={saving || !form.targets.length} onClick={save}><Save size={16} /> Save Multi-Server Test Account</button></div>
+      <p className="muted">{t('Changing trial visibility does not affect regular sales.','تغییر وضعیت تست روی فروش عادی تأثیری ندارد.')}</p>
     </section>
+    <TrialRoutes types={types} onChange={setTypes} configured={data.configured}/>
+    <div className="tr-save" data-no-i18n="true">
+      <span className="muted">{t('Changes apply after saving. No restart required.','بعد از ذخیره، تغییرات بدون راه‌اندازی مجدد اعمال می‌شوند.')}</span>
+      <button type="button" className="btn primary" disabled={saving} onClick={save}><Save size={16}/>
+        {saving?t('Saving…','در حال ذخیره…'):t('Save trial settings','ذخیرهٔ تنظیمات تست')}</button>
+    </div>
 
     <section className="card table-card test-usage-card">
       <div className="panel-head"><h2>Users who used test account</h2><span className="badge">{data.usage_count} total</span></div>
+      <p className="muted" data-no-i18n="true">{t('Resetting allowances preserves requests in progress or awaiting verification.','بازنشانی سهمیه‌ها درخواست‌های در حال ساخت یا در انتظار بررسی را حفظ می‌کند.')}</p>
       <div className="filterbar compact-filter"><label className="form-field"><span>User Telegram ID</span><input value={deleteTelegramId} onChange={(e) => setDeleteTelegramId(e.target.value)} placeholder="Search and remove one user" /></label><button className="btn danger" onClick={deleteSingleUsage}><Search size={16} /> Remove this user</button></div>
       <div className="table-scroll" tabIndex={0} role="region" aria-label="Scrollable table"><table><thead><tr><th>User</th><th>Telegram ID</th><th>First trial service</th><th>Date</th><th>Action</th></tr></thead><tbody>{(data.usage_items || []).length ? (data.usage_items || []).map((u) => <tr key={u.id}><td>{u.user?.full_name || u.user?.username || '-'}</td><td>{u.telegram_id}</td><td>{u.service_id ? `#${u.service_id}` : '-'}</td><td>{shortDate(u.created_at)}</td><td><button className="btn mini danger" onClick={() => { setDeleteTelegramId(String(u.telegram_id)); }}><Trash2 size={14} /> Select</button></td></tr>) : <tr><td colSpan={5}><EmptyInline /></td></tr>}</tbody></table></div>
       <div className="card-actions"><button className="btn danger" onClick={resetUsage}><Trash2 size={16} /> Reset all test-account users</button></div>

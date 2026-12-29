@@ -200,7 +200,7 @@ class RebeccaService:
         username_path(username)
         if getattr(plan, 'hwid_limit', 0):
             raise ValueError('Rebecca does not expose HWID device limits.')
-        marker = 'D BOT ' + uuid4().hex
+        marker = getattr(plan, 'trial_marker', None) or 'D BOT ' + uuid4().hex
         limit = 0 if getattr(plan, 'is_unlimited', False) else gb_to_bytes(plan.volume_gb)
         if getattr(plan, 'is_test_account', False) and limit <= 0:
             raise ValueError('Rebecca trials require a positive quota.')

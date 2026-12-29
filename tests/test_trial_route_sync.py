@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from test_miniapp_trial_video import trials, H, OTHER
+from test_miniapp_trial_video import trials, H, OTHER, selection
 from test_miniapp import client
 from app.api import miniapp, miniapp_actions as actions
 from app.bot.handlers.public import test_account as trial
@@ -15,17 +15,18 @@ from app.database.models import ClientService
 def test_bot_delivery_is_recovered_in_native_trial_route(trials, monkeypatch):
     c,sessions,values,calls,failed=trials
     monkeypatch.setattr(trial,'send_service_info',AsyncMock())
-    monkeypatch.setattr(trial,'send_result_message',AsyncMock())
     bot=SimpleNamespace(send_message=AsyncMock())
-    result=asyncio.run(trial.handle_test_account(SimpleNamespace(bot=bot),11,None))
-    assert result is None  # Telegram path delivers a final message.
+    message=SimpleNamespace(chat=SimpleNamespace(id=11),bot=bot,message_id=88)
+    cb=SimpleNamespace(bot=bot,message=message,from_user=SimpleNamespace(id=11),answer=AsyncMock(),
+                       data=f"trial:c:{selection()['service_type']}:1:0")
+    asyncio.run(trial.test_account_cb(cb))
     data=c.get('/api/miniapp/trial',headers=H).json()
     assert data['used'] and not data['can_request'] and not data['can_repeat']
-    assert data['operation'] is None and len(data['services'])==2
+    assert data['operation']['status']=='done' and len(data['services'])==1
     assert all(s['source']=='trial' and s['source_label']=='اکانت تست' for s in data['services'])
-    assert c.post('/api/miniapp/trial',headers=H,json={'key':str(uuid.uuid4())}).status_code==409
-    trial.send_result_message.assert_awaited_once()
-    assert 'به صفحه اصلی برگشتید' not in trial.send_result_message.call_args.args[1]
+    assert c.post('/api/miniapp/trial',headers=H,json=selection()).status_code==409
+    trial.send_service_info.assert_awaited_once()
+    assert trial.send_service_info.await_args.args[1]==11
     # Delivery remains accessible when My Configs is hidden, including bot trials.
     monkeypatch.setattr(miniapp,'get_user_button',AsyncMock(side_effect=lambda k:('button',k!='my_services')))
     from app.services.xui_service import XuiService
@@ -38,17 +39,17 @@ def test_bot_delivery_is_recovered_in_native_trial_route(trials, monkeypatch):
 def test_admin_can_repeat_completed_trials_without_replaying_previous_batch(trials,monkeypatch):
     c,sessions,values,calls,failed=trials
     monkeypatch.setattr(trial.settings,'ADMIN_IDS','11')
-    first=c.post('/api/miniapp/trial',headers=H,json={'key':str(uuid.uuid4())}).json()
+    first=c.post('/api/miniapp/trial',headers=H,json=selection()).json()
     asyncio.run(actions.process_operations())
     data=c.get('/api/miniapp/trial',headers=H).json()
     assert data['operation']['status']=='done'
     assert not data['used'] and data['can_request'] and data['can_repeat']
-    second=c.post('/api/miniapp/trial',headers=H,json={'key':str(uuid.uuid4())}).json()
+    second=c.post('/api/miniapp/trial',headers=H,json=selection(data['generation'])).json()
     assert second['id']!=first['id']
     assert not c.get('/api/miniapp/trial',headers=H).json()['can_request']
     asyncio.run(actions.process_operations())
     data=c.get('/api/miniapp/trial',headers=H).json()
-    assert len(data['services'])==4 and len(calls)==4
+    assert len(data['services'])==2 and len(calls)==2
 
 
 @pytest.mark.parametrize('key',['test_account_button_visible','test_account_enabled','button_test_account_enabled'])
@@ -59,9 +60,8 @@ def test_disabled_controls_block_both_routes_and_menu(trials,monkeypatch,key):
     monkeypatch.setattr(miniapp,'get_user_button',button)
     monkeypatch.setattr(common,'get_user_button',button)
     assert not c.get('/api/miniapp/session',headers=H).json()['buttons']['test_account']
-    assert c.post('/api/miniapp/trial',headers=H,json={'key':str(uuid.uuid4())}).status_code==403
-    outcome=asyncio.run(trial.handle_test_account(SimpleNamespace(),11,None,native=True))
-    assert not outcome['ok'] and not calls
+    assert c.post('/api/miniapp/trial',headers=H,json=selection()).status_code==403
+    assert not asyncio.run(trial.allowed()) and not calls
     async def setting(k,d=''):return values.get(k,d)
     monkeypatch.setattr(common,'get_setting_value',setting)
     monkeypatch.setattr(common,'_load_button_settings',AsyncMock(return_value={common.button_enabled_key('test_account'):'0'} if key=='button_test_account_enabled' else {}))
@@ -73,10 +73,16 @@ def test_disabled_controls_block_both_routes_and_menu(trials,monkeypatch,key):
 def test_duration_and_custom_button_label_match(trials,monkeypatch,raw,expected):
     c,sessions,values,calls,failed=trials
     values['test_account_duration_days']=raw
+    async def set_days():
+        from app.database.models import Setting
+        async with sessions() as s:
+            await s.merge(Setting(key='test_account_duration_days',value=raw))
+            await s.commit()
+    asyncio.run(set_days())
     monkeypatch.setattr(miniapp,'get_user_button',AsyncMock(return_value=('تست ویژه',True)))
     assert c.get('/api/miniapp/session',headers=H).json()['button_labels']['test_account']=='تست ویژه'
     assert c.get('/api/miniapp/trial',headers=H).json()['duration_days']==expected
-    c.post('/api/miniapp/trial',headers=H,json={'key':str(uuid.uuid4())})
+    c.post('/api/miniapp/trial',headers=H,json=selection())
     asyncio.run(actions.process_operations())
     data=c.get('/api/miniapp/trial',headers=H).json()
     assert data['operation']['status']=='done' and not data['can_request']
@@ -84,10 +90,10 @@ def test_duration_and_custom_button_label_match(trials,monkeypatch,raw,expected)
 
 def test_trial_list_is_owned_visible_and_not_unrelated_services(trials):
     c,sessions,values,calls,failed=trials
-    c.post('/api/miniapp/trial',headers=H,json={'key':str(uuid.uuid4())})
+    c.post('/api/miniapp/trial',headers=H,json=selection())
     asyncio.run(actions.process_operations())
     data=c.get('/api/miniapp/trial',headers=H).json()
-    assert len(data['services'])==2
+    assert len(data['services'])==1
     assert c.get('/api/miniapp/trial',headers=OTHER).json()['services']==[]
     ids=[s['id'] for s in data['services']]
     async def hide():
@@ -96,5 +102,5 @@ def test_trial_list_is_owned_visible_and_not_unrelated_services(trials):
             await s.commit()
     asyncio.run(hide())
     refreshed=c.get('/api/miniapp/trial',headers=H).json()
-    assert [s['id'] for s in refreshed['services']]==[ids[1]]
-    assert [s['id'] for s in refreshed['operation']['result']['services']]==[ids[1]]
+    assert [s['id'] for s in refreshed['services']]==[]
+    assert [s['id'] for s in refreshed['operation']['result']['services']]==[]

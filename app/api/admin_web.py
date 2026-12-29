@@ -1,6 +1,7 @@
 
 from __future__ import annotations
 from app.services.disk_cleanup import temporary_artifact
+from app.services import trial_catalog
 from app.services.encrypted_backup import (BackupKeyRequired, BackupPasswordRequired, MAGIC, VERSION, HEADER_SIZE, decode_backup, encode_backup, installation_key, recovery_keys, recovery_bundle, validate_password)
 from app.services.backup_config import (BACKUP_AES_PASSWORD_KEY, BACKUP_LOCAL_SETTINGS, BACKUP_MODES, protection_mode, backup_password)
 
@@ -17,7 +18,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response, UploadFile, File, Header, Query
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse, FileResponse
 from starlette.background import BackgroundTask
-from sqlalchemy import select, func, update, delete, String, text, case
+from sqlalchemy import select, func, update, delete, String, text, case, or_
 from sqlalchemy.exc import IntegrityError
 
 from app.services.discount_history import discount_status, panel_time, parse_expiry, usage_history
@@ -5849,7 +5850,9 @@ async def api_v2_test_account(_: str = Depends(_auth_user)):
         legacy_server_id=selected_id,
         legacy_inbound_ids=m.get('test_account_inbound_ids', ''),
     )
-    return {'ok': True, 'settings': {
+    async with SessionLocal() as s:
+        catalogue=await trial_catalog.catalogue(s,admin=True,legacy=targets)
+    return {'ok': True, 'catalogue':catalogue, 'configured':trial_catalog.POLICY in m, 'settings': {
         'enabled': m.get('test_account_enabled', '1'),
         'button_visible': m.get('test_account_button_visible', '1'),
         'server_id': selected_id,
@@ -5867,6 +5870,7 @@ async def test_account_save(
     request: Request,
     enabled: str = Form('1'),
     button_visible: str = Form('1'),
+    catalogue_json: str = Form(''),
     targets_json: str = Form(''),
     # Legacy fields remain accepted so older admin pages/API clients keep working.
     server_id: int = Form(0),
@@ -5881,6 +5885,28 @@ async def test_account_save(
         return fail(request, 'Volume GB must be a positive decimal number (for example 0.1, 0.2 or 5).')
     if duration_days <= 0:
         return fail(request, 'Duration days must be greater than zero.')
+
+    # A catalogue save never clears the former single or multi-server settings.
+    # Older tools can still edit legacy defaults without publishing any category.
+    if isinstance(catalogue_json,str) and catalogue_json:
+        async with SessionLocal() as s:
+            try:
+                policy=await trial_catalog.validate_settings(s,catalogue_json)
+            except trial_catalog.TrialUnavailable:
+                return fail(request,'Invalid trial routes. Refresh categories and check server and inbound selection.',409)
+            values={
+                trial_catalog.POLICY:policy,
+                'test_account_enabled':'1' if enabled=='1' else '0',
+                'test_account_button_visible':'1' if button_visible=='1' else '0',
+                'test_account_volume_gb':format_gb_decimal(volume),
+                'test_account_duration_days':str(duration_days),
+            }
+            for key,value in values.items():
+                await s.merge(Setting(key=key,value=value))
+            await s.commit()
+        from app.database.defaults import invalidate_settings_cache
+        invalidate_settings_cache()
+        return ok(request,'/admin/test-account','Test account settings saved')
 
     targets = _parse_test_account_targets(
         targets_json,
@@ -5942,7 +5968,7 @@ async def test_account_save(
 @router.post('/admin/test-account/reset-usages')
 async def test_account_reset_usages(request: Request, _: str = Depends(_auth_user)):
     async with SessionLocal() as s:
-        await s.execute(delete(TestAccountUsage))
+        await s.execute(trial_catalog.resettable_trials())
         await s.commit()
     return ok(request, '/admin/test-account', 'Test account usage history reset')
 
@@ -5957,7 +5983,7 @@ async def test_account_delete_usage(request: Request, telegram_id: str = '', _: 
     except Exception:
         return fail(request, 'User Telegram ID must be numeric')
     async with SessionLocal() as s:
-        result = await s.execute(delete(TestAccountUsage).where(TestAccountUsage.telegram_id == tg_id))
+        result = await s.execute(trial_catalog.resettable_trials().where(TestAccountUsage.telegram_id == tg_id))
         await s.commit()
     deleted = int(getattr(result, 'rowcount', 0) or 0)
     if deleted <= 0:

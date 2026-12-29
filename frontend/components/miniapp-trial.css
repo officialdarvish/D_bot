@@ -1,0 +1,15 @@
+.ma-trial .ma-trial-head {display:flex;align-items:center;gap:12px;padding:12px 0 16px;border-bottom:1px solid #82bfff38}
+.ma-trial .ma-trial-head>svg {box-sizing:content-box;padding:11px;color:#75e4ff;background:#1a84dd30;border:1px solid #73d5ff52;border-radius:15px}
+.ma-trial .ma-trial-head h1 {font-size:18px;margin:0 0 4px;line-height:1.55}
+.ma-trial-head small,.ma-trial-choices small {font-size:12px;line-height:1.8}
+.ma-trial-choices {display:grid;gap:9px;padding-top:12px;min-width:0}
+.ma-trial-choices>p {font-size:14px;line-height:1.9;margin:0 0 6px}
+.ma-trial-choices>bdi {justify-self:start;padding:4px 11px;background:#1d78be40;border-radius:14px;font-size:12px}
+.ma-card.ma-trial .ma-trial-choices button.ma-secondary {
+ display:flex;align-items:center;justify-content:flex-start;gap:10px;width:100%;margin:0;
+ min-height:46px;padding:9px 13px;border:1px solid #559fd862;border-radius:13px;font-size:14px;
+}
+.ma-trial-choices button svg:last-child {margin-inline-start:auto}
+.ma-trial-choices button bdi {overflow-wrap:anywhere}
+.ma-trial [role=status] {display:flex;gap:8px;align-items:center;line-height:1.9}
+.ma-trial [role=status] svg {flex:none}
