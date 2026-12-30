@@ -119,6 +119,7 @@ async def configure_mode(session,account,mode):
         if mode not in modes or (mode=='payg' and rate<=0):raise ValueError(f'{server.name}: enable {mode} and its tariff in server financial settings first.')
     old=getattr(account,'billing_mode','volume') or 'volume'
     if old==mode:return
+    from app.services.reseller_service import begin_reseller_cycle, unused_reseller_volume
     if old=='payg':
         await settle(session,account)
         if int(account.wallet_balance_irt or 0)<0:raise ValueError('Clear the PAYG wallet debt before switching to Volume.')
@@ -127,8 +128,7 @@ async def configure_mode(session,account,mode):
         if required>int(account.total_bytes or 0):raise ValueError('Prepaid GB balance is insufficient to fund the remaining quota of existing users.')
         account.total_bytes=int(account.total_bytes or 0)-required
         for svc in usable:
-            svc.reseller_reserved_bytes=max(0,int(svc.total_bytes or 0)-int(svc.used_bytes or 0))
-            svc.reseller_reserved_used_baseline=int(svc.used_bytes or 0)
+            begin_reseller_cycle(svc,max(0,int(svc.total_bytes or 0)-int(svc.used_bytes or 0)),used_baseline=int(svc.used_bytes or 0))
     else:
         # Preserve unused prepaid entitlements in the dormant GB pool.
         for svc in services:
@@ -136,10 +136,9 @@ async def configure_mode(session,account,mode):
                 meter=await meter_for(session,account,svc,baseline=True)
                 meter.checkpoint_bytes=lifetime(svc)
                 continue
-            allocated=int(svc.reseller_reserved_bytes or svc.total_bytes or 0)
-            used=max(0,int(svc.used_bytes or 0)-int(svc.reseller_reserved_used_baseline or 0))
-            account.total_bytes=int(account.total_bytes or 0)+max(0,allocated-used)
+            account.total_bytes=int(account.total_bytes or 0)+unused_reseller_volume(svc)
             svc.reseller_reserved_bytes=0
+            svc.reseller_cycle_settled=True
             meter=await meter_for(session,account,svc,baseline=True)
             meter.checkpoint_bytes=lifetime(svc)
     account.billing_mode=mode

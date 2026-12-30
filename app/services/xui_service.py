@@ -256,24 +256,15 @@ class XuiService:
                         continue
                     if iid > 0 and iid not in inbound_ids:
                         inbound_ids.append(iid)
-                usage_known = any(key in row for key in ('usedTraffic', 'used_traffic')) or 'usedTraffic' in client
-                total_known = 'totalGB' in client or 'totalGB' in row or 'total' in client
-                try:
-                    used = int(row.get('usedTraffic') or row.get('used_traffic') or client.get('usedTraffic') or 0)
-                except Exception:
-                    used = 0
-                try:
-                    total = int(client.get('totalGB') or row.get('totalGB') or client.get('total') or 0)
-                except Exception:
-                    total = 0
-                result.append({
-                    'client': client,
-                    'traffic': {'up': 0, 'down': used, 'total': total},
-                    'used_traffic': used,
-                    'usage_known': usage_known,
-                    'total_known': total_known,
-                    'inbound_ids': inbound_ids,
-                })
+                from app.services.usage_counters import first_counter
+                used = first_counter((row,'usedTraffic'), (row,'used_traffic'), (client,'usedTraffic'), (client,'used_traffic'))
+                total = first_counter((client,'totalGB'), (row,'totalGB'), (client,'total'))
+                traffic = {}
+                if used is not None: traffic.update(up=0, down=used)
+                if total is not None: traffic['total'] = total
+                result.append({'client':client, 'traffic':traffic, 'used_traffic':used,
+                    'usage_known':used is not None, 'total_known':total is not None,
+                    'inbound_ids':inbound_ids})
             return result
         finally:
             await xui.close()

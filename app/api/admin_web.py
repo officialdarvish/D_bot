@@ -4727,7 +4727,7 @@ async def reseller_delete(request: Request, rid:int, _: str = Depends(_auth_user
     return ok(request, '/admin/resellers', 'Reseller deleted')
 
 @router.post('/admin/resellers/{rid}/edit')
-async def reseller_edit(request: Request, rid:int, total_gb:float|None=Form(None), expires_at:str=Form(''), days:int=Form(0), inbound_mode:str|None=Form(None), inbound_ids:str|None=Form(None), server_id:int|None=Form(None), group_name:str|None=Form(None), allowed_server_ids:str|None=Form(None), inbound_policies_json:str|None=Form(None), billing_mode:str|None=Form(None), wallet_adjustment_irt:int=Form(0), billing_operation_id:str=Form(''), billing_note:str=Form(''), _: str = Depends(_auth_user)):
+async def reseller_edit(request: Request, rid:int, total_gb:Decimal|None=Form(None), expires_at:str=Form(''), days:int=Form(0), inbound_mode:str|None=Form(None), inbound_ids:str|None=Form(None), server_id:int|None=Form(None), group_name:str|None=Form(None), allowed_server_ids:str|None=Form(None), inbound_policies_json:str|None=Form(None), billing_mode:str|None=Form(None), wallet_adjustment_irt:int=Form(0), billing_operation_id:str=Form(''), billing_note:str=Form(''), _: str = Depends(_auth_user)):
     async with SessionLocal() as s:
         obj=await s.get(ResellerAccount,rid,with_for_update=True)
         if obj:
@@ -4777,7 +4777,7 @@ async def reseller_edit(request: Request, rid:int, total_gb:float|None=Form(None
             import math
             if total_gb is not None and (not math.isfinite(total_gb) or total_gb < 0 or total_gb > 10**6):
                 return fail(request, 'Invalid prepaid GB amount.')
-            new_total = int(total_gb * 1024**3) if total_gb is not None else old_total
+            new_total = int(Decimal(str(total_gb)) * 1024**3) if total_gb is not None else old_total
             obj.total_bytes = new_total
             if inbound_policies_json is not None:
                 assigned_ids = list(obj.allowed_server_ids or ([obj.server_id] if obj.server_id else []))
@@ -7368,6 +7368,7 @@ async def api_v2_reseller_services(rid: int, _: str = Depends(_auth_user)):
             'created_at': dt_iso(activity.created_at),
             'released_bytes': int(details.get('released_bytes') or 0),
             'panel_cleanup_pending': bool(details.get('panel_cleanup_pending')),
+            'refund_state': details.get('refund_state') if details.get('refund_state') in {'pending','review','settled'} else None,
             'old_used_bytes': int(details.get('old_used_bytes') or 0),
             'old_unused_bytes': int(details.get('old_unused_bytes') or 0),
             'added_bytes': int(details.get('added_bytes') or 0),

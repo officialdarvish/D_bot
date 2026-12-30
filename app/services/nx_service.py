@@ -68,7 +68,7 @@ class NxService:
         rows=[]
         for offset in range(0,100000,100):
             data=await self._request(server,'GET',path,params={**filters,'limit':100,'offset':offset})
-            items=data if isinstance(data,list) else data.get('items',[])
+            items=data if isinstance(data,list) else data.get('items') if isinstance(data,dict) else None
             if not isinstance(items,list):raise RuntimeError('Invalid NX list response')
             rows.extend(items)
             if len(items)<100 or isinstance(data,dict) and offset+len(items)>=int(data.get('total',100001)):return rows
@@ -76,15 +76,20 @@ class NxService:
 
     def normalize(self,server,data):
         if not data:return None
-        used=int(data.get('up') or 0)+int(data.get('down') or 0)
-        total=int(data.get('volume') or 0);expiry=int(data.get('expiry') or 0)
+        from app.services.usage_counters import counter
+        up,down,total=counter(data.get('up')),counter(data.get('down')),counter(data.get('volume'))
+        usage_known = up is not None and down is not None and counter(up+down) is not None
+        total_known = total is not None
+        used=up+down if usage_known else 0
+        total=total if total_known else 0
+        expiry=int(data.get('expiry') or 0)
         enabled=bool(data.get('enable',True))
         status='disabled' if not enabled else 'expired' if expiry and expiry<=datetime.now(timezone.utc).timestamp() else 'limited' if total and used>=total else 'active'
         # subUrl is authoritative for wildcard subscription domains.
         link=data.get('subUrl') or ((str(server.subscription_url).rstrip('/')+'/'+str(data['subId'])) if server.subscription_url and data.get('subId') else (str(server.panel_url).rstrip('/')+'/sub/'+str(data['subId']) if data.get('subId') else ''))
         links=subscription_links(server,link)
         link=links[0]['url'] if links else ''
-        return {**data,'subscription_links':links,'username':data.get('name'),'used_traffic':used,'data_limit':total,'total_bytes':total,'expire':expiry,'status':status,'disabled':not enabled,'hwid_limit':int(data.get('deviceLimit') or 0),'inbound_ids':data.get('templateIds') or [],'group_ids':data.get('templateIds') or [],'sub_link':link,'subscription_url':link,'uuid':(data.get('config') or {}).get('uuid') or str(data.get('id') or '')}
+        return {**data,'usage_known':usage_known,'total_known':total_known,'subscription_links':links,'username':data.get('name'),'used_traffic':used,'data_limit':total,'total_bytes':total,'expire':expiry,'status':status,'disabled':not enabled,'hwid_limit':int(data.get('deviceLimit') or 0),'inbound_ids':data.get('templateIds') or [],'group_ids':data.get('templateIds') or [],'sub_link':link,'subscription_url':link,'uuid':(data.get('config') or {}).get('uuid') or str(data.get('id') or '')}
 
     async def list_groups(self,server):return await self._list(server,'/templates')
     async def list_templates(self,server):return await self.list_groups(server)

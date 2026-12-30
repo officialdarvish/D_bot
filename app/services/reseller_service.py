@@ -1,13 +1,22 @@
 from __future__ import annotations
 from datetime import datetime, timedelta
 from sqlalchemy import select, func
+from app.services.usage_counters import counter, effective_used, xui_counters, account_counters, logical_quota
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.database.models import ResellerAccount, ResellerPackage, ResellerTopupRequest, ResellerAccessRequest, ClientService, User, Server, ResellerServiceActivity
 
 GB = 1024 ** 3
 
 def gb_to_bytes(value: float | int) -> int:
-    return int(float(value) * GB)
+    from decimal import Decimal, InvalidOperation
+    from app.services.traffic_units import gb_to_bytes as exact
+    try: number=Decimal(str(value))
+    except (InvalidOperation,ValueError,TypeError):
+        raise ValueError('Invalid reseller volume.') from None
+    if not number.is_finite(): raise ValueError('Invalid reseller volume.')
+    result=exact(abs(number))
+    if counter(result) is None: raise ValueError('Reseller volume exceeds limit.')
+    return -result if number<0 else result
 
 def bytes_to_gb(value: int | None) -> float:
     return round((value or 0) / GB, 2)
@@ -33,7 +42,7 @@ def _is_deleted_service(service: ClientService | None) -> bool:
 def _service_reserved_bytes(service: ClientService | None) -> int:
     if not service or _is_deleted_service(service) or not bool(service.is_active):
         return 0
-    return int(service.reseller_reserved_bytes or service.total_bytes or 0)
+    return allocated_reseller_volume(service)
 
 def remaining_bytes(reseller: ResellerAccount) -> int:
     """Current sellable reseller volume.
@@ -96,20 +105,29 @@ async def lock_reseller_accounting(session: AsyncSession, reseller_id) -> None:
     with session.no_autoflush:
         await session.execute(select(ResellerAccount.id).where(
             ResellerAccount.id == reseller_id).with_for_update())
+        existing=session.sync_session.identity_map.get(session.sync_session.identity_key(ResellerAccount,int(reseller_id)))
+        if existing is not None and not session.is_modified(existing):
+            await session.refresh(existing)
     held.add((session.sync_session.get_transaction(), int(reseller_id)))
 
 
-async def apply_reseller_usage_delta(session: AsyncSession, service: ClientService, new_used_bytes: int) -> int:
+async def apply_reseller_usage_delta(session: AsyncSession, service: ClientService, new_used_bytes: int, *, confirmed_reset=True) -> int:
     """Set service usage and add only positive traffic delta to reseller.used_bytes."""
-    try:
-        new_used = max(int(new_used_bytes or 0), 0)
-    except Exception:
-        new_used = 0
+    new_used = counter(new_used_bytes)
+    if new_used is None:
+        raise ValueError('Unverified traffic counter; accounting unchanged.')
     await lock_reseller_accounting(session, getattr(service, 'reseller_id', None))
     if isinstance(session, AsyncSession):
-        await session.refresh(service, attribute_names=['used_bytes','reseller_lifetime_used_bytes'], with_for_update=True)
+        await session.refresh(service, attribute_names=['used_bytes','reseller_lifetime_used_bytes','reseller_cycle_lifetime_baseline'], with_for_update=True)
     old_used = max(int(service.used_bytes or 0), 0)
+    if getattr(service,'reseller_id',None) and new_used < old_used and not confirmed_reset:
+        # A lower sample may be delayed/out of order. Never turn it into a
+        # new billing cycle without an explicit confirmed reset.
+        raise ValueError('Reseller counter decreased without a confirmed reset.')
     lifetime_used = max(int(getattr(service, 'reseller_lifetime_used_bytes', 0) or 0), old_used)
+    if getattr(service, 'reseller_id', None) and getattr(service, 'reseller_cycle_lifetime_baseline', None) is None:
+        legacy_consumed = max(0, old_used - int(getattr(service,'reseller_reserved_used_baseline',0) or 0))
+        service.reseller_cycle_lifetime_baseline = max(0, lifetime_used - legacy_consumed)
     delta = new_used - old_used if new_used >= old_used else new_used
     service.used_bytes = new_used
     if getattr(service, 'reseller_id', None):
@@ -118,7 +136,49 @@ async def apply_reseller_usage_delta(session: AsyncSession, service: ClientServi
             reseller = await session.get(ResellerAccount, service.reseller_id)
             if reseller:
                 reseller.used_bytes = int(reseller.used_bytes or 0) + delta
+    # Persist the observation in this transaction before another refresh can
+    # discard the dirty value and count the same bytes a second time.
+    if isinstance(session, AsyncSession):
+        await session.flush()
     return delta
+
+def logical_reseller_usage(service, raw):
+    value, offset = effective_used(raw, int(getattr(service, 'traffic_baseline_bytes', 0) or 0))
+    if value is None:
+        raise ValueError('Unverified traffic counter; accounting unchanged.')
+    if getattr(service,'reseller_id',None) and value < int(service.used_bytes or 0):
+        raise ValueError('Reseller counter decreased without a confirmed reset.')
+    service.traffic_baseline_bytes = offset
+    return value
+
+
+def allocated_reseller_volume(service):
+    if getattr(service, 'reseller_cycle_settled', False):
+        return 0
+    reserved = int(service.reseller_reserved_bytes or 0)
+    # Legacy inactive clients have zero active reservation. Their cycle quota
+    # excludes the carried-over usage already paid for.
+    return max(0, reserved or (int(service.total_bytes or 0) -
+                             int(getattr(service, 'reseller_reserved_used_baseline', 0) or 0)))
+
+
+def unused_reseller_volume(service):
+    allocated = allocated_reseller_volume(service)
+    lifetime_start = getattr(service, 'reseller_cycle_lifetime_baseline', None)
+    if lifetime_start is None:
+        used = max(0, int(service.used_bytes or 0) - int(getattr(service,'reseller_reserved_used_baseline',0) or 0))
+    else:
+        lifetime = max(int(service.used_bytes or 0), int(getattr(service,'reseller_lifetime_used_bytes',0) or 0))
+        used = max(0, lifetime - int(lifetime_start))
+    return max(0, allocated - used)
+
+
+def begin_reseller_cycle(service, allocation, *, used_baseline=0):
+    service.reseller_reserved_bytes = allocation
+    service.reseller_reserved_used_baseline = used_baseline
+    service.reseller_cycle_lifetime_baseline = max(int(service.used_bytes or 0), int(getattr(service,'reseller_lifetime_used_bytes',0) or 0))
+    service.reseller_cycle_settled = False
+
 
 async def drop_inactive_reservation(session: AsyncSession, service: ClientService, reseller: ResellerAccount | None = None) -> int:
     """Remove an inactive service from Reserved without refunding Total.
@@ -141,7 +201,7 @@ async def drop_inactive_reservation(session: AsyncSession, service: ClientServic
     return allocated
 
 
-async def release_reserved_volume(session: AsyncSession, service: ClientService, reseller: ResellerAccount | None = None) -> int:
+async def release_reserved_volume(session: AsyncSession, service: ClientService, reseller: ResellerAccount | None = None, *, refresh=True, allow_tombstone=False) -> int:
     """Settle a reseller-created service and return only its unused volume.
 
     Example: a reseller creates a 10GB user, so 10GB is removed from the
@@ -149,7 +209,12 @@ async def release_reserved_volume(session: AsyncSession, service: ClientService,
     returns to the reseller.  If the full 10GB was consumed, nothing returns.
     Historical traffic remains in reseller.used_bytes for display/reporting.
     """
-    if not service.reseller_id:
+    if not service.reseller_id or (_is_deleted_service(service) and not allow_tombstone):
+        return 0
+    await lock_reseller_accounting(session, service.reseller_id)
+    if isinstance(session, AsyncSession):
+        await session.refresh(service, attribute_names=['reseller_cycle_settled'], with_for_update=True)
+    if service.reseller_cycle_settled:
         return 0
     if reseller is None:
         reseller = await session.get(ResellerAccount, service.reseller_id)
@@ -158,28 +223,31 @@ async def release_reserved_volume(session: AsyncSession, service: ClientService,
 
     # Best effort: refresh the panel counter before settling, so a manual delete
     # returns the correct unused amount. Failures must not block local cleanup.
-    try:
-        await sync_reseller_service_panel_snapshot(session, service)
-    except Exception:
-        pass
+    if refresh:
+        try:
+            await sync_reseller_service_panel_snapshot(session, service)
+        except Exception:
+            pass
 
     from app.services.reseller_billing import is_payg, settle
     if is_payg(reseller):
         reseller = await session.get(ResellerAccount, reseller.id, with_for_update=True, populate_existing=True)
         await settle(session, reseller)
         service.reseller_reserved_bytes = 0
+        service.reseller_cycle_settled = True
         return 0
 
-    allocated = int(service.reseller_reserved_bytes or service.total_bytes or 0)
+    allocated = allocated_reseller_volume(service)
     if allocated <= 0:
+        service.reseller_cycle_settled = True
         await reconcile_reseller_accounting(session, reseller)
         return 0
-    used = max(int(service.used_bytes or 0) - int(getattr(service, 'reseller_reserved_used_baseline', 0) or 0), 0)
-    unused = max(allocated - used, 0)
+    unused = unused_reseller_volume(service)
 
     reseller.total_bytes = max(int(reseller.total_bytes or 0), 0) + unused
     reseller.reserved_bytes = max(int(reseller.reserved_bytes or 0) - allocated, 0)
     service.reseller_reserved_bytes = 0
+    service.reseller_cycle_settled = True
     await reconcile_reseller_accounting(session, reseller)
     return unused
 
@@ -240,7 +308,7 @@ async def _candidate_servers_for_reseller_service(session: AsyncSession, service
     return candidates
 
 
-async def sync_reseller_service_panel_snapshot(session: AsyncSession, service: ClientService) -> bool | None:
+async def sync_reseller_service_panel_snapshot(session: AsyncSession, service: ClientService, *, strict_server=False) -> bool | None:
     """Find a reseller-created user on the panel by its saved username and repair DB fields.
 
     This is intentionally conservative: it never deletes or hides a DB record.
@@ -260,6 +328,7 @@ async def sync_reseller_service_panel_snapshot(session: AsyncSession, service: C
     from app.services.mikrotik_service import MikroTikService
 
     for server in await _candidate_servers_for_reseller_service(session, service):
+        if strict_server and server.id != service.server_id: continue
         try:
             if server.server_type == 'xui':
                 found = await XuiService().find_client_by_identifiers(server, *identifiers)
@@ -267,6 +336,9 @@ async def sync_reseller_service_panel_snapshot(session: AsyncSession, service: C
                     continue
                 client = found.get('client') or {}
                 traffic = found.get('traffic') or {}
+                raw_used, total = xui_counters(found)
+                if raw_used is None or total is None:
+                    continue
                 panel_email = str(client.get('email') or service.xui_email or service.client_username or '').strip()
                 if panel_email:
                     service.xui_email = panel_email
@@ -282,16 +354,23 @@ async def sync_reseller_service_panel_snapshot(session: AsyncSession, service: C
                 uuid_val = client.get('uuid') or client.get('id') or client.get('password') or client.get('auth')
                 if uuid_val and not str(uuid_val).isdigit():
                     service.xui_uuid = str(uuid_val)
-                raw_used = int((traffic.get('up', 0) or 0) + (traffic.get('down', 0) or 0))
-                await apply_reseller_usage_delta(session, service, raw_used)
-                total = traffic.get('total') or client.get('totalGB') or client.get('total')
-                if total:
-                    try:
-                        service.total_bytes = int(total)
-                    except Exception:
-                        pass
+                await apply_reseller_usage_delta(session, service, logical_reseller_usage(service, raw_used), confirmed_reset=False)
+                total = logical_quota(total, service.traffic_baseline_bytes)
+                if total is not None:
+                    service.total_bytes = total
                 if 'enable' in client:
                     service.is_active = bool(client.get('enable'))
+                await session.flush()
+                return True
+            if server.server_type in {'pasarguard','nx','rebecca'} and server.id == service.server_id:
+                from app.services.pasarguard_service import PasarGuardService
+                found = await PasarGuardService().get_user(server, service.xui_email or service.client_username)
+                if not found: continue
+                raw_used, total = account_counters(found)
+                if raw_used is None or total is None: continue
+                await apply_reseller_usage_delta(session, service, logical_reseller_usage(service, raw_used), confirmed_reset=False)
+                total = logical_quota(total,service.traffic_baseline_bytes)
+                if total is not None: service.total_bytes = total
                 await session.flush()
                 return True
             if server.server_type == 'mikrotik':
@@ -305,7 +384,7 @@ async def sync_reseller_service_panel_snapshot(session: AsyncSession, service: C
                         service.client_username = service.xui_email
                     baseline = int(getattr(service, 'traffic_baseline_bytes', 0) or 0)
                     effective_used = MikroTikService.logical_used_bytes(found, baseline, service.used_bytes or 0)
-                    await apply_reseller_usage_delta(session, service, effective_used)
+                    await apply_reseller_usage_delta(session, service, effective_used, confirmed_reset=False)
                     if found.get('volume_bytes') is not None:
                         service.total_bytes = MikroTikService.logical_total_bytes(found, baseline, service.total_bytes or 0)
                     service.is_active = not bool(found.get('disabled') or found.get('expired'))
@@ -524,9 +603,9 @@ async def reserve_volume_for_service(session: AsyncSession, reseller: ResellerAc
     reseller.reserved_bytes = int(reseller.reserved_bytes or 0) + int(bytes_amount or 0)
     await session.flush()
 
-async def refund_unused_volume(session: AsyncSession, service: ClientService, reseller: ResellerAccount | None = None) -> int:
+async def refund_unused_volume(session: AsyncSession, service: ClientService, reseller: ResellerAccount | None = None, *, refresh=True) -> int:
     # Backward-compatible name used by existing handlers.
-    return await release_reserved_volume(session, service, reseller)
+    return await release_reserved_volume(session, service, reseller, refresh=refresh)
 
 async def reseller_stats(session: AsyncSession, reseller: ResellerAccount) -> dict:
     stats = await reconcile_reseller_accounting(session, reseller)

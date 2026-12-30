@@ -18,10 +18,10 @@ def test_database_updates_outlive_network_deadline_without_cancellation(client,m
  monkeypatch.setattr(snap.PasarGuardService,'get_user',AsyncMock(return_value=REMOTE))
  original=snap.apply_reseller_usage_delta
  cancelled=[]
- async def slow_database(session,svc,used):
+ async def slow_database(session,svc,used,**kwargs):
   try:await asyncio.sleep(.04)
   except asyncio.CancelledError:cancelled.append(True);raise
-  return await original(session,svc,used)
+  return await original(session,svc,used,**kwargs)
  monkeypatch.setattr(snap,'apply_reseller_usage_delta',slow_database)
  async def run():
   async with sessions() as s:
@@ -89,7 +89,7 @@ def test_slow_reseller_reservation_reconciliation_is_not_cancelled(client,monkey
   async with sessions() as s:
    (await s.get(Server,1)).server_type='pasarguard'
    s.add(ResellerAccount(id=1,user_id=1,server_id=1,total_bytes=100,reserved_bytes=10))
-   svc=await s.get(ClientService,1);svc.reseller_id=1;svc.reseller_reserved_bytes=10
+   svc=await s.get(ClientService,1);svc.reseller_id=1;svc.reseller_reserved_bytes=10;svc.used_bytes=0
    await s.commit()
    assert await snap.verified_panel_snapshot(s,svc) is True
    await s.commit()

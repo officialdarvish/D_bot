@@ -408,6 +408,8 @@ async def startup():
             'ALTER TABLE client_services ADD COLUMN IF NOT EXISTS reseller_id INTEGER NULL',
             'ALTER TABLE client_services ADD COLUMN IF NOT EXISTS reseller_reserved_bytes BIGINT DEFAULT 0',
             'ALTER TABLE client_services ADD COLUMN IF NOT EXISTS reseller_lifetime_used_bytes BIGINT DEFAULT 0',
+            'ALTER TABLE client_services ADD COLUMN IF NOT EXISTS reseller_cycle_lifetime_baseline BIGINT',
+            'ALTER TABLE client_services ADD COLUMN IF NOT EXISTS reseller_cycle_settled BOOLEAN NOT NULL DEFAULT FALSE',
             'UPDATE client_services SET reseller_lifetime_used_bytes = COALESCE(NULLIF(reseller_lifetime_used_bytes, 0), used_bytes, 0) WHERE reseller_id IS NOT NULL',
             'ALTER TABLE client_services ADD COLUMN IF NOT EXISTS traffic_baseline_bytes BIGINT DEFAULT 0',
             'ALTER TABLE client_services ADD COLUMN IF NOT EXISTS purchase_category_id INTEGER NULL',

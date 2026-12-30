@@ -715,28 +715,40 @@ async def reseller_adjust_volume_telegram(message: Message, state: FSMContext):
 @router.message(AdjustResellerVolume.amount)
 async def reseller_adjust_volume_save(message: Message, state: FSMContext):
     if not admin(message.from_user.id): return
+    from decimal import Decimal
+    from app.services.reseller_service import lock_reseller_accounting
     try:
-        amount=float((message.text or '').replace(',', '.').strip())
+        amount=Decimal((message.text or '').replace(',', '.').strip())
+        delta=gb_to_bytes(amount)
     except Exception:
-        await ui_message(message, 'فقط عدد وارد کنید. مثال: 50 یا -20'); return
+        await ui_message(message, 'فقط عدد معتبر وارد کنید. مثال: 50 یا -20'); return
     data=await state.get_data(); telegram_id=int(data.get('telegram_id') or 0)
-    delta=gb_to_bytes(amount)
     async with SessionLocal() as session:
-        u=(await session.execute(select(User).where(User.telegram_id==telegram_id))).scalar_one_or_none()
+        u=(await session.execute(select(User).where(User.telegram_id==telegram_id).with_for_update())).scalar_one_or_none()
         if not u:
             await ui_message(message, '❌ کاربر با این آیدی عددی پیدا نشد.', reply_markup=admin_reseller_menu()); await state.clear(); return
         r=(await session.execute(select(ResellerAccount).where(ResellerAccount.user_id==u.id))).scalar_one_or_none()
         if not r:
             r=ResellerAccount(user_id=u.id, server_id=None, total_bytes=0, used_bytes=0, reserved_bytes=0, is_active=True)
             session.add(r); await session.flush()
-        new_total=(r.total_bytes or 0)+delta
-        await reconcile_reseller_accounting(session, r)
-        min_total=(r.reserved_bytes or 0)
-        if new_total < min_total:
-            await ui_message(message, f'❌ حجم کل نمی‌تواند کمتر از حجم رزروشده باشد.\nحجم رزروشده فعلی: {bytes_to_gb(min_total)} گیگ', reply_markup=admin_reseller_menu()); await state.clear(); return
-        r.total_bytes=new_total; r.is_active=True
+        await lock_reseller_accounting(session,r.id)
+        event_key=f'quota_adjustment:tg:{message.chat.id}:{message.message_id}:{r.id}'
+        prior=await session.scalar(select(ResellerServiceActivity.id).where(ResellerServiceActivity.event_key==event_key))
+        old_total=int(r.total_bytes or 0)
+        new_total=old_total if prior else old_total+delta
+        # The available pool is already net of allocations. Never subtract
+        # Reserved again, and never permit a negative available pool.
+        if not 0<=new_total<=2**63-1:
+            await ui_message(message, f'❌ تغییر نامعتبر؛ مانده قابل فروش: {bytes_to_gb(old_total)} گیگ', reply_markup=admin_reseller_menu()); await state.clear(); return
+        if not prior:
+            r.total_bytes=new_total
+            session.add(ResellerServiceActivity(reseller_id=r.id,server_id=r.server_id,action='quota_adjustment',
+                event_key=event_key,username=u.username or u.full_name or str(telegram_id),volume_bytes=abs(delta),
+                previous_volume_bytes=old_total,meta={'source':'admin_bot','status':'success','added_bytes':max(delta,0),
+                'deducted_bytes':max(-delta,0),'quota_before_bytes':old_total,'quota_after_bytes':new_total,
+                'quota_remaining_after_bytes':new_total,'quota_delta_bytes':delta,'quota_snapshot_version':2}))
+        await reconcile_reseller_accounting(session,r)
         await session.commit()
-        await reconcile_reseller_accounting(session, r)
         total=bytes_to_gb(r.total_bytes); remaining=bytes_to_gb(remaining_bytes(r))
     await state.clear()
     await ui_message(message, f'✅ حجم نماینده بروزرسانی شد.\n\nآیدی عددی: {telegram_id}\nتغییر: {amount:g} گیگ\nحجم کل: {total} گیگ\nحجم باقی‌مانده: {remaining} گیگ', reply_markup=admin_reseller_menu())

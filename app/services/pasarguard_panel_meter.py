@@ -52,9 +52,11 @@ class PanelMeterAPI:
                 owner = row.get('admin') if isinstance(row, dict) else None
                 if not isinstance(owner, dict) or int(owner.get('id') or 0) != admin_id:
                     raise RuntimeError('PasarGuard user listing returned a user outside the reseller ownership scope')
-                if int(row.get('id') or 0) <= 0 or row.get('used_traffic') is None:
-                    raise RuntimeError('PasarGuard user usage data is incomplete')
-                rows.append(row)
+                from app.services.usage_counters import counter
+                used = counter(row.get('used_traffic'))
+                if int(row.get('id') or 0) <= 0 or used is None:
+                    raise RuntimeError('PasarGuard user usage data is incomplete or invalid')
+                rows.append({**row,'used_traffic':used})
             offset += len(page)
             if offset >= data['total']:
                 return rows
@@ -127,11 +129,12 @@ class PanelMeterAPI:
             increment = 0
             for row in users:
                 key = str(row['id'])
-                current = max(0, int(row['used_traffic']))
+                from app.services.usage_counters import counter
+                current = counter(row['used_traffic'])
                 previous = int(offsets.get(key, 0))
-                # Usage counters may reset after plan renewal; bill the fresh
-                # counter starting at zero, not only after it overtakes old value.
-                increment += current - previous if current >= previous else current
+                if current is None or current < previous:
+                    raise RuntimeError('Unconfirmed panel usage decrease; accounting unchanged')
+                increment += current - previous
                 offsets[key] = current
             if not locked.suspended:
                 locked.last_error = None

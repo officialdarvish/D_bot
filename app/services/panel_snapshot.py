@@ -12,6 +12,7 @@ from app.services.reseller_service import apply_reseller_usage_delta, drop_inact
 from app.services.service_grace import local_terminal_reason, mark_service_active, mark_service_disabled
 
 from app.services.panel_read_diagnostics import describe_read_failure
+from app.services.usage_counters import xui_counters, account_counters, effective_used, logical_quota
 
 logger = logging.getLogger(__name__)
 
@@ -147,15 +148,11 @@ async def refresh_panel_snapshot(session, svc, *, server=None):
         if kind == 'xui':
             remote = found.get('client') or {}
             traffic = found.get('traffic') or {}
-            used = int(traffic.get('up') or 0) + int(traffic.get('down') or 0)
-            total = traffic.get('total')
-            if total is None:
-                total = remote.get('totalGB', remote.get('total', svc.total_bytes))
+            used, total = xui_counters(found)
             enabled = str(remote.get('enable', svc.is_active)).lower() not in ('false', '0', 'disabled')
         elif kind in {'pasarguard','nx', 'rebecca'}:
             remote = found
-            used = int(remote.get('used_traffic', remote.get('used_bytes', 0)) or 0)
-            total = remote.get('data_limit', remote.get('total_bytes', svc.total_bytes))
+            used, total = account_counters(remote)
             enabled = str(remote.get('status') or '').lower() == 'active'
         else:
             remote = found
@@ -163,7 +160,19 @@ async def refresh_panel_snapshot(session, svc, *, server=None):
             used = MikroTikService.logical_used_bytes(remote, baseline, svc.used_bytes or 0)
             total = MikroTikService.logical_total_bytes(remote, baseline, svc.total_bytes or 0)
             enabled = MikroTikService().user_is_active(remote, svc.is_active)
-        total = max(int(total or 0), 0)
+        usage_known, total_known = used is not None, total is not None
+        if getattr(svc,'reseller_id',None) and not (usage_known and total_known):
+            return None
+        # Public-service status can be updated with partial counters, but the
+        # last known usage/quota must never be replaced with invented zeroes.
+        if not usage_known: used = int(svc.used_bytes or 0)
+        if not total_known: total = int(svc.total_bytes or 0)
+        if kind != 'mikrotik' and getattr(svc,'reseller_id',None):
+            used, baseline = effective_used(used, int(svc.traffic_baseline_bytes or 0))
+            total = logical_quota(total, baseline)
+            if total is None: return None
+            if used < int(svc.used_bytes or 0): return None
+        if getattr(svc,'reseller_id',None) and used < int(svc.used_bytes or 0): return None
         if not apply_panel_expiry(svc, remote, kind):
             return None
     except (ValueError, TypeError, OverflowError, OSError) as exc:
@@ -175,9 +184,13 @@ async def refresh_panel_snapshot(session, svc, *, server=None):
     if used < int(svc.used_bytes or 0) or total > int(svc.total_bytes or 0):
         for attr in ('notify_1gb_sent', 'notify_500mb_sent', 'notify_100mb_sent'):
             setattr(svc, attr, False)
-    if kind != 'xui' or found.get('usage_known', True):
-        await apply_reseller_usage_delta(session, svc, used)
-    if kind != 'xui' or found.get('total_known', True):
+    if usage_known:
+        if getattr(svc,'reseller_id',None):
+            await apply_reseller_usage_delta(session, svc, used, confirmed_reset=False)
+            if kind != 'mikrotik': svc.traffic_baseline_bytes = baseline
+        else:
+            await apply_reseller_usage_delta(session, svc, used)
+    if total_known:
         svc.total_bytes = total
     reset_volume_alerts(svc)
     if kind in {'pasarguard','nx', 'rebecca'}:

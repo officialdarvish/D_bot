@@ -11,7 +11,7 @@ from app.database.models import (
     Order,
     Server,
     ServiceDeletionTask,
-    ServiceConversion,
+    ServiceConversion, ResellerAccount, ResellerServiceActivity,
     TestAccountUsage,
     User,
 )
@@ -24,6 +24,7 @@ from app.services.reseller_service import (
     drop_inactive_reservation,
     reconcile_reseller_accounting,
     release_reserved_volume,
+    sync_reseller_service_panel_snapshot, lock_reseller_accounting,
 )
 from app.services.service_deletion_audit import (
     build_service_deletion_snapshot,
@@ -179,7 +180,11 @@ async def enqueue_service_deletion(
         # Reseller activity/accounting screens rely on the historical row, so
         # keep a non-visible tombstone while releasing any reserved inventory.
         if not reseller_volume_released:
-            await release_reserved_volume(session, svc)
+            ids = dict(task.identifiers or {})
+            snapshot = dict(ids.get('deletion_snapshot') or {})
+            snapshot['reseller_refund_state'] = 'pending'
+            ids['deletion_snapshot'] = snapshot
+            task.identifiers = ids
         svc.is_active = False
         svc.disabled_reason = 'purge_queued'
         svc.disabled_at = svc.disabled_at or now
@@ -445,8 +450,50 @@ async def process_service_deletion_queue(bot=None, *, limit: int = TASK_BATCH_SI
 
             task.attempt_count = int(task.attempt_count or 0) + 1
             task.last_attempt_at = now
+            ids = dict(task.identifiers or {})
+            snapshot = dict(ids.get('deletion_snapshot') or {})
+            pending_refund = snapshot.get('reseller_refund_state') == 'pending'
+            svc = await session.get(ClientService, task.source_service_id) if pending_refund else None
+            verified_usage = False
+            if svc and svc.reseller_id:
+                await lock_reseller_accounting(session, svc.reseller_id)
+                try:
+                    verified_usage = (await sync_reseller_service_panel_snapshot(session, svc, strict_server=True)) is True
+                except Exception:
+                    verified_usage = False
+                svc.is_active = False
             success, error = await _delete_task_from_panel(session, task)
             if success:
+                if pending_refund:
+                    refund = 0
+                    state = 'review'
+                    before = 0
+                    if verified_usage and svc and svc.reseller_id:
+                        account = await session.get(ResellerAccount,svc.reseller_id)
+                        before = int(account.total_bytes or 0) if account else 0
+                        refund = await release_reserved_volume(session, svc, refresh=False, allow_tombstone=True)
+                        state = 'settled'
+                    snapshot.update(reseller_refund_state=state, reseller_refunded_bytes=refund)
+                    ids['deletion_snapshot'] = snapshot
+                    task.identifiers = ids
+                    task.admin_notified_at = None
+                    activity = await session.scalar(select(ResellerServiceActivity).where(ResellerServiceActivity.event_key == f'delete:{task.source_service_id}'))
+                    if activity:
+                        account = await session.get(ResellerAccount, activity.reseller_id)
+                        after = int(account.total_bytes or 0) if account else 0
+                        activity.meta = {**(activity.meta or {}), 'panel_cleanup_pending':False,
+                            'refund_state':state, 'settlement_released_bytes':refund}
+                    if state == 'settled' and svc and svc.reseller_id:
+                        account = await session.get(ResellerAccount,svc.reseller_id)
+                        after = int(account.total_bytes or 0) if account else 0
+                        key = f'delete_settlement:{task.source_service_id}'
+                        if not await session.scalar(select(ResellerServiceActivity.id).where(ResellerServiceActivity.event_key==key)):
+                            session.add(ResellerServiceActivity(reseller_id=svc.reseller_id,service_id=svc.id,
+                                server_id=task.server_id,username=task.username,action='delete_settlement',event_key=key,
+                                volume_bytes=refund,meta={'source':'deletion_worker','status':'success','refund_state':state,
+                                'released_bytes':refund,'quota_before_bytes':before,'quota_after_bytes':after,
+                                'quota_remaining_after_bytes':after,'quota_delta_bytes':refund,'quota_snapshot_version':2}))
+
                 task.status = 'completed'
                 task.completed_at = now
                 task.last_error = None
@@ -700,19 +747,20 @@ async def _apply_xui_snapshot(session, svc: ClientService, found: dict, now: dat
     if inbound_ids:
         svc.inbound_ids = inbound_ids
 
-    try:
-        used = int((traffic.get('up', 0) or 0) + (traffic.get('down', 0) or 0))
-    except Exception:
-        used = int(svc.used_bytes or 0)
-    if found.get('usage_known', True):
+    from app.services.usage_counters import xui_counters, effective_used, logical_quota
+    used,total_raw = xui_counters(found)
+    if used is not None:
         if getattr(svc, 'reseller_id', None):
-            await apply_reseller_usage_delta(session, svc, used)
+            used,offset=effective_used(used,int(svc.traffic_baseline_bytes or 0))
+            if used >= int(svc.used_bytes or 0):
+                await apply_reseller_usage_delta(session, svc, used, confirmed_reset=False)
+                svc.traffic_baseline_bytes=offset
+                total_raw=logical_quota(total_raw, offset)
+            else:
+                total_raw=None
         else:
-            svc.used_bytes = max(used, 0)
+            svc.used_bytes = used
 
-    total_raw = traffic.get('total')
-    if total_raw is None:
-        total_raw = client.get('totalGB', client.get('total'))
     if total_raw is not None and found.get('total_known', True):
         try:
             svc.total_bytes = max(int(total_raw or 0), 0)
@@ -873,13 +921,22 @@ async def reconcile_expired_service_list(*, scan_limit: int | None = None) -> di
                             stats['still_inactive'] += 1
                             stats['updated'] += int(previous != 'missing_on_panel')
                             continue
-                        used = int(found.get('used_traffic') or found.get('used_bytes') or 0)
+                        from app.services.usage_counters import account_counters, effective_used, logical_quota
+                        used,total=account_counters(found)
+                        if used is None or total is None:
+                            stats['errors']+=1
+                            continue
                         if getattr(svc, 'reseller_id', None):
                             reseller_ids.add(int(svc.reseller_id))
-                            await apply_reseller_usage_delta(session, svc, used)
+                            used,offset=effective_used(used,int(svc.traffic_baseline_bytes or 0))
+                            total=logical_quota(total,offset)
+                            if total is None:continue
+                            if used < int(svc.used_bytes or 0):continue
+                            await apply_reseller_usage_delta(session, svc, used, confirmed_reset=False)
+                            svc.traffic_baseline_bytes=offset
                         else:
                             svc.used_bytes = used
-                        svc.total_bytes = int(found.get('data_limit', found.get('total_bytes', svc.total_bytes)) or 0)
+                        svc.total_bytes = total
                         svc.sub_link = found.get('subscription_url') or svc.sub_link
                         apply_panel_expiry(svc, found, 'pasarguard')
                         if str(found.get('status') or '').lower() == 'active':
@@ -910,7 +967,8 @@ async def reconcile_expired_service_list(*, scan_limit: int | None = None) -> di
                         used = MikroTikService.logical_used_bytes(found, baseline, svc.used_bytes or 0)
                         if getattr(svc, 'reseller_id', None):
                             reseller_ids.add(int(svc.reseller_id))
-                            await apply_reseller_usage_delta(session, svc, used)
+                            if used < int(svc.used_bytes or 0):continue
+                            await apply_reseller_usage_delta(session, svc, used, confirmed_reset=False)
                         else:
                             svc.used_bytes = used
                         svc.total_bytes = MikroTikService.logical_total_bytes(found, baseline, svc.total_bytes or 0)

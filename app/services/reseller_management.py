@@ -43,22 +43,28 @@ async def own_rows(session,kind,obj):
         for svc in services:
             if str(svc.client_username).startswith('deleted_'):continue
             server=await session.get(Server,svc.server_id) if svc.server_id else None
-            if not server or server.server_type not in {'xui','pasarguard','rebecca'}:raise ValueError('تبدیل برای این نوع پنل پشتیبانی نمی‌شود.')
+            if not server or server.server_type not in {'xui','pasarguard','nx','rebecca'}:raise ValueError('تبدیل برای این نوع پنل پشتیبانی نمی‌شود.')
             from app.services.pasarguard_service import PasarGuardService
             if server.server_type=='xui':
                 from app.services.xui_service import XuiService
                 found=await XuiService().find_client_by_identifiers(server,svc.xui_email,svc.client_username,svc.xui_uuid)
                 if not found:raise ValueError(f'کانفیگ {svc.client_username} روی پنل پیدا نشد؛ ابتدا همگام‌سازی کنید.')
                 remote=found.get('client') or {};traffic=found.get('traffic') or {}
-                used=int(traffic.get('up',0) or 0)+int(traffic.get('down',0) or 0)
+                from app.services.usage_counters import xui_counters
+                used,_=xui_counters(found)
+                if used is None: raise ValueError('مصرف معتبر کانفیگ از پنل دریافت نشد.')
                 username=str(remote.get('email') or svc.xui_email or svc.client_username)
             else:
                 remote=await PasarGuardService().get_user(server,svc.xui_email or svc.client_username)
                 if not remote:raise ValueError('کانفیگ روی پنل پیدا نشد.')
-                used=int(remote.get('used_traffic',0));username=svc.xui_email or svc.client_username
-            from app.services.reseller_service import apply_reseller_usage_delta
-            await apply_reseller_usage_delta(session,svc,used)
-            rows.append(dict(key=f'service:{svc.id}',service_id=svc.id,server_id=server.id,username=username,used=used))
+                from app.services.usage_counters import account_counters
+                used,_=account_counters(remote)
+                if used is None: raise ValueError('مصرف معتبر کانفیگ از پنل دریافت نشد.')
+                username=svc.xui_email or svc.client_username
+            from app.services.reseller_service import apply_reseller_usage_delta, logical_reseller_usage
+            logical=logical_reseller_usage(svc,used)
+            await apply_reseller_usage_delta(session,svc,logical,confirmed_reset=False)
+            rows.append(dict(key=f'service:{svc.id}',service_id=svc.id,server_id=server.id,username=username,used=used,logical_used=logical))
         return rows
     from app.services.pasarguard_panel_meter import PanelMeterAPI
     panels=(await session.execute(select(PasarGuardPanelOrder).where(PasarGuardPanelOrder.user_id==obj.user_id,PasarGuardPanelOrder.status.in_(['approved','delivery_pending'])))).scalars().all()
@@ -95,7 +101,7 @@ async def freeze_remote(session,row,quota=GB,*,enabled=False,expire_at=None):
     if server.server_type=='xui':
         from app.services.xui_service import XuiService
         await XuiService().set_client_quota(server,row['username'],quota,enabled,expire_at=expire_at)
-    elif server.server_type in {'pasarguard', 'rebecca'}:
+    elif server.server_type in {'pasarguard', 'nx', 'rebecca'}:
         from app.services.pasarguard_service import PasarGuardService
         # Every panel row was resolved from an ownership-verified list. Recheck
         # ownership before replaying a durable remote operation.
@@ -226,7 +232,9 @@ async def run_switch(oid):
                     obj.total_bytes=int(obj.total_bytes or 0)+converted-reserved;obj.billing_mode='volume'
                     for row in data['rows']:
                         svc=await s.get(ClientService,row['service_id'])
-                        svc.total_bytes=GB;svc.is_active=False;svc.disabled_reason='mode_switch_manual';svc.reseller_reserved_bytes=GB;svc.reseller_reserved_used_baseline=int(svc.used_bytes or 0)
+                        svc.total_bytes=GB;svc.is_active=False;svc.disabled_reason='mode_switch_manual'
+                        from app.services.reseller_service import begin_reseller_cycle
+                        begin_reseller_cycle(svc,GB,used_baseline=int(svc.used_bytes or 0))
                         m=await s.scalar(select(ResellerUsageMeter).where(ResellerUsageMeter.service_id==svc.id))
                         if m:m.suspended=False;m.suspension_pending=False
                 else:
@@ -246,7 +254,7 @@ async def run_switch(oid):
                     panels=(await s.execute(select(PasarGuardPanelOrder).where(PasarGuardPanelOrder.user_id==user.id,PasarGuardPanelOrder.status.in_(['approved','delivery_pending'])))).scalars().all()
                     p['payg_baselines']=[str(panel.id) for panel in panels]
                     allocations=p.get('allocations',{});limits=p.get('quota_limits',{})
-                    returned=sum(max(0,min(int(allocations.get(row['key'],0)),int(limits.get(row['key'],0))-row['used'])) for row in data['rows'])
+                    returned=sum(panel_unused_allocation(p,row['key'],row['used']) for row in data['rows'])
                     p['available_bytes']=int(p.get('available_bytes',0))+returned
                     p['allocations']={};p['quota_limits']={}
                     await panel_account_limits(s,user.id,data['rows'],payg=True)
@@ -291,6 +299,19 @@ async def poll_volume_panel(order_id):
         p['available_bytes']=available;p['allocations']=allocations;p['quota_limits']=limits;await save_profile(s,pk,p);await s.commit()
         return dict(mode='volume',available_bytes=available)
 
+def panel_unused_allocation(profile, key, used):
+    from app.services.usage_counters import counter
+    used = counter(used)
+    if used is None:
+        raise ValueError('مصرف معتبر کانفیگ برای تسویه موجود نیست.')
+    allocated = max(0,int(profile.get('allocations',{}).get(key,0)))
+    # These users were paused when switching from PAYG; the reserved 1 GB
+    # belongs to the new Volume cycle and cannot be consumed while paused.
+    if key in profile.get('manual_pauses',[]): return allocated
+    limit = int(profile.get('quota_limits',{}).get(key,0))
+    return max(0,min(allocated,limit-used))
+
+
 async def settle_panel_snapshot(session,user,rows,p):
     """Close verified traffic/time at old tariffs before converting their wallet."""
     from app.services.pasarguard_panel_meter import price_for_usage
@@ -302,8 +323,10 @@ async def settle_panel_snapshot(session,user,rows,p):
         offsets=dict(m.usage_offsets or {});delta=0
         for row in rows:
             if row.get('order_id')!=panel.id:continue
-            current=row['used'];previous=int(offsets.get(str(row['remote_id']),0))
-            delta+=current-previous if current>=previous else current;offsets[str(row['remote_id'])]=current
+            from app.services.usage_counters import counter
+            current=counter(row['used']);previous=int(offsets.get(str(row['remote_id']),0))
+            if current is None or current < previous:raise ValueError('مصرف پنل کاهش تأییدنشده دارد؛ تسویه متوقف شد.')
+            delta+=current-previous;offsets[str(row['remote_id'])]=current
         m.usage_offsets=offsets;m.traffic_bytes+=delta
         if not m.suspended:m.billable_seconds+=max(0,int((now-m.last_meter_at).total_seconds()))
         m.last_meter_at=max(now,m.last_meter_at)

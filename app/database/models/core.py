@@ -134,6 +134,8 @@ class ClientService(Base):
     reseller_reserved_bytes: Mapped[int] = mapped_column(BigInteger, default=0)
     reseller_reserved_used_baseline: Mapped[int] = mapped_column(BigInteger, default=0, server_default='0')
     reseller_lifetime_used_bytes: Mapped[int] = mapped_column(BigInteger, default=0)
+    reseller_cycle_lifetime_baseline: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    reseller_cycle_settled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     plan_id: Mapped[int | None] = mapped_column(ForeignKey('plans.id'), nullable=True)
     purchase_category_id: Mapped[int | None] = mapped_column(ForeignKey('server_categories.id', ondelete='SET NULL'), nullable=True)
     client_username: Mapped[str] = mapped_column(String(150), index=True)

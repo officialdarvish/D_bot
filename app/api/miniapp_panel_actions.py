@@ -105,9 +105,12 @@ async def execute(pid,oid,body,user):
         # Keep the final observed traffic across deletes and same-key retries.
         # Do not reset the usage counter during renewal or quota extension.
         if body.action=='delete' and not volume_mode and remote is not None:
-            used=int(remote.get('used_traffic') or remote.get('used_bytes') or 0)
+            from app.services.usage_counters import account_counters
+            used,_=account_counters(remote)
             offsets=dict(meter.usage_offsets or {});before=int(offsets.get(str(rid),0))
-            meter.traffic_bytes=int(meter.traffic_bytes or 0)+(used-before if used>=before else used)
+            if used is None or used<before:
+                raise HTTPException(409,'مصرف نهایی پنل تأیید نشد؛ برای جلوگیری از تسویه اشتباه، مدیر بررسی کند.')
+            meter.traffic_bytes=int(meter.traffic_bytes or 0)+used-before
             offsets[str(rid)]=used;meter.usage_offsets=offsets
         op.updated_at=datetime.utcnow();await s.commit();action_id=op.id
         try:
@@ -120,7 +123,8 @@ async def execute(pid,oid,body,user):
                     # the allocation until this exact operation is resumed.
                     saved=int(finance.get('allocations',{}).get(allocation,0))
                     used=max(target['used'],int((remote or {}).get('used_traffic') or 0))
-                    refund=max(0,min(saved,int(finance.get('quota_limits',{}).get(allocation,target['total']))-used))
+                    from app.services.reseller_management import panel_unused_allocation
+                    refund=panel_unused_allocation(finance,allocation,used)
                     finance['available_bytes']=int(finance.get('available_bytes',0))+refund
                     finance.setdefault('allocations',{}).pop(allocation,None);finance.setdefault('quota_limits',{}).pop(allocation,None)
                     finance['deleted_allocations']=list(set(finance.get('deleted_allocations',[]))|{allocation})
