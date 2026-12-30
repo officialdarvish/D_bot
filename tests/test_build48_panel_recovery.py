@@ -199,3 +199,35 @@ def test_manual_admin_flow_two_step_and_nonadmin_denied(pending_conversion, monk
 def test_conversion_node_report_prioritizes_node_error_and_surfaces_request_id():
     report=Report.make('Plan conversion failed conversion_id=6 stage=create_target SanaeiNodeApplyUnconfirmed\nSanaei node diagnostic | unconfirmed_nodes=13')
     assert report.code==5002 and report.ids['conversion']=='6' and 'درخواست تبدیل #6' in report.caption()
+
+
+from test_native_conversion_and_rotation import conversion
+
+
+def test_failed_conversion_admin_notice_has_direct_repair_button(conversion,monkeypatch):
+    import uuid
+    from test_miniapp import signed
+    from app.api import miniapp_actions as actions
+    from app.core.config import settings
+    from app.xui.client import SanaeiNodeApplyUnconfirmed
+    c,sessions,flow,presenter,bot=conversion
+    monkeypatch.setattr(settings,'OWNER_IDS','99')
+    flow.create_converted.side_effect=SanaeiNodeApplyUnconfirmed(operation='update',nodes=(13,))
+    base='/api/miniapp/services/1/conversion';key=str(uuid.uuid4());h={'X-Telegram-Init-Data':signed()}
+    assert c.post(base+'/preview',headers=h,json={'key':key,'target_plan_id':4}).status_code==200
+    result=c.post(base+'/confirm',headers=h,json={'key':key})
+    assert result.status_code==200
+    asyncio.run(actions.process_operations())
+    async def verify():
+        async with sessions() as s:
+            entry=await s.scalar(select(ServiceConversion))
+            assert entry.status=='needs_review'
+            return entry.id
+    ident=asyncio.run(verify())
+    calls=[call for call in bot.send_message.await_args_list if call.args and call.args[0]==99]
+    assert len(calls)==1
+    button=calls[0].kwargs['reply_markup'].inline_keyboard[0][0]
+    assert button.text=='🔧 اصلاح و بررسی تبدیل'
+    assert button.callback_data==f'admin:conversions:check:{ident}:0:0'
+    # The notification did not invoke a new mutation or deliver a second config.
+    flow.create_converted.assert_awaited_once();presenter.assert_not_awaited()

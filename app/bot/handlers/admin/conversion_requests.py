@@ -131,7 +131,7 @@ async def show_detail(callback, ident, archived, page, inspect=False):
     if item.status in (*OPEN, ARCHIVED) and node_review(item):
         text += '\n⚠️ نتیجه خواندن پنل اصلی، تایید اعمال روی نود نیست. ابتدا همه نودهای مربوط را دستی بررسی کنید.'
         if dst_server and dst_server.server_type == 'xui':
-            rows.insert(1, [button('✅ ثبت دستی مقصد موجود سنایی', f'{PREFIX}:complete_ask:{ident}:{view}:{page}')])
+            rows.insert(1, [button('✅ اصلاح و ثبت مقصد موجود سنایی', f'{PREFIX}:complete_ask:{ident}:{view}:{page}')])
     await edit_or_answer(callback, text, reply_markup=markup(rows), parse_mode='HTML')
 
 
