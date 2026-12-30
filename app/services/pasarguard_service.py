@@ -1270,11 +1270,11 @@ class PasarGuardService:
         try:
             data = await self._request(server, 'GET', f'/api/user/by-username/{username}')
         except RuntimeError as exc:
-            if '(404)' in str(exc):
+            if re.match(r'^PasarGuard API(?: GET .*?)? failed \(404\):', str(exc)):
                 return None
             raise
-        if not isinstance(data, dict):
-            return None
+        if not isinstance(data, dict) or not data or ('status' not in data and 'username' not in data):
+            raise RuntimeError('PasarGuard returned an invalid user snapshot.')
         data['used_bytes'] = int(data.get('used_traffic') or 0)
         data['total_bytes'] = int(data.get('data_limit') or 0)
         data['sub_link'] = data.get('subscription_url') or ''

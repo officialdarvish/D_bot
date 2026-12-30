@@ -14,7 +14,9 @@ from app.database.session import SessionLocal
 from app.database.models import ClientService, Server, ServerCategory, Plan, User, ServiceConversion
 from app.services.plan_conversion import load_rules, quote_conversion, format_volume, format_conversion_preview, GIB
 from app.services.conversion_provider import live_source, set_enabled, create_converted
+from app.xui.client import SanaeiNodeApplyUnconfirmed
 from app.services.conversion_recovery import ensure_available, claim_message, READY
+from app.services.incident_report import redact
 from app.services.service_deletion_audit import build_service_deletion_snapshot
 from app.jobs.service_cleanup import enqueue_service_deletion, record_completed_service_deletion
 from app.bot.keyboards.common import back_button, back_main_inline
@@ -297,7 +299,13 @@ async def convert_confirm(callback: CallbackQuery, state: FSMContext, *, native:
             logger.exception('Conversion completed but delivery failed for service %s', new_id)
             await callback.message.answer('کانفیگ جدید در «کانفیگ‌های من» ثبت شده است؛ ارسال کارت ناموفق بود. از آن بخش لینک را دریافت کنید.', reply_markup=kb([[back_button('menu:my_services')]]))
     except Exception as exc:
-        logger.exception('Plan conversion failed after reservation id=%s', conversion_id)
+        if isinstance(exc, SanaeiNodeApplyUnconfirmed):
+            # Keep the known node diagnostics (controlled fields only) in the
+            # same incident, not a second alert or original response payload.
+            logger.exception('Plan conversion failed after reservation conversion_id=%s stage=%s SanaeiNodeApplyUnconfirmed\n%s',
+                             conversion_id, stage, exc.diagnostic_log())
+        else:
+            logger.exception('Plan conversion failed after reservation conversion_id=%s', conversion_id)
         # Never automatically retry ambiguous writes; an API timeout can mean creation succeeded.
         async with SessionLocal() as session:
             record = await session.get(ServiceConversion, conversion_id) if conversion_id else None
@@ -305,19 +313,33 @@ async def convert_confirm(callback: CallbackQuery, state: FSMContext, *, native:
                 # Any panel mutation may have succeeded before a timeout/readback failure.
                 # Always hold the claimed source for manual reconciliation.
                 record.status = 'needs_review'
-                record.error = f'stage={stage}: {exc}'[:1500]
+                detail = f'stage={stage}: {exc}'
+                if isinstance(exc, SanaeiNodeApplyUnconfirmed):
+                    detail += '\n' + exc.diagnostic_log()
+                record.error = detail[:1500]
                 await session.commit()
         # A network timeout may occur AFTER a provider created the client. Never
         # retry blindly. Inform administrators so they can reconcile both panels.
         try:
             from app.core.config import settings
+            from app.services.miniapp_runtime import QuietSession
+            admin_bot = callback.message.bot
+            # Native Mini App prompts are suppressed for the buyer. The admin
+            # recovery notification must use the real bot even if that buyer
+            # is also an administrator testing the conversion.
+            if native and isinstance(admin_bot.session, QuietSession):
+                admin_bot = admin_bot.session.real
             for admin_id in settings.admin_ids:
                 try:
-                    await callback.message.bot.send_message(int(admin_id),
+                    await admin_bot.send_message(int(admin_id),
                         f'⚠️ نیازمند بررسی تبدیل تعرفه #{conversion_id}\n'
                         f'کاربر: {callback.from_user.id}\nسرویس قدیمی: {sid}\n'
                         f'مرحله: {stage}\nساخت مقصد شروع شده: {"خیر" if stage == "disable_source" else "بله"}\n'
-                        f'کانفیگ احتمالی جدید: {username}\nخطا: {str(exc)[:500]}')
+                        f'کانفیگ احتمالی جدید: {username}\nخطا: {redact(str(exc))[:500]}',
+                        reply_markup=kb([[InlineKeyboardButton(
+                            text='🔧 اصلاح و بررسی تبدیل',
+                            callback_data=f'admin:conversions:check:{conversion_id}:0:0'
+                        )]]) if conversion_id else None)
                 except Exception:
                     logger.warning('Could not notify conversion recovery admin %s', admin_id)
         except Exception:

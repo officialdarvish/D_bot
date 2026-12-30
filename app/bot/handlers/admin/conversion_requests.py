@@ -14,7 +14,8 @@ from app.database.session import SessionLocal
 from app.bot.keyboards.common import CB_BACK_ADMIN, back_button
 from app.bot.utils import edit_or_answer
 from app.services.conversion_provider import _status_matches
-from app.services.conversion_recovery import release_failed, READY
+from app.services.plan_conversion import parse_panel_expiry
+from app.services.conversion_recovery import release_failed, complete_existing_sanaei, node_review, READY
 from app.services.error_backup import redact
 from app.services.pasarguard_service import PasarGuardService
 from app.services.xui_service import XuiService
@@ -80,8 +81,13 @@ async def panel_state(server, username):
                 found = await XuiService().find_client_any(server, username, exhaustive=True)
             else: return 'این نوع پنل برای بررسی پشتیبانی نمی‌شود'
         if not found: return 'در پاسخ پنل یافت نشد؛ این نتیجه مجوز تکرار تبدیل نیست'
-        if _status_matches(server.server_type, found, True): return 'فعال'
-        if _status_matches(server.server_type, found, False): return 'غیرفعال'
+        if server.server_type == 'xui':
+            record = found.get('client') or {}
+            detail = f" | حجم (بایت): {int(record['totalGB']) if 'totalGB' in record else 'نامشخص'} | انقضا (UTC): {parse_panel_expiry(record.get('expiryTime')) or 'نامشخص'} | اینباند: {', '.join(str(int(v)) for v in found.get('inbound_ids', [])) or 'نامشخص'}"
+        else:
+            detail = ''
+        if _status_matches(server.server_type, found, True): return 'فعال' + detail
+        if _status_matches(server.server_type, found, False): return 'غیرفعال' + detail
         return 'موجود است؛ فعال‌بودن تأیید نشد'
     except Exception:
         return 'وضعیت نامشخص؛ دریافت پاسخ پنل ناموفق بود'
@@ -112,7 +118,7 @@ async def show_detail(callback, ident, archived, page, inspect=False):
         f'سرور مبدأ: {safe(src_server.name if src_server else None)}\n'
         f'پلن مقصد: {safe(plan.title if plan else item.target_plan_id)}\n'
         f'سرور مقصد: {safe(dst_server.name if dst_server else None)}\n'
-        f'نام احتمالی مقصد: <code>{safe(dest_name)}</code>\n\n'
+        f'نام احتمالی مقصد: <code>{safe(dest_name)}</code>\nحجم رزروشده (بایت): {item.target_total_bytes}\nانقضای رزروشده (UTC): {safe(item.expires_at)}\n\n'
         f'<b>خطای ثبت‌شده:</b>\n<pre>{safe(redact(item.error or "جزئیات خطا ثبت نشده است")[:1000])}</pre>')
     if inspect:
         src_state, dst_state = await asyncio.gather(panel_state(src_server, source_name), panel_state(dst_server, dest_name))
@@ -122,6 +128,10 @@ async def show_detail(callback, ident, archived, page, inspect=False):
     rows = [[button('🔄 بررسی مجدد وضعیت پنل‌ها', f'{PREFIX}:check:{ident}:{view}:{page}')],
             [button('↩️ بازگرداندن به فهرست بررسی' if item.status == READY else '🗑 حذف و آزادسازی درخواست', f'{PREFIX}:{action}:{ident}:{view}:{page}')],
             [button('بازگشت به فهرست', f'{PREFIX}:list:{view}:{page}')]]
+    if item.status in (*OPEN, ARCHIVED) and node_review(item):
+        text += '\n⚠️ نتیجه خواندن پنل اصلی، تایید اعمال روی نود نیست. ابتدا همه نودهای مربوط را دستی بررسی کنید.'
+        if dst_server and dst_server.server_type == 'xui':
+            rows.insert(1, [button('✅ اصلاح و ثبت مقصد موجود سنایی', f'{PREFIX}:complete_ask:{ident}:{view}:{page}')])
     await edit_or_answer(callback, text, reply_markup=markup(rows), parse_mode='HTML')
 
 
@@ -139,7 +149,7 @@ async def conversion_requests(callback: CallbackQuery):
     except (ValueError, IndexError):
         await callback.answer('دکمه نامعتبر است؛ فهرست را دوباره باز کنید.', show_alert=True)
         return
-    await callback.answer('در حال بررسی وضعیت پنل‌ها…' if action in ('check', 'archive') else None)
+    await callback.answer('در حال بررسی وضعیت پنل‌ها…' if action in ('check', 'archive', 'archive_nodes', 'complete') else None)
     if action == 'list':
         await show_list(callback, archived, page)
     elif action in ('detail', 'check'):
@@ -149,21 +159,45 @@ async def conversion_requests(callback: CallbackQuery):
         async with SessionLocal() as session:
             item = await session.get(ServiceConversion, ident)
             valid = item and item.status in (*OPEN, ARCHIVED)
+            requires_nodes = bool(valid and node_review(item))
         if not valid:
             await show_list(callback, archived, page)
             return
         await edit_or_answer(callback,
-            f'🗑 درخواست #{ident} حذف و برای تلاش مجدد آزاد شود؟\n\nابتدا نبود کانفیگ مقصد بررسی می‌شود. اگر مبدأ به‌علت خطای تبدیل غیرفعال شده باشد، فقط وضعیت آن فعال می‌شود. حجم و انقضا تغییر نمی‌کند. در صورت خطای پنل یا موجودبودن مقصد، درخواست آزاد نمی‌شود.',
-            reply_markup=markup([[button('تأیید حذف و آزادسازی', f'{PREFIX}:archive:{ident}:0:{page}')],
+            f'🗑 درخواست #{ident} حذف و برای تلاش مجدد آزاد شود؟\n\nابتدا نبود کانفیگ مقصد بررسی می‌شود. اگر مبدأ به‌علت خطای تبدیل غیرفعال شده باشد، فقط وضعیت آن فعال می‌شود. حجم و انقضا تغییر نمی‌کند. در صورت خطای پنل یا موجودبودن مقصد، درخواست آزاد نمی‌شود.' + ('\n\nبا تأیید، اعلام می‌کنید که نبود مقصد و وضعیت مبدأ را روی تمام نودهای مربوط و پنل اصلی بررسی کرده‌اید.' if requires_nodes else ''),
+            reply_markup=markup([[button('تأیید حذف و آزادسازی', f'{PREFIX}:{"archive_nodes" if requires_nodes else "archive"}:{ident}:0:{page}')],
                                  [button('انصراف', f'{PREFIX}:detail:{ident}:0:{page}')]]))
-    elif action == 'archive':
+    elif action in ('archive', 'archive_nodes'):
         try:
-            await release_failed(ident, SessionLocal)
+            if action == 'archive_nodes':
+                await release_failed(ident, SessionLocal, nodes_verified=True)
+            else:
+                await release_failed(ident, SessionLocal)
         except ValueError as exc:
             await edit_or_answer(callback, '❌ ' + str(exc), reply_markup=markup([
                 [button('بازگشت به درخواست', f'{PREFIX}:detail:{ident}:{int(archived)}:{page}')]]))
             return
         await edit_or_answer(callback, '✅ درخواست حذف و آزاد شد؛ کاربر می‌تواند از کانفیگ‌های من یک پیش‌نمایش جدید دریافت کند.',
+            reply_markup=markup([[button('بازگشت به فهرست', f'{PREFIX}:list:0:{page}')]]))
+    elif action == 'complete_ask':
+        async with SessionLocal() as session:
+            item = await session.get(ServiceConversion, ident)
+            valid = item and item.status in (*OPEN, ARCHIVED) and node_review(item)
+        if not valid:
+            await show_list(callback, archived, page)
+            return
+        await edit_or_answer(callback,
+            '⚠️ فقط اگر غیرفعال‌بودن مبدأ و فعال‌بودن مقصد، حجم دقیق، انقضا و اینباندهای آن را در پنل اصلی و همه نودهای مرتبط بررسی کرده‌اید، تأیید کنید. هیچ ساخت یا تمدیدی تکرار نمی‌شود؛ رکورد موجود در ربات ثبت و پاک‌سازی عادی مبدأ صف‌بندی می‌شود.',
+            reply_markup=markup([[button('تأیید بررسی همه نودها و ثبت مقصد', f'{PREFIX}:complete:{ident}:{int(archived)}:{page}')],
+                                 [button('انصراف', f'{PREFIX}:detail:{ident}:{int(archived)}:{page}')]]))
+    elif action == 'complete':
+        try:
+            service_id = await complete_existing_sanaei(ident, SessionLocal, nodes_verified=True)
+        except ValueError as exc:
+            await edit_or_answer(callback, '❌ ' + str(exc), reply_markup=markup([
+                [button('بازگشت به درخواست', f'{PREFIX}:detail:{ident}:{int(archived)}:{page}')]]))
+            return
+        await edit_or_answer(callback, f'✅ مقصد موجود در سرویس #{service_id} ثبت شد. کاربر می‌تواند از کانفیگ‌های من اطلاعات آن را دریافت کند.',
             reply_markup=markup([[button('بازگشت به فهرست', f'{PREFIX}:list:0:{page}')]]))
     elif action == 'restore':
         # Conditional updates make old/double clicks harmless, including another admin's.

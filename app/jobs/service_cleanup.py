@@ -11,6 +11,7 @@ from app.database.models import (
     Order,
     Server,
     ServiceDeletionTask,
+    ServiceConversion,
     TestAccountUsage,
     User,
 )
@@ -47,6 +48,14 @@ TASK_BATCH_SIZE = 50
 SERVICE_SCAN_BATCH_SIZE = 500
 
 _PENDING_TASK_STATUSES = ('pending', 'retry')
+
+
+def _no_open_conversion():
+    return ~select(ServiceConversion.id).where(
+        ServiceConversion.source_service_id == ClientService.id,
+        ServiceConversion.status.in_(('reserved', 'retry_check', 'needs_review', 'failed', 'error', 'review_archived')),
+    ).exists()
+
 _NOT_FOUND_TOKENS = (
     'not found',
     'not exist',
@@ -594,7 +603,7 @@ async def _enqueue_due_services(session, now: datetime, *, limit: int | None = S
     candidate_cutoff = now - TEST_ACCOUNT_PURGE_AFTER
     candidate_query = (
         select(ClientService)
-        .where(ClientService.hidden_from_owner.is_(False))
+        .where(ClientService.hidden_from_owner.is_(False), _no_open_conversion())
         .where(
             ClientService.is_active == False,
             ClientService.disabled_at.is_not(None),
@@ -978,6 +987,8 @@ async def _cleanup_service_snapshot(session, service_id, now):
     svc = await session.get(ClientService, service_id)
     if not svc or is_tombstone(svc) or svc.hidden_from_owner:
         return 0
+    if not await session.scalar(select(ClientService.id).where(ClientService.id == service_id, _no_open_conversion())):
+        return 0
     if await verified_panel_snapshot(session, svc) is None or svc.is_active:
         return 0
     reason = local_terminal_reason(svc, now) or svc.disabled_reason
@@ -1003,7 +1014,7 @@ async def cleanup_expired_services(bot=None) -> None:
     now = datetime.utcnow()
     async with SessionLocal() as session:
         ids = list((await session.execute(select(ClientService.id)
-            .where(ClientService.hidden_from_owner.is_(False))
+            .where(ClientService.hidden_from_owner.is_(False), _no_open_conversion())
             .where(or_(ClientService.client_username.is_(None), ~ClientService.client_username.like('deleted_%')))
             .where(or_(and_(ClientService.is_active.is_(False),
                            or_(ClientService.disabled_at.is_(None), ClientService.disabled_reason.in_(['expired','volume','missing_on_panel','panel']))),
