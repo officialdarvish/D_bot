@@ -437,9 +437,20 @@ async def process_operations():
                     await s.commit()
 
 async def recover_operations():
+    from app.services.conversion_recovery import sweep_abandoned_conversions, conversion_operation_result
+    await sweep_abandoned_conversions(SessionLocal)
     async with SessionLocal() as s:
         rows=(await s.execute(select(MiniAppOperation).where(MiniAppOperation.status=='processing',MiniAppOperation.kind.notin_(['reseller_switch','admin_reseller_renew','panel_create','panel_action','reseller_join']),MiniAppOperation.updated_at<datetime.utcnow()-timedelta(minutes=15)))).scalars().all()
         for op in rows:
+            if op.kind=='public_convert':
+                outcome=await conversion_operation_result(s,op)
+                if outcome is not None:
+                    recovered_status,recovered_result=outcome
+                    await s.execute(update(MiniAppOperation).where(
+                        MiniAppOperation.id==op.id, MiniAppOperation.status=='processing',
+                        MiniAppOperation.updated_at==op.updated_at,
+                    ).values(status=recovered_status,result=recovered_result,updated_at=datetime.utcnow()))
+                continue
             if op.kind=='trial' and op.payload.get('phase') in ('reserved','writing','review'):
                 # Reserved has no side effect. Writing and review can ONLY read back.
                 await s.execute(update(MiniAppOperation).where(

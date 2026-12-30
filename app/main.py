@@ -388,6 +388,10 @@ async def main():
         job_defaults={'coalesce': True, 'max_instances': 1, 'misfire_grace_time': 60},
     )
     scheduler.add_job(scan_service_alerts, 'interval', minutes=5, args=[bot], id='service_alerts', replace_existing=True)
+    from app.services.conversion_recovery import sweep_abandoned_conversions
+    scheduler.add_job(sweep_abandoned_conversions, 'interval', minutes=1,
+                      id='conversion_claim_recovery', replace_existing=True,
+                      next_run_time=datetime.now(scheduler.timezone))
     scheduler.add_job(
         cleanup_expired_services,
         'interval',

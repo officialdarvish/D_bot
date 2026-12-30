@@ -135,14 +135,16 @@ def test_bot_category_button_goes_straight_to_preview(conversion,monkeypatch):
  assert rows[-1][0].callback_data=='svcconvert:source:1'
 
 
-async def test_strict_pasarguard_absence_requires_404(monkeypatch):
- api=SimpleNamespace(_request=AsyncMock(side_effect=RuntimeError('HTTP (404)')))
+async def test_strict_pasarguard_absence_requires_verified_missing(monkeypatch):
+ api=SimpleNamespace(get_user=AsyncMock(return_value=None))
  monkeypatch.setattr(recovery,'PasarGuardService',lambda:api)
  server=SimpleNamespace(server_type='pasarguard')
  assert await recovery.destination_absent(server,'cv1_4')
- api._request.side_effect=RuntimeError('HTTP (403)')
- with pytest.raises(RuntimeError):await recovery.destination_absent(server,'cv1_4')
- api._request.side_effect=None;api._request.return_value={}
+ api.get_user.assert_awaited_once_with(server,'cv1_4')
+ for message in ('HTTP (403)','HTTP (404)','invalid response'):
+  api.get_user.side_effect=RuntimeError(message)
+  with pytest.raises(RuntimeError):await recovery.destination_absent(server,'cv1_4')
+ api.get_user.side_effect=None;api.get_user.return_value={}
  assert not await recovery.destination_absent(server,'cv1_4')
 
 

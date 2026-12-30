@@ -418,6 +418,19 @@ class PasarGuardService:
                 except Exception:
                     pass
                 message = f'PasarGuard API {method} {path} failed ({response.status_code}): {detail}'
+                # Only a structured, user-specific 404 confirms absence.
+                # A reverse proxy's generic Not Found must never clear a claim.
+                if (response.status_code == 404 and method.upper() in {'GET', 'DELETE'}
+                        and re.fullmatch(r'/api/user/by-username/[^/]+', path)):
+                    try:
+                        missing_body = response.json()
+                    except ValueError:
+                        missing_body = None
+                    if (isinstance(missing_body, dict)
+                            and isinstance(missing_body.get('detail') or missing_body.get('message'), str)
+                            and (missing_body.get('detail') or missing_body.get('message')).strip().casefold().rstrip('.') == 'user not found'):
+                        from app.services.panel_presence import PanelUserMissing
+                        raise PanelUserMissing('PasarGuard user not found')
                 if (method.upper() == 'POST' and path in {'/api/user', '/api/user/from_template'}
                         and response.status_code == 409 and isinstance(detail, str)
                         and detail.strip().casefold().rstrip('.') in {
@@ -1270,11 +1283,14 @@ class PasarGuardService:
         try:
             data = await self._request(server, 'GET', f'/api/user/by-username/{username}')
         except RuntimeError as exc:
-            if re.match(r'^PasarGuard API(?: GET .*?)? failed \(404\):', str(exc)):
+            from app.services.panel_presence import is_confirmed_missing
+            if is_confirmed_missing(exc):
                 return None
             raise
         if not isinstance(data, dict) or not data or ('status' not in data and 'username' not in data):
             raise RuntimeError('PasarGuard returned an invalid user snapshot.')
+        if 'username' in data and data['username'] != username:
+            raise RuntimeError('PasarGuard returned a different user.')
         from app.services.usage_counters import account_counters
         used, total = account_counters(data)
         # Legacy status-only responses are allowed for non-financial operations.
@@ -1656,7 +1672,12 @@ class PasarGuardService:
         if getattr(server,'server_type',None)=='nx':
             from app.services.nx_service import NxService
             return await NxService().delete_user(server,username)
-        await self._request(server, 'DELETE', f'/api/user/by-username/{username}')
+        from app.services.panel_presence import is_confirmed_missing
+        try:
+            await self._request(server, 'DELETE', f'/api/user/by-username/{username}')
+        except RuntimeError as exc:
+            if not is_confirmed_missing(exc):
+                raise
 
     def verify_subscription_rotation(self, server: Server, before: dict, after: dict) -> dict:
         """Verify a native credential rotation without repairing group membership."""

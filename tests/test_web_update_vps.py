@@ -19,6 +19,13 @@ SHA='a'*40
 PREVIOUS='b'*40
 
 
+@pytest.fixture(autouse=True)
+def mock_published_release(monkeypatch):
+    from scripts import dbot_release_gate
+    monkeypatch.setattr(dbot_release_gate,'load_release',lambda:{'tag':'v1.4.0-build.3','commit':SHA,'manifest':{'version':'1.4.0','build':3}})
+    monkeypatch.setattr(dbot_release_gate,'verify_archive',lambda release:None)
+
+
 def worker_at(app):
     spec=importlib.util.spec_from_file_location('dbot_test_update_worker',Path('scripts/web-update-worker.py'))
     module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
@@ -46,7 +53,7 @@ def test_confirm_endpoint_queue_and_host_build_restart_complete(tmp_path,monkeyp
             calls.append(args)
             if args[:4]==['docker','compose','ps','-q']:return SimpleNamespace(stdout='c'*64)
             if args[:2]==['docker','inspect']:return SimpleNamespace(stdout='sha256:'+'d'*64)
-            if args[:3]==['git','rev-parse','FETCH_HEAD']:return SimpleNamespace(stdout=SHA)
+            if args[:3]==['git','rev-parse','FETCH_HEAD^{commit}']:return SimpleNamespace(stdout=SHA)
             if args[:2]==['git','show']:return SimpleNamespace(stdout=json.dumps({'schema':1,'channel':'main','build':3,'version':'1.4.0'}))
             if args[:3]==['git','rev-parse','HEAD']:return SimpleNamespace(stdout=PREVIOUS)
             if args[:4]==['git','-c','core.fileMode=false','status']:return SimpleNamespace(stdout='')
@@ -80,7 +87,7 @@ def test_host_failure_never_reports_success_and_retains_backup(tmp_path,monkeypa
         if args[:3]==['docker','compose','-f']:retained.append(kwargs.get('retained_image'))
         if args[:4]==['docker','compose','ps','-q']:return SimpleNamespace(stdout='c'*64)
         if args[:2]==['docker','inspect']:return SimpleNamespace(stdout='sha256:'+'d'*64)
-        if args[:3]==['git','rev-parse','FETCH_HEAD']:return SimpleNamespace(stdout=SHA)
+        if args[:3]==['git','rev-parse','FETCH_HEAD^{commit}']:return SimpleNamespace(stdout=SHA)
         if args[:2]==['git','show']:return SimpleNamespace(stdout=json.dumps({'schema':1,'channel':'main','build':999 if failure=='manifest' else 3,'version':'1.4.0'}))
         if args[:3]==['git','rev-parse','HEAD']:return SimpleNamespace(stdout=PREVIOUS)
         if args[:4]==['git','-c','core.fileMode=false','status']:return SimpleNamespace(stdout='')
@@ -151,7 +158,7 @@ def test_web_update_refreshes_host_agent_after_health_and_before_completion(tmp_
         calls.append(args)
         if args[:4]==['docker','compose','ps','-q']:return SimpleNamespace(stdout='c'*64)
         if args[:2]==['docker','inspect']:return SimpleNamespace(stdout='sha256:'+'d'*64)
-        if args[:3]==['git','rev-parse','FETCH_HEAD']:return SimpleNamespace(stdout=SHA)
+        if args[:3]==['git','rev-parse','FETCH_HEAD^{commit}']:return SimpleNamespace(stdout=SHA)
         if args[:2]==['git','show']:return SimpleNamespace(stdout=json.dumps({'schema':1,'channel':'main','build':3,'version':'1.4.0'}))
         if args[:3]==['git','rev-parse','HEAD']:return SimpleNamespace(stdout=PREVIOUS)
         return SimpleNamespace(stdout='')
@@ -164,7 +171,7 @@ def test_web_update_refreshes_host_agent_after_health_and_before_completion(tmp_
 def test_fetch_failure_reports_original_phase_and_no_false_recovery_failure(tmp_path,monkeypatch):
     import subprocess
     worker=worker_at(tmp_path)
-    (worker.QUEUE/'request.json').write_text(json.dumps({'id':'12345678-1234-1234-1234-123456789abc','commit':SHA,'version':'1.4.0','build':5}))
+    (worker.QUEUE/'request.json').write_text(json.dumps({'id':'12345678-1234-1234-1234-123456789abc','commit':SHA,'version':'1.4.0','build':3}))
     calls=[]
     def fail(args,**kwargs):calls.append(args);raise subprocess.CalledProcessError(128,args)
     monkeypatch.setattr(worker,'run',fail)
@@ -231,3 +238,17 @@ def test_new_version_health_must_match_target_build_but_rollback_supports_legacy
     assert worker.healthy(expected)
     monkeypatch.setattr(worker,'run',lambda *a,**k:SimpleNamespace(stdout='{"status":"ok"}'))
     assert worker.healthy()
+
+
+def test_worker_rejects_unpublished_or_mismatched_asset_before_touching_source(tmp_path,monkeypatch):
+    worker=worker_at(tmp_path)
+    (worker.QUEUE/'request.json').write_text(json.dumps({'id':'12345678-1234-1234-1234-123456789abc','commit':SHA,'version':'1.4.0','build':3}))
+    def bad_archive(release):
+        raise ValueError('Official archive integrity failed')
+    monkeypatch.setattr(worker,'verify_archive',bad_archive)
+    calls=[]
+    monkeypatch.setattr(worker,'run',lambda *args,**kwargs:calls.append(args))
+    worker.process_update()
+    state=json.loads((worker.QUEUE/'status.json').read_text())
+    assert state['state']=='failed' and state['phase']=='checking'
+    assert state['recovery']=='not_needed' and not calls

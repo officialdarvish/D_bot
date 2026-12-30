@@ -50,6 +50,7 @@ from app.jobs.service_cleanup import (
     enqueue_service_deletion,
     notify_service_deletion_task_admin,
     record_completed_service_deletion,
+    process_service_deletion_queue,
 )
 from app.services.service_deletion_audit import build_service_deletion_snapshot
 from app.utils.jalali import fa_date
@@ -698,10 +699,12 @@ async def sync_reseller_service_from_panel(session, svc) -> bool | None:
                 await session.flush()
                 return False
             baseline = int(getattr(svc, 'traffic_baseline_bytes', 0) or 0)
-            effective_used = MikroTikService.logical_used_bytes(found, baseline, svc.used_bytes or 0)
+            effective_used = MikroTikService.logical_used_bytes(found, baseline)
+            total = MikroTikService.logical_total_bytes(found, baseline)
+            if effective_used is None or total is None:
+                return None
             await apply_reseller_usage_delta(session, svc, effective_used, confirmed_reset=False)
-            if found.get('volume_bytes') is not None:
-                svc.total_bytes = MikroTikService.logical_total_bytes(found, baseline, svc.total_bytes or 0)
+            svc.total_bytes = total
             svc.is_active = not bool(found.get('disabled') or found.get('expired'))
             if not svc.is_active:
                 await drop_inactive_reservation(session, svc)
@@ -2551,112 +2554,55 @@ async def reseller_delete_user(callback: CallbackQuery):
         if not reseller_owns_visible_service(svc, reseller):
             await callback.answer('یوزر پیدا نشد.', show_alert=True); return
         server = await session.get(Server, svc.server_id)
-        try:
-            final_usage_verified = (await sync_reseller_service_panel_snapshot(session, svc, strict_server=True)) is True
-        except Exception:
-            final_usage_verified = False
+        from app.services.reseller_management import profile
+        if (await profile(session, f'account:{reseller.id}')).get('transition'):
+            await callback.answer('ابتدا تغییر سیستم مالی در حال انجام را تکمیل کنید.', show_alert=True)
+            return
+        # Commit a durable intent before any destructive provider request.
+        # The worker freezes traffic, verifies final counters, records them and
+        # only then deletes/settles. A crash or retry must not lose the refund.
         name = svc.client_username or svc.xui_email or '-'
         email = svc.xui_email or svc.client_username or '-'
         total_gb = bytes_to_gb(svc.total_bytes)
         used_gb = bytes_to_gb(svc.used_bytes)
         expire_text = fa_date(svc.expires_at, empty='-') if svc.expires_at else '-'
         deletion_snapshot = await build_service_deletion_snapshot(
-            session,
-            svc,
-            server=server,
-            owner=user,
-            actor=callback.from_user,
-            source='reseller_manual',
-            reason='reseller_delete',
-        )
-        deletion_task_id = None
-        panel_already_missing = False
-        panel_delete_queued = False
-        if server and server.server_type == 'xui':
-            try:
-                await XuiService().delete_client(server, svc.xui_email, svc.client_username, svc.xui_uuid, svc.sub_link)
-            except Exception as e:
-                msg_l = str(e).lower()
-                if 'not found' in msg_l or 'not exist' in msg_l or 'not exists' in msg_l or 'record not found' in msg_l:
-                    panel_already_missing = True
-                else:
-                    panel_delete_queued = True
-        elif server and server.server_type in {'pasarguard','nx', 'rebecca'}:
-            try:
-                await PasarGuardService().delete_user(server, svc.xui_email or svc.client_username)
-            except Exception as e:
-                msg_l = str(e).lower()
-                if '404' in msg_l or 'not found' in msg_l or 'not exist' in msg_l or 'not exists' in msg_l or 'record not found' in msg_l:
-                    panel_already_missing = True
-                else:
-                    panel_delete_queued = True
-        elif server and server.server_type in ('mikrotik', 'openvpn', 'l2tp'):
-            try:
-                await MikroTikService().delete_user(server, svc.xui_email or svc.client_username)
-            except Exception as e:
-                msg_l = str(e).lower()
-                # If the client was already manually removed from 3x-ui, allow
-                # local cleanup. Other panel errors must stop the local delete
-                # so the bot and panel never get out of sync.
-                if 'not found' in msg_l or 'not exist' in msg_l or 'not exists' in msg_l or 'record not found' in msg_l:
-                    panel_already_missing = True
-                else:
-                    panel_delete_queued = True
-        await reconcile_reseller_accounting(session,reseller)
+            session, svc, server=server, owner=user, actor=callback.from_user,
+            source='reseller_manual', reason='reseller_delete')
+        deletion_snapshot.update(reseller_refund_state='pending',
+                                 reseller_billing_mode=reseller.billing_mode)
+        await reconcile_reseller_accounting(session, reseller)
         deletion_quota_before=int(remaining_bytes(reseller))
         deletion_volume=int(svc.total_bytes or 0)
         deletion_used=int(svc.used_bytes or 0)
-        # Refund only after deletion is confirmed and the final read was valid.
-        # Hold the allocation when the panel is unavailable; a queued worker
-        # can settle after a fresh sample, or leave a manual review trail.
-        refund = 0
-        refund_state = 'pending' if panel_delete_queued else 'review'
-        if not panel_delete_queued and final_usage_verified:
-            refund = await refund_unused_volume(session, svc, reseller, refresh=False)
-            refund_state = 'settled'
-        deletion_snapshot['reseller_refund_state'] = refund_state
-        deletion_snapshot['reseller_refunded_bytes'] = refund
-        if panel_delete_queued:
-            deletion_task = await enqueue_service_deletion(
-                session,
-                svc,
-                now=datetime.utcnow(),
-                reason='reseller_delete',
-                deletion_snapshot=deletion_snapshot,
-                reseller_volume_released=True,
-            )
-            deletion_task_id = deletion_task.id
-        else:
-            panel_status = (
-                'already_missing' if panel_already_missing else
-                'deleted' if server and server.server_type in ('xui', 'pasarguard', 'nx', 'rebecca', 'mikrotik', 'openvpn', 'l2tp') else
-                'local_deleted'
-            )
-            deletion_task = await record_completed_service_deletion(
-                session,
-                svc,
-                now=datetime.utcnow(),
-                reason='reseller_delete',
-                deletion_snapshot=deletion_snapshot,
-                panel_status=panel_status,
-            )
-            deletion_task_id = deletion_task.id
-            # Soft-delete and keep identifiers as tombstone for safe future cleanup.
-            svc.is_active = False
-            old_name = (svc.client_username or svc.xui_email or 'client')
-            svc.client_username = f'deleted_{svc.id}_{old_name}'[:150]
+        deletion_task = await enqueue_service_deletion(session, svc, now=datetime.utcnow(),
+            reason='reseller_delete', deletion_snapshot=deletion_snapshot)
+        deletion_task_id = deletion_task.id
         session.add(ResellerServiceActivity(
             reseller_id=reseller.id,service_id=svc.id,server_id=svc.server_id,
             action='delete',event_key=f'delete:{svc.id}',username=name,
             volume_bytes=deletion_volume,previous_volume_bytes=deletion_volume,expires_at=svc.expires_at,
-            meta={'source':'reseller_manual','status':'success','released_bytes':int(refund or 0),
+            meta={'source':'reseller_manual','status':'success','released_bytes':0,
                   'old_used_bytes':deletion_used,'old_unused_bytes':max(deletion_volume-deletion_used,0),
-                  'quota_before_bytes':deletion_quota_before,'quota_after_bytes':int(remaining_bytes(reseller)),
-                  'quota_remaining_after_bytes':int(remaining_bytes(reseller)),
-                  'quota_delta_bytes':int(refund or 0),'quota_snapshot_version':2,
-                  'panel_cleanup_pending':bool(panel_delete_queued),'refund_state':refund_state},
+                  'quota_before_bytes':deletion_quota_before,'quota_after_bytes':deletion_quota_before,
+                  'quota_remaining_after_bytes':deletion_quota_before,'quota_delta_bytes':0,
+                  'quota_snapshot_version':2,'panel_cleanup_pending':True,'refund_state':'pending'},
         ))
         await session.commit()
+    # Try this one task immediately; the scheduler continues durable retries.
+    # User chat is updated via the existing callback, not a second notification.
+    await process_service_deletion_queue(limit=1,task_id=deletion_task_id,sessions=SessionLocal)
+    from app.database.models import ServiceDeletionTask
+    async with SessionLocal() as session:
+        task = await session.get(ServiceDeletionTask,deletion_task_id)
+        snapshot = (task.identifiers or {}).get('deletion_snapshot',{}) if task else {}
+        panel_delete_queued = not task or task.status != 'completed'
+        panel_already_missing = False
+        refund_state = snapshot.get('reseller_refund_state','pending')
+        refund = int(snapshot.get('reseller_refunded_bytes') or 0)
+        final_service = await session.get(ClientService,sid)
+        if final_service:
+            used_gb = bytes_to_gb(final_service.used_bytes)
     await notify_service_deletion_task_admin(
         callback.message.bot,
         task_id=deletion_task_id,

@@ -158,6 +158,9 @@ async def start_switch(kind,ident,mode,rate,key,expected_balance,expected_count)
             if p.get('transition'):raise ValueError('تبدیل دیگری در حال انجام است؛ همان عملیات را ادامه دهید.')
             from app.database.models import Order,ResellerWalletReceipt,ResellerTopupRequest
             if kind=='account':
+                from app.jobs.service_cleanup import unresolved_reseller_deletions
+                if await unresolved_reseller_deletions(s, obj.id):
+                    raise ValueError('ابتدا تسویه حذف‌های معلق را انجام دهید.')
                 pending=await s.scalar(select(ResellerWalletReceipt.id).where(ResellerWalletReceipt.reseller_id==obj.id,ResellerWalletReceipt.status=='pending').limit(1))
                 pending=pending or await s.scalar(select(ResellerTopupRequest.id).where(ResellerTopupRequest.user_id==user.id,ResellerTopupRequest.status=='pending').limit(1))
             else:

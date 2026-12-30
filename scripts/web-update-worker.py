@@ -2,6 +2,10 @@
 """Host worker; no Docker socket exposed to the web panel."""
 import fcntl,json,os,re,subprocess,sys,time,threading,stat,tempfile,hashlib
 from pathlib import Path
+try:
+    from dbot_release_gate import load_release, verify_archive, ReleaseError
+except ImportError:  # Source checkout / test runner
+    from scripts.dbot_release_gate import load_release, verify_archive, ReleaseError
 APP=None
 QUEUE=None
 JOB_LOG=None
@@ -169,9 +173,13 @@ def process_update():
         job=incoming;sha=job['commit'];candidate=QUEUE/('update-'+job['id']+'.log')
         fd=os.open(candidate,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600);os.close(fd);JOB_LOG=candidate
         progress('checking')
-        run(['git','fetch','https://github.com/officialdarvish/D_bot.git','main'])
-        latest=run(['git','rev-parse','FETCH_HEAD'],capture_output=True,text=True).stdout.strip()
-        if latest!=sha:raise ValueError('Official main changed; check again')
+        release=load_release()
+        if release['commit']!=sha or release['manifest']['version']!=job['version'] or release['manifest']['build']!=job['build']:
+            raise ValueError('Official release changed; check again')
+        verify_archive(release)
+        run(['git','fetch','--no-tags','https://github.com/officialdarvish/D_bot.git','refs/tags/'+release['tag']])
+        latest=run(['git','rev-parse','FETCH_HEAD^{commit}'],capture_output=True,text=True).stdout.strip()
+        if latest!=sha:raise ValueError('Official release changed; check again')
         remote=json.loads(run(['git','show',sha+':update.json'],capture_output=True,text=True).stdout)
         if remote.get('schema')!=1 or remote.get('channel')!='main' or remote.get('build')!=job['build'] or remote.get('version')!=job['version']:raise ValueError('Manifest mismatch')
         previous=run(['git','rev-parse','HEAD'],capture_output=True,text=True).stdout.strip()
@@ -216,7 +224,7 @@ def process_update():
             except Exception:
                 traceback.print_exc();recovered=False
                 append_job_log(traceback.format_exc().encode())
-        known={'Official main changed; check again':'Official main changed; check again / نسخه گیت‌هاب تغییر کرده؛ دوباره بررسی کنید',
+        known={'Official release changed; check again':'Official release changed; check again / نسخه منتشرشده گیت‌هاب تغییر کرده؛ دوباره بررسی کنید',
                'Tracked local edits exist; update manually':'Tracked local edits prevent update / تغییرات محلی سورس مانع آپدیت است',
                'Manifest mismatch':'Update manifest mismatch / مشخصات نسخه مطابقت ندارد',
                'New API health check failed':'New API health check failed / نسخه جدید سالم راه‌اندازی نشد'}
@@ -225,6 +233,8 @@ def process_update():
             reason='volume_access'
             detail='API or bot volume check failed / دسترسی ربات یا API به فضای ذخیره‌سازی تأیید نشد. گزارش به‌روزرسانی را بررسی کنید.'
         if str(exc) in known:reason=str(exc);detail=known[str(exc)]
+        elif isinstance(exc,ReleaseError):
+            reason='official_release_unverified';detail='Official release could not be verified / اعتبار نسخه منتشرشده یا فایل انتشار تأیید نشد'
         code=getattr(exc,'returncode',None)
         if code is not None:detail+=' (exit '+str(code)+')'
         recovery_state='not_needed' if not switched else 'restored' if recovered else 'failed'

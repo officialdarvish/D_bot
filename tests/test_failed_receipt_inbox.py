@@ -261,5 +261,7 @@ def test_reseller_counter_offset_and_delayed_reset():
     from app.bot.handlers.public.reseller import _reseller_effective_used_bytes as used
     service = SimpleNamespace(traffic_baseline_bytes=120)
     assert used(service, 140) == 20
-    assert used(service, 12) == 12
-    assert used(service, 130) == 130
+    with pytest.raises(ValueError, match='Unverified traffic counter'):
+        used(service, 12)
+    assert service.traffic_baseline_bytes == 120
+    assert used(service, 130) == 10

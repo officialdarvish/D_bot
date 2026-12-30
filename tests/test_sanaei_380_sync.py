@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class Sanaei380CompatibilityTests(unittest.IsolatedAsyncioTestCase):
     def test_target_version_and_modern_api_contract_are_pinned(self) -> None:
         source = (ROOT / 'app/xui/client.py').read_text(encoding='utf-8')
-        self.assertEqual(SANAEI_TARGET_VERSION, '3.13.0')
+        self.assertEqual(SANAEI_TARGET_VERSION, '3.13.5')
         for endpoint in (
             '/panel/api/clients/add',
             '/panel/api/clients/update/',
@@ -152,6 +152,8 @@ async def test_sync_all_servers_respects_configured_concurrency(client,monkeypat
         active-=1
         return True,[],[],''
     monkeypatch.setattr(sync,'refresh_server_inbounds',refresh)
+    diag=sync.XuiService.unavailable_pending_deletes()
+    monkeypatch.setattr(sync.XuiService,'pending_delete_diagnostics',AsyncMock(return_value=diag))
     await sync.sync_all_servers()
     assert maximum==concurrency and sorted(visited)==[1,2]
     async with sessions() as session:

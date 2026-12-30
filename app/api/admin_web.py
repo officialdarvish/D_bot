@@ -3791,6 +3791,22 @@ async def server_refresh(request: Request, sid:int, _: str = Depends(_auth_user)
         if not ok_sync:
             return fail(request, 'Panel connection/inbound refresh failed: ' + (err or 'Unknown error'))
     return ok(request, '/admin/servers', f'Connection OK. {len(new_ids)} inbound(s) synchronized')
+@router.post('/admin/servers/{sid}/pending-deletes')
+async def server_pending_deletes(request: Request, sid:int, _: str = Depends(_auth_user)):
+    # Read-only Sanaei diagnostics; only sanitized counts are persisted.
+    async with SessionLocal() as s:
+        srv = await s.get(Server, sid)
+        if not srv or srv.server_type != 'xui':
+            return fail(request, 'Sanaei server not found', 404)
+        identity = (srv.panel_url, srv.username, srv.password_encrypted)
+        diagnostic = await XuiService().pending_delete_diagnostics(srv)
+        await s.refresh(srv, with_for_update=True)
+        if srv.server_type != 'xui' or (srv.panel_url, srv.username, srv.password_encrypted) != identity:
+            return fail(request, 'Server connection changed; check the queue again.', 409)
+        srv.meta = {**(srv.meta or {}), 'sanaei_pending_deletes': diagnostic}
+        await s.commit()
+    return JSONResponse({'ok': True, 'diagnostic': diagnostic}, headers={'Cache-Control': 'no-store'})
+
 @router.post('/admin/servers/{sid}/duplicate')
 async def server_dup(request: Request, sid:int, _: str = Depends(_auth_user)):
     async with SessionLocal() as s:
@@ -4710,6 +4726,9 @@ async def reseller_delete(request: Request, rid:int, _: str = Depends(_auth_user
     async with SessionLocal() as s:
         obj=await s.get(ResellerAccount,rid,with_for_update=True)
         if not obj: return fail(request, 'Reseller not found', 404)
+        from app.jobs.service_cleanup import unresolved_reseller_deletions
+        if await unresolved_reseller_deletions(s, rid):
+            return fail(request, 'Settle pending reseller deletions before removing the reseller.')
         history = await s.scalar(select(ResellerBillingEntry.id).where(ResellerBillingEntry.reseller_id==rid).limit(1))
         tracked = await s.scalar(select(ResellerUsageMeter.id).where(ResellerUsageMeter.reseller_id==rid).limit(1))
         pending = await s.scalar(select(ResellerWalletReceipt.id).where(ResellerWalletReceipt.reseller_id==rid).limit(1))
@@ -6362,6 +6381,7 @@ def srv_json(sv):
         'scope': m.get('scope') or 'public', 'inbound_ids': m.get('inbound_ids') or [],
         'inbounds': m.get('inbounds') or [{'id': x, 'remark': f'Inbound {x}', 'protocol': ''} for x in (m.get('inbound_ids') or [])],
         'last_inbound_sync_at': m.get('last_inbound_sync_at') or '',
+        'sanaei_pending_deletes': m.get('sanaei_pending_deletes') if sv.server_type == 'xui' else None,
         'router_name': m.get('router_name') or sv.username or '',
         'router_host': m.get('router_host') or '',
         'router_port': m.get('router_port') or '',
@@ -7207,6 +7227,23 @@ async def reseller_refresh_accounting(request: Request, rid: int, _: str = Depen
     })
 
 
+@router.post('/admin/resellers/{rid}/deletions/{task_id}/settle')
+async def reseller_deletion_settle(request: Request, rid: int, task_id: int,
+    final_used_bytes: str = Form(...), verification_reference: str = Form(...),
+    verified_all_nodes: str = Form('0'), reviewer: str = Depends(_auth_user)):
+    """Explicit, audited manager reconciliation of an unresolved deletion."""
+    from app.jobs.service_cleanup import reconcile_reseller_deletion
+    async with SessionLocal() as s:
+        try:
+            result = await reconcile_reseller_deletion(s, rid, task_id, final_used_bytes,
+                verification_reference, reviewer, verified_all_nodes == '1')
+            await s.commit()
+            return JSONResponse(result)
+        except ValueError as exc:
+            await s.rollback()
+            return fail(request, str(exc))
+
+
 @router.get('/admin/api/v2/resellers/{rid}/services')
 async def api_v2_reseller_services(rid: int, _: str = Depends(_auth_user)):
     async with SessionLocal() as s:
@@ -7308,6 +7345,13 @@ async def api_v2_reseller_services(rid: int, _: str = Depends(_auth_user)):
         plan_ids = [svc.plan_id for svc in services if svc.plan_id]
         servers = {srv.id: srv for srv in (await s.execute(select(Server).where(Server.id.in_(server_ids)))).scalars().all()} if server_ids else {}
         plans = {pl.id: pl for pl in (await s.execute(select(Plan).where(Plan.id.in_(plan_ids)))).scalars().all()} if plan_ids else {}
+        from app.jobs.service_cleanup import unresolved_reseller_deletions
+        review_tasks = [{
+            'id': task.id, 'service_id': svc.id, 'username': task.username,
+            'server_id': task.server_id, 'last_confirmed_used_bytes': str(int(svc.used_bytes or 0)),
+            'state': (task.identifiers or {}).get('deletion_snapshot',{}).get('reseller_refund_state'),
+            'panel_status': task.status,
+        } for task, svc in await unresolved_reseller_deletions(s, rid)]
         await s.commit()
 
     items = []
@@ -7367,6 +7411,7 @@ async def api_v2_reseller_services(rid: int, _: str = Depends(_auth_user)):
             'expires_at': dt_iso(activity.expires_at),
             'created_at': dt_iso(activity.created_at),
             'released_bytes': int(details.get('released_bytes') or 0),
+            'settlement_released_bytes': int(details.get('settlement_released_bytes') or 0),
             'panel_cleanup_pending': bool(details.get('panel_cleanup_pending')),
             'refund_state': details.get('refund_state') if details.get('refund_state') in {'pending','review','settled'} else None,
             'old_used_bytes': int(details.get('old_used_bytes') or 0),
@@ -7396,6 +7441,7 @@ async def api_v2_reseller_services(rid: int, _: str = Depends(_auth_user)):
         'reseller': {'id': reseller.id, 'user': user_json(reseller_user), 'total_bytes': int(reseller.total_bytes or 0), 'used_bytes': int(reseller.used_bytes or 0), 'reserved_bytes': int(reseller.reserved_bytes or 0), 'remaining_bytes': remaining_bytes(reseller), 'expires_at': dt_iso(reseller.expires_at), 'created_at': dt_iso(reseller.created_at), 'is_active': reseller.is_active},
         'items': items,
         'activities': activity_items,
+        'deletion_review_tasks': review_tasks,
         'total': len(items),
         'activity_total': len(activity_items),
     }

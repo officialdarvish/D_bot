@@ -276,7 +276,8 @@ def test_reseller_delete_returns_unused_quota_without_chat_messages(native,monke
    s.add(ClientService(id=3,user_id=1,reseller_id=1,server_id=2,client_username='DeleteMe',xui_email='DeleteMe',total_bytes=30*GB,used_bytes=used_gb*GB,reseller_reserved_bytes=30*GB,is_active=True))
    await s.commit()
  asyncio.run(seed())
- monkeypatch.setattr(flow,'sync_reseller_service_panel_snapshot',AsyncMock(return_value=True))
+ from app.jobs import service_cleanup
+ monkeypatch.setattr(service_cleanup,'freeze_and_read_reseller_deletion',AsyncMock(return_value=True))
  monkeypatch.setattr(flow,'notify_service_deletion_task_admin',AsyncMock())
  remote=AsyncMock();monkeypatch.setattr(flow.XuiService,'delete_client',remote)
  r=c.post('/api/miniapp/reseller/actions',headers=H,json=action('delete',service_id=3));assert r.status_code==200,r.text
@@ -289,16 +290,21 @@ def test_reseller_delete_returns_unused_quota_without_chat_messages(native,monke
    entries=(await s.execute(select(ResellerServiceActivity).where(ResellerServiceActivity.action=='delete'))).scalars().all()
    assert len(entries)==1
    event=entries[0]
-   assert event.username=='DeleteMe' and event.meta['released_bytes']==(30-used_gb)*GB
+   assert event.username=='DeleteMe' and event.meta['released_bytes']==0
    assert event.meta['old_unused_bytes']==(30-used_gb)*GB
    assert event.meta['quota_snapshot_version']==2
    assert not event.meta['panel_cleanup_pending']
+   assert event.meta['refund_state']=='settled'
+   settlement=await s.scalar(select(ResellerServiceActivity).where(ResellerServiceActivity.action=='delete_settlement'))
+   assert settlement.meta['released_bytes']==(30-used_gb)*GB
   from app.api import admin_web
   monkeypatch.setattr(admin_web,'SessionLocal',sessions)
   listing=await admin_web.api_v2_reseller_services(1,'owner')
   deleted=next(a for a in listing['activities'] if a['action']=='delete')
-  assert deleted['released_bytes']==(30-used_gb)*GB
+  assert deleted['released_bytes']==0
+  assert deleted['settlement_released_bytes']==(30-used_gb)*GB
   assert deleted['old_unused_bytes']==(30-used_gb)*GB
+  assert next(a for a in listing['activities'] if a['action']=='delete_settlement')['released_bytes']==(30-used_gb)*GB
  asyncio.run(check())
  assert not any(getattr(m,'chat_id',None)==11 for m in calls)
 
@@ -342,7 +348,8 @@ def test_reseller_delete_audit_keeps_pending_panel_cleanup(native,monkeypatch):
   async with sessions() as s:
    s.add(ClientService(id=3,user_id=1,reseller_id=1,server_id=2,client_username='PendingDelete',xui_email='PendingDelete',total_bytes=30*GB,used_bytes=10*GB,reseller_reserved_bytes=30*GB,is_active=True));await s.commit()
  asyncio.run(seed())
- monkeypatch.setattr(flow,'sync_reseller_service_panel_snapshot',AsyncMock(return_value=True))
+ from app.jobs import service_cleanup
+ monkeypatch.setattr(service_cleanup,'freeze_and_read_reseller_deletion',AsyncMock(return_value=True))
  monkeypatch.setattr(flow,'notify_service_deletion_task_admin',AsyncMock())
  monkeypatch.setattr(flow.XuiService,'delete_client',AsyncMock(side_effect=TimeoutError('Panel offline')))
  r=c.post('/api/miniapp/reseller/actions',headers=H,json=action('delete',service_id=3));assert r.status_code==200,r.text

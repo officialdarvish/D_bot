@@ -7,16 +7,19 @@ from pathlib import Path
 import sys
 
 REQUIRED = {
+    'scripts/dbot_release_gate.py': {'load_release', 'verify_archive', 'release_manifest'},
     'scripts/volume_access.py': {'check', 'check_mount', 'managed_file', 'write_probe'},
     'app/database/transaction_retry.py': {'is_deadlock', 'run_snapshot_transaction'},
     'app/services/reseller_service.py': {'lock_reseller_accounting', 'apply_reseller_usage_delta', 'reconcile_reseller_accounting'},
+    'app/services/panel_presence.py': {'PanelUserMissing', 'is_confirmed_missing'},
+    'app/jobs/service_cleanup.py': {'freeze_and_read_reseller_deletion', 'reconcile_reseller_deletion'},
     'app/services/panel_snapshot.py': {'parse_panel_expiry', 'apply_panel_expiry', 'refresh_panel_snapshot', 'verified_panel_snapshot'},
     'app/services/receipt_inbox.py': {'archive_receipt', 'visible_receipt', 'is_archived'},
     'app/bot/ui_navigation.py': {'UnifiedUiMiddleware', 'dispatch_ui_method', 'configure_ui_storage', 'terminal_delivery', 'page_key', 'empty_list_text'},
     'app/services/service_list_removal.py': {'lookup', 'remove_from_owner_list', 'normalized_link'},
     'app/bot/handlers/admin/service_list_removal.py': {'begin', 'receive_link', 'confirm', 'cancel'},
     'app/database/service_visibility.py': {'ensure_service_visibility_column'},
-    'app/services/conversion_recovery.py': {'release_failed', 'ensure_available', 'destination_absent'},
+    'app/services/conversion_recovery.py': {'release_failed', 'ensure_available', 'destination_absent', 'sweep_abandoned_conversions'},
     'app/bot/handlers/admin/conversion_requests.py': {'conversion_requests', 'show_list', 'show_detail', 'panel_state'},
     'app/api/miniapp_ownership.py': {'preview','transfer'},
     'app/services/reseller_onboarding.py': {'catalog','checkout','submit','approve','finalize_panel'},

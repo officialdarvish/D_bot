@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "version": "1.5.0",
-  "build": 49,
+  "build": 50,
   "channel": "main",
   "notes": {
-    "fa": "اصلاح حسابداری نمایندگی، جلوگیری از محاسبه و تسویه تکراری، اعتبارسنجی مصرف و بازگشت حجم پس از تایید حذف.",
-    "en": "Validate reseller traffic, prevent repeated charges/refunds, reconcile renewal offsets and settle confirmed deletions."
+    "fa": "رفع خطاهای محاسبه و تسویه نمایندگی، بازیابی تبدیل، تشخیص قطعی حذف، سنایی ۳.۱۳.۵، آپدیت فقط از انتشار رسمی و مهلت شبکه مینی‌اپ.",
+    "en": "Reseller accounting and deletion reconciliation, safe conversion recovery, verified panel absence, Sanaei 3.13.5 diagnostics, release-gated updating and Mini App deadlines."
   }
 }

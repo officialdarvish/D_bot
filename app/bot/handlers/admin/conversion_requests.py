@@ -15,7 +15,9 @@ from app.bot.keyboards.common import CB_BACK_ADMIN, back_button
 from app.bot.utils import edit_or_answer
 from app.services.conversion_provider import _status_matches
 from app.services.plan_conversion import parse_panel_expiry
-from app.services.conversion_recovery import release_failed, complete_existing_sanaei, node_review, READY
+from app.services.conversion_recovery import (release_failed, complete_existing_sanaei,
+    requires_manual_verification, existing_target_review, interrupted_review,
+    sweep_abandoned_conversions, notify_manual_conversion, READY)
 from app.services.error_backup import redact
 from app.services.pasarguard_service import PasarGuardService
 from app.services.xui_service import XuiService
@@ -43,6 +45,7 @@ async def authorized(callback):
 
 
 async def show_list(callback, archived=False, page=0):
+    await sweep_abandoned_conversions(SessionLocal)
     statuses = (ARCHIVED, READY) if archived else OPEN
     async with SessionLocal() as session:
         condition = ServiceConversion.status.in_(statuses)
@@ -94,6 +97,7 @@ async def panel_state(server, username):
 
 
 async def show_detail(callback, ident, archived, page, inspect=False):
+    await sweep_abandoned_conversions(SessionLocal, ident=ident)
     async with SessionLocal() as session:
         item = await session.get(ServiceConversion, ident)
         if not item or item.status not in (*OPEN, ARCHIVED, READY):
@@ -128,10 +132,12 @@ async def show_detail(callback, ident, archived, page, inspect=False):
     rows = [[button('🔄 بررسی مجدد وضعیت پنل‌ها', f'{PREFIX}:check:{ident}:{view}:{page}')],
             [button('↩️ بازگرداندن به فهرست بررسی' if item.status == READY else '🗑 حذف و آزادسازی درخواست', f'{PREFIX}:{action}:{ident}:{view}:{page}')],
             [button('بازگشت به فهرست', f'{PREFIX}:list:{view}:{page}')]]
-    if item.status in (*OPEN, ARCHIVED) and node_review(item):
+    if item.status in (*OPEN, ARCHIVED) and requires_manual_verification(item):
         text += '\n⚠️ نتیجه خواندن پنل اصلی، تایید اعمال روی نود نیست. ابتدا همه نودهای مربوط را دستی بررسی کنید.'
-        if dst_server and dst_server.server_type == 'xui':
-            rows.insert(1, [button('✅ اصلاح و ثبت مقصد موجود سنایی', f'{PREFIX}:complete_ask:{ident}:{view}:{page}')])
+        if interrupted_review(item):
+            text += '\n⚠️ عملیات پیش از ثبت نتیجه متوقف شده است؛ تعیین وضعیت هر دو پنل ضروری است و هیچ درخواست تکرار خودکار نشده است.'
+        if dst_server and existing_target_review(item):
+            rows.insert(1, [button('✅ اصلاح و ثبت مقصد موجود', f'{PREFIX}:complete_ask:{ident}:{view}:{page}')])
     await edit_or_answer(callback, text, reply_markup=markup(rows), parse_mode='HTML')
 
 
@@ -155,11 +161,12 @@ async def conversion_requests(callback: CallbackQuery):
     elif action in ('detail', 'check'):
         await show_detail(callback, ident, archived, page, inspect=action == 'check')
     elif action == 'ask':
+        await sweep_abandoned_conversions(SessionLocal, ident=ident)
         # No destructive action on the first click or on running/completed claims.
         async with SessionLocal() as session:
             item = await session.get(ServiceConversion, ident)
             valid = item and item.status in (*OPEN, ARCHIVED)
-            requires_nodes = bool(valid and node_review(item))
+            requires_nodes = bool(valid and requires_manual_verification(item))
         if not valid:
             await show_list(callback, archived, page)
             return
@@ -180,9 +187,10 @@ async def conversion_requests(callback: CallbackQuery):
         await edit_or_answer(callback, '✅ درخواست حذف و آزاد شد؛ کاربر می‌تواند از کانفیگ‌های من یک پیش‌نمایش جدید دریافت کند.',
             reply_markup=markup([[button('بازگشت به فهرست', f'{PREFIX}:list:0:{page}')]]))
     elif action == 'complete_ask':
+        await sweep_abandoned_conversions(SessionLocal, ident=ident)
         async with SessionLocal() as session:
             item = await session.get(ServiceConversion, ident)
-            valid = item and item.status in (*OPEN, ARCHIVED) and node_review(item)
+            valid = item and item.status in (*OPEN, ARCHIVED) and existing_target_review(item)
         if not valid:
             await show_list(callback, archived, page)
             return
@@ -197,7 +205,13 @@ async def conversion_requests(callback: CallbackQuery):
             await edit_or_answer(callback, '❌ ' + str(exc), reply_markup=markup([
                 [button('بازگشت به درخواست', f'{PREFIX}:detail:{ident}:{int(archived)}:{page}')]]))
             return
-        await edit_or_answer(callback, f'✅ مقصد موجود در سرویس #{service_id} ثبت شد. کاربر می‌تواند از کانفیگ‌های من اطلاعات آن را دریافت کند.',
+        try:
+            notice = await notify_manual_conversion(ident, service_id, SessionLocal, getattr(callback, 'bot', None) or getattr(getattr(callback, 'message', None), 'bot', None))
+        except Exception:
+            notice = 'uncertain'
+        delivery = (' پیام تکمیل برای مالک سرویس ارسال شد.' if notice == 'sent' else
+                    ' ارسال پیام به مالک سرویس تأیید نشد؛ برای جلوگیری از ارسال تکراری، پیام خودکار دوباره ارسال نمی‌شود.')
+        await edit_or_answer(callback, f'✅ مقصد موجود در سرویس #{service_id} ثبت شد. کاربر می‌تواند از کانفیگ‌های من اطلاعات آن را دریافت کند.' + delivery,
             reply_markup=markup([[button('بازگشت به فهرست', f'{PREFIX}:list:0:{page}')]]))
     elif action == 'restore':
         # Conditional updates make old/double clicks harmless, including another admin's.

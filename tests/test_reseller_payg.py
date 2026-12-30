@@ -99,7 +99,7 @@ async def test_mode_switch_preserves_inventory_and_never_bills_old_history(finan
   await billing.configure_mode(s,a,'volume');await s.commit()
   assert a.total_bytes==21*GB and svc.reseller_reserved_used_baseline==5*GB
   svc.used_bytes=6*GB
-  assert await rs.release_reserved_volume(s,svc,a)==4*GB
+  assert await rs.release_reserved_volume(s,svc,a,refresh=False)==4*GB
   assert a.total_bytes==25*GB
 
 async def test_roll_back_debit_rolls_back_checkpoint(finance):

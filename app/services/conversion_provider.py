@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 
 from app.services.plan_conversion import GIB, parse_panel_expiry
+from app.services.usage_counters import counter, account_counters
 from app.services.xui_service import XuiService
 from app.services.pasarguard_service import PasarGuardService
 from app.xui.client import XUIClient
@@ -30,14 +31,18 @@ async def live_source(server, service):
         traffic = await XuiService().query_client(server, username)
         if not isinstance(traffic, dict):
             raise ValueError('Sanaei usage endpoint is unavailable; conversion paused safely.')
-        total = int(client.get('totalGB') or traffic.get('total') or traffic.get('totalGB') or 0)
-        if 'usedTraffic' in traffic or 'used_traffic' in traffic:
-            used = max(0, int(traffic.get('usedTraffic') or traffic.get('used_traffic') or 0))
-        elif 'up' in traffic or 'down' in traffic:
-            used = max(0, int(traffic.get('up') or 0) + int(traffic.get('down') or 0))
+        # Require genuine integer counters; null/invalid/partial is not zero.
+        total = counter(client['totalGB']) if 'totalGB' in client else counter(traffic.get('total', traffic.get('totalGB')))
+        if not traffic.get('usage_known', True):
+            used = None
+        elif 'usedTraffic' in traffic or 'used_traffic' in traffic:
+            used = counter(traffic.get('usedTraffic', traffic.get('used_traffic')))
         else:
+            up, down = counter(traffic.get('up')), counter(traffic.get('down'))
+            used = counter(up+down) if up is not None and down is not None else None
+        if used is None:
             raise ValueError('Sanaei did not report live used traffic; conversion paused safely.')
-        if total <= 0:
+        if total is None or total <= 0:
             raise ValueError('Unlimited or unknown source traffic cannot be converted.')
         expiry = parse_panel_expiry(client.get('expiryTime'))
         enabled_flag = client.get('enable')
@@ -48,11 +53,10 @@ async def live_source(server, service):
         found = await PasarGuardService().get_user(server, username)
         if not found:
             raise ValueError('Source client not found on PasarGuard panel.')
-        total = int(found.get('data_limit') or 0)
-        if 'used_traffic' not in found and 'used_bytes' not in found:
-            raise ValueError('PasarGuard did not report live usage; conversion paused safely.')
-        used = int(found.get('used_traffic') or found.get('used_bytes') or 0)
-        if total <= 0:
+        used, total = account_counters(found)
+        if used is None:
+            raise ValueError('Panel did not report live usage; conversion paused safely.')
+        if total is None or total <= 0:
             raise ValueError('Unlimited or unknown source traffic cannot be converted.')
         expiry = parse_panel_expiry(found.get('expire'))
         if str(found.get('status') or '').lower() != 'active':

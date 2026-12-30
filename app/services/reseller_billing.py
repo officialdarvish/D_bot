@@ -119,6 +119,9 @@ async def configure_mode(session,account,mode):
         if mode not in modes or (mode=='payg' and rate<=0):raise ValueError(f'{server.name}: enable {mode} and its tariff in server financial settings first.')
     old=getattr(account,'billing_mode','volume') or 'volume'
     if old==mode:return
+    from app.jobs.service_cleanup import unresolved_reseller_deletions
+    if await unresolved_reseller_deletions(session, account.id):
+        raise ValueError('Settle pending reseller deletions before changing billing mode.')
     from app.services.reseller_service import begin_reseller_cycle, unused_reseller_volume
     if old=='payg':
         await settle(session,account)

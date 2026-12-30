@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import asyncio
 from datetime import datetime
 
 from aiogram import Router, F
@@ -15,7 +16,7 @@ from app.database.models import ClientService, Server, ServerCategory, Plan, Use
 from app.services.plan_conversion import load_rules, quote_conversion, format_volume, format_conversion_preview, GIB
 from app.services.conversion_provider import live_source, set_enabled, create_converted
 from app.xui.client import SanaeiNodeApplyUnconfirmed
-from app.services.conversion_recovery import ensure_available, claim_message, READY
+from app.services.conversion_recovery import ensure_available, claim_message, mark_conversion_stage, PANEL_MUTATION_TIMEOUT, READY
 from app.services.incident_report import redact
 from app.services.service_deletion_audit import build_service_deletion_snapshot
 from app.jobs.service_cleanup import enqueue_service_deletion, record_completed_service_deletion
@@ -234,7 +235,7 @@ async def convert_confirm(callback: CallbackQuery, state: FSMContext, *, native:
                 status='reserved', source_remaining_bytes=quote['source_remaining_bytes'],
                 target_total_bytes=quote['destination_bytes'], source_rate_irt=quote['source_rate_irt'],
                 target_rate_irt=quote['destination_rate_irt'], expires_at=quote['expires_at'],
-                error=None, completed_at=None)
+                error='stage=disable_source: processing', completed_at=None, created_at=datetime.utcnow())
             if existing:
                 locked = await session.execute(update(ServiceConversion).where(
                     ServiceConversion.id == existing.id, ServiceConversion.status == READY
@@ -256,12 +257,16 @@ async def convert_confirm(callback: CallbackQuery, state: FSMContext, *, native:
             return
 
     try:
-        await set_enabled(source_server, source.xui_email or source.client_username, False)
+        await asyncio.wait_for(set_enabled(source_server, source.xui_email or source.client_username, False),
+                               timeout=PANEL_MUTATION_TIMEOUT)
         stage = 'create_target'
-        created = await create_converted(dest_server, dest_plan, username, quote['destination_bytes'], quote['expires_at'])
+        await asyncio.wait_for(mark_conversion_stage(conversion_id, SessionLocal, stage), timeout=30)
+        created = await asyncio.wait_for(create_converted(dest_server, dest_plan, username,
+                                         quote['destination_bytes'], quote['expires_at']), timeout=PANEL_MUTATION_TIMEOUT)
         stage = 'save_conversion'
-        async with SessionLocal() as session:
-            record = await session.get(ServiceConversion, conversion_id)
+        await asyncio.wait_for(mark_conversion_stage(conversion_id, SessionLocal, stage), timeout=30)
+        async with asyncio.timeout(PANEL_MUTATION_TIMEOUT), SessionLocal() as session:
+            record = await session.get(ServiceConversion, conversion_id, with_for_update=True)
             source_db = await session.get(ClientService, sid)
             if not record or not source_db or record.status != 'reserved':
                 raise RuntimeError('Conversion reservation changed unexpectedly.')
@@ -308,8 +313,8 @@ async def convert_confirm(callback: CallbackQuery, state: FSMContext, *, native:
             logger.exception('Plan conversion failed after reservation conversion_id=%s', conversion_id)
         # Never automatically retry ambiguous writes; an API timeout can mean creation succeeded.
         async with SessionLocal() as session:
-            record = await session.get(ServiceConversion, conversion_id) if conversion_id else None
-            if record and record.status != 'completed':
+            record = await session.get(ServiceConversion, conversion_id, with_for_update=True) if conversion_id else None
+            if record and record.status == 'reserved':
                 # Any panel mutation may have succeeded before a timeout/readback failure.
                 # Always hold the claimed source for manual reconciliation.
                 record.status = 'needs_review'

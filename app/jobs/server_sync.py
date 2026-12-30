@@ -257,6 +257,12 @@ async def sync_all_servers() -> None:
                             meta = dict(server.meta or {})
                             meta['sanaei_target_version'] = SANAEI_TARGET_VERSION
                             meta['sanaei_api_profile'] = 'panel-api-v3'
+                            # This is optional, sanitized, read-only diagnostics.
+                            # A 3.13.0 panel/failed read is not an empty queue.
+                            try:
+                                meta['sanaei_pending_deletes'] = await XuiService().pending_delete_diagnostics(server)
+                            except Exception:
+                                meta['sanaei_pending_deletes'] = XuiService.unavailable_pending_deletes()
                             server.meta = meta
                             await session.commit()
                             if old_ids != new_ids:
@@ -266,6 +272,14 @@ async def sync_all_servers() -> None:
                                 )
                             return server_id, 'xui', True, ''
                         await session.rollback()
+                        # Never present a stale clear queue as fresh if the
+                        # server cannot be read; preserve other metadata.
+                        server = await session.get(Server, server_id)
+                        if server and server.server_type == 'xui':
+                            meta = dict(server.meta or {})
+                            meta['sanaei_pending_deletes'] = XuiService.unavailable_pending_deletes()
+                            server.meta = meta
+                            await session.commit()
                         return server_id, 'xui', False, err
                     if server.server_type == 'mikrotik':
                         ok, err = await refresh_mikrotik_server(session, server)
