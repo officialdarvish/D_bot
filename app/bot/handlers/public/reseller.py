@@ -672,6 +672,17 @@ async def pick_available_reseller_username(session, server: Server, base_usernam
     return resolved
 
 
+def _reseller_effective_used_bytes(svc, raw):
+    """Exclude traffic carried over when a panel did not reset on renewal."""
+    current = max(0, int(raw or 0))
+    baseline = max(0, int(getattr(svc, 'traffic_baseline_bytes', 0) or 0))
+    if current < baseline:
+        # The provider subsequently reset the counter. Retire the offset.
+        svc.traffic_baseline_bytes = 0
+        return current
+    return current - baseline
+
+
 async def sync_reseller_service_from_panel(session, svc) -> bool | None:
     """Refresh reseller client usage from X-UI before showing it.
 
@@ -742,7 +753,7 @@ async def sync_reseller_service_from_panel(session, svc) -> bool | None:
             return False
         c = found.get('client') or {}
         tr = found.get('traffic') or {}
-        used = (tr.get('up', 0) or 0) + (tr.get('down', 0) or 0)
+        used = int(tr.get('up') or 0) + int(tr.get('down') or 0)
         total = tr.get('total') or c.get('totalGB') or c.get('total') or svc.total_bytes
         await apply_reseller_usage_delta(session, svc, _reseller_effective_used_bytes(svc, int(used or 0)))
         if total:

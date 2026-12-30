@@ -130,7 +130,7 @@ def sanaei_review_keyboard(order_id: int) -> InlineKeyboardMarkup:
     # First open the review instructions; the separate confirmation cannot be
     # reached by an old ordinary receipt approval button.
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text='⚠️ بررسی دستی سنایی', callback_data=f'order:node_review:{order_id}')
+        InlineKeyboardButton(text='🔎 بازبینی و تأیید دستی سنایی', callback_data=f'order:node_review:{order_id}')
     ]])
 
 
@@ -1524,7 +1524,23 @@ async def process_approved_order_background(
 
                 is_renewal_order = bool(service and order.service_id)
 
-                if is_renewal_order:
+                manual = meta.get('manual_sanaei')
+                if manual:
+                    # Use the normal paid/commission/delivery transaction, never call a panel mutation.
+                    if (not is_renewal_order or server.server_type != 'xui'
+                            or manual['service_id'] != service.id or manual['server_id'] != server.id
+                            or manual['plan_id'] != plan.id or manual['email'] != (service.xui_email or service.client_username)):
+                        raise RuntimeError('Manual renewal target changed')
+                    service.plan_id = plan.id
+                    service.total_bytes = manual['total']
+                    service.used_bytes = manual['used']
+                    service.traffic_baseline_bytes = 0
+                    service.expires_at = datetime.fromisoformat(manual['expires']) if manual['expires'] else None
+                    service.is_active = True
+                    service.disabled_at = service.disabled_reason = service.disabled_last_notified_at = None
+                    service.disabled_notify_count = 0
+                    sub_link = service.sub_link
+                elif is_renewal_order:
                     building_username = service.client_username or service.xui_email or username
                     if not order.checkout_key:await send_buyer_notice(bot, buyer_chat_id, service_building_text(building_username, plan.title, plan.volume_gb, plan.duration_days, action='تمدید'))
                     invoking = True
@@ -1670,7 +1686,7 @@ async def process_approved_order_background(
                         from app.services.receipt_status import receipt_failure_reason
                         order.status = 'failed'
                         meta = dict(order.pricing_meta or {})
-                        review = (invoking and not str(exc).startswith('Required inbound memberships are missing:')) or not order.receipt_file_id
+                        review = bool(meta.get('manual_sanaei')) or (invoking and not str(exc).startswith('Required inbound memberships are missing:')) or not order.receipt_file_id
                         meta.update(work_stage='review' if review else 'failed', work_at=datetime.utcnow().isoformat())
                         meta['receipt_last_failure'] = {'reason': receipt_failure_reason(exc), 'at': datetime.utcnow().isoformat()}
                         if isinstance(exc, SanaeiNodeApplyUnconfirmed):
@@ -1729,6 +1745,28 @@ async def process_approved_order_background(
             )
 
 
+async def verified_renewal(server, svc, plan, order):
+    """Read the primary only. The owner separately attests downstream node state."""
+    if not server or server.server_type != 'xui' or not server.is_active or svc.user_id != order.user_id:
+        raise ValueError('Wrong renewal target')
+    email = svc.xui_email or svc.client_username
+    found = await XuiService().find_client_any(server, email, exhaustive=True)
+    client = found['client']
+    traffic = found.get('traffic') or {}
+    quota = 0 if plan.is_unlimited else int(plan.volume_gb * 1024**3)
+    expiry = int(client['expiryTime'])
+    expires = datetime.utcfromtimestamp(expiry / 1000) if expiry else None
+    if (not email or client.get('email') != email or client.get('enable') not in (True, 'true', '1')
+            or (svc.xui_uuid and client.get('id') != svc.xui_uuid)
+            or int(client['totalGB']) != quota or bool(expiry) != bool(plan.duration_days)
+            or (expires and (expires <= datetime.utcnow() or
+                expires < order.created_at + timedelta(days=plan.duration_days, minutes=-2)))):
+        raise ValueError('Primary panel does not match the renewal')
+    return dict(service_id=svc.id, server_id=server.id, email=email, plan_id=plan.id,
+                total=quota, used=int(traffic.get('up') or 0) + int(traffic.get('down') or 0),
+                expires=expires.isoformat(timespec='seconds') if expires else None)
+
+
 @router.callback_query(F.data.startswith('order:node_review:'))
 async def sanaei_node_review_cb(callback: CallbackQuery):
     oid = int(callback.data.split(':')[-1])
@@ -1738,14 +1776,35 @@ async def sanaei_node_review_cb(callback: CallbackQuery):
         if not order or not can_review_order(callback.from_user.id, order) or order.status != 'failed' or not review:
             await safe_callback_answer(callback, 'سفارش نیازمند بررسی نیست یا دسترسی ندارید.', show_alert=True)
             return
-    await callback.message.answer(
-        '⚠️ تغییر ممکن است روی سرور اصلی یا بعضی نودها ثبت شده باشد.\n'
-        'فقط اگر بررسی کردید که عملیات قبلی اعمال نشده یا تغییرات آن کاملاً برگشت داده شده و تکرار موجب ساخت یا تمدید دوباره نمی‌شود، دکمه زیر را بزنید. '
-        'اگر عملیات قبلی انجام شده، دوباره اجرا نکنید و سفارش را دستی تطبیق دهید.',
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text='تأیید بررسی و تلاش مجدد', callback_data=f'order:approve:node_checked:{review["nonce"]}:{oid}')
-        ]]),
-    )
+        svc = await session.get(ClientService, order.service_id) if order.service_id else None
+        plan = await session.get(Plan, order.plan_id) if order.plan_id else None
+        server = await session.get(Server, svc.server_id) if svc else None
+        is_renewal = bool(svc and plan and server and server.server_type == 'xui'
+                          and svc.user_id == order.user_id and order.payment_method.startswith(
+                              ('renew:', 'wallet_renew', 'discount_renew')))
+    nodes = ', '.join(map(str, review.get('nodes', [])[:30])) or 'نامشخص'
+    text = (f'🔎 بازبینی سفارش #{oid} · نودهای تأییدنشده: {nodes}\n'
+            'وضعیت واقعی را روی پنل اصلی و تمام نودها بررسی کنید.\n')
+    rows = []
+    if is_renewal:
+        text += (f'سرویس #{svc.id} · {svc.xui_email or svc.client_username} · {plan.title}\n'
+                 'فقط پس از تأیید حجم، تاریخ، گروه و اینباندها روی همه نودها، تمدید انجام‌شده را ثبت کنید.\n')
+        try:
+            snapshot = await verified_renewal(server, svc, plan, order)
+        except Exception:
+            text += 'تطبیق پنل اصلی ناموفق بود. اطلاعات را بررسی و دوباره بازبینی کنید.\n'
+        else:
+            text += f"انقضای پنل اصلی (UTC): {snapshot['expires'] or 'نامحدود'}\n"
+            if callback.from_user.id in settings.admin_ids:
+                rows.append([InlineKeyboardButton(text='✅ همه نودها را بررسی کردم · ثبت بدون تمدید مجدد',
+                    callback_data=f'order:approve:node_done:{review["nonce"]}:{oid}')])
+    text += 'تلاش مجدد فقط در صورت عدم اعمال یا بازگردانی کامل عملیات قبلی مجاز است.'
+    rows.extend([
+        [InlineKeyboardButton(text='🔎 بازبینی دوباره', callback_data=f'order:node_review:{oid}')],
+        [InlineKeyboardButton(text='↻ عدم اعمال را بررسی کردم · تلاش مجدد',
+                              callback_data=f'order:approve:node_checked:{review["nonce"]}:{oid}')],
+    ])
+    await callback.message.answer(text, parse_mode=None, reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
     await safe_callback_answer(callback)
 
 
@@ -1792,7 +1851,22 @@ async def approve_order_cb(callback: CallbackQuery):
         node_review = (order.pricing_meta or {}).get('sanaei_node_review')
         is_review_confirmation = (callback.data or '').startswith('order:approve:node_checked:')
         explicitly_checked = bool(node_review and node_review.get('nonce') and (callback.data or '') == f'order:approve:node_checked:{node_review["nonce"]}:{oid}')
-        if node_review and not explicitly_checked:
+        manual = (callback.data or '').startswith('order:approve:node_done:')
+        snapshot = None
+        if manual:
+            if (not node_review or not node_review.get('nonce') or order.status != 'failed'
+                    or callback.from_user.id not in settings.admin_ids or not order.service_id
+                    or not order.payment_method.startswith(('renew:', 'wallet_renew', 'discount_renew'))
+                    or callback.data != f'order:approve:node_done:{node_review["nonce"]}:{oid}'):
+                return await safe_callback_answer(callback, 'تأیید دستی معتبر نیست.', show_alert=True)
+            try:
+                svc = await session.get(ClientService, order.service_id, with_for_update=True)
+                server = await session.get(Server, svc.server_id)
+                plan = await session.get(Plan, order.plan_id)
+                snapshot = await verified_renewal(server, svc, plan, order)
+            except Exception:
+                return await safe_callback_answer(callback, 'وضعیت پنل قابل تأیید نیست. سفارش تغییر نکرد.', show_alert=True)
+        if node_review and not explicitly_checked and not manual:
             await safe_callback_answer(callback, 'ابتدا وضعیت نودها را دستی بررسی کنید.', show_alert=True)
             await edit_admin_receipt_keyboard(bot, admin_receipt_chat_id, admin_receipt_message_id, sanaei_review_keyboard(oid))
             return
@@ -1813,7 +1887,10 @@ async def approve_order_cb(callback: CallbackQuery):
         meta = queued(meta, work_actor=admin_chat_id, receipt_chat=admin_receipt_chat_id,
                       receipt_message=admin_receipt_message_id)
         meta['receipt_processing_started_at'] = datetime.utcnow().isoformat()
-        if explicitly_checked:
+        if explicitly_checked or manual:
+            if manual:
+                meta['manual_sanaei'] = {**snapshot, 'actor': callback.from_user.id, 'nodes': node_review.get('nodes', [])}
+            meta.pop('miniapp_needs_review', None)
             meta.pop('sanaei_node_review', None)
             meta['sanaei_node_review_checked_at'] = datetime.utcnow().isoformat()
         order.pricing_meta = meta

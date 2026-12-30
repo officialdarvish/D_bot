@@ -107,7 +107,7 @@ class FreshCallbackOnlyMiddleware(BaseMiddleware):
         'report:home',  # Legacy persistent reports also open a fresh, gated menu.
         'rcmsg:', 'rcresolve:',  # Opaque case links are re-authorized by the receipt router.
         'receipt_exit:', 'pgadmin:confirm_reject:',
-        'rjoin:', 'paygwallet:review:', 'order:approve:', 'order:reject:', 'pending_receipts:', 'work:', 'receipt_archive:', 'receipt_restore:',
+        'rjoin:', 'paygwallet:review:', 'order:approve:', 'order:node_review:', 'order:reject:', 'pending_receipts:', 'work:', 'receipt_archive:', 'receipt_restore:',
         'wallet_topup:approve:', 'wallet_topup:reject:',
         'resadmin:access_approve:', 'resadmin:access_reject:', 'resadmin:access_payg:', 'resadmin:aw',
         'resadmin:req_approve:', 'resadmin:req_reject:', 'resadmin:req:',

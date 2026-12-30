@@ -204,3 +204,62 @@ def test_sanaei_pending_receipt_requires_explicit_review(receipts,monkeypatch):
         await buy.approve_order_cb(callback(bot,data=confirmation))
         assert len(queued)==1
     asyncio.run(run())
+
+
+def test_sanaei_manual_renewal_uses_snapshot_once(receipts, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from app.main import FreshCallbackOnlyMiddleware
+    assert 'order:node_review:10'.startswith(FreshCallbackOnlyMiddleware.ALLOWED_PREFIXES)
+    sessions, bot = receipts
+    expiry = int((datetime.now(timezone.utc) + timedelta(days=30)).timestamp()) * 1000
+    remote = dict(email='mine', enable=True, totalGB=30 * 1024**3, expiryTime=expiry)
+    lookup = AsyncMock(return_value={'client': remote, 'traffic': {'up': 12, 'down': 28}})
+    mutation = AsyncMock(side_effect=AssertionError('Must never renew again'))
+    monkeypatch.setattr(buy.XuiService, 'find_client_any', lookup)
+    monkeypatch.setattr(buy.XuiService, 'renew_client_on_plan', mutation)
+    monkeypatch.setattr(buy, 'send_renewal_confirmation', AsyncMock(return_value=SimpleNamespace(message_id=7)))
+    async def run():
+        async with sessions.begin() as s:
+            order = await s.get(Order, 10)
+            order.status, order.service_id, order.payment_method = 'failed', 1, 'renew:1'
+            order.pricing_meta = {'work_stage':'review', 'sanaei_node_review': {
+                'nonce':'test13', 'operation':'update', 'nodes':[13]}}
+            balance = (await s.get(User, 1)).wallet_balance
+        event = callback(bot, data='order:node_review:10')
+        event.message.answer = AsyncMock()
+        await buy.sanaei_node_review_cb(event)
+        buttons = codes(event.message.answer.await_args.kwargs['reply_markup'])
+        done = 'order:approve:node_done:test13:10'
+        assert done in buttons
+        queued = []
+        monkeypatch.setattr(buy, 'asyncio', SimpleNamespace(create_task=queued.append))
+        await buy.approve_order_cb(callback(bot, uid=77, data=done))
+        await buy.approve_order_cb(callback(bot, data=done.replace('test13', 'old')))
+        remote['enable'] = False
+        await buy.approve_order_cb(callback(bot, data=done))
+        assert not queued
+        remote['enable'] = True
+        await buy.approve_order_cb(callback(bot, data=done))
+        await buy.approve_order_cb(callback(bot, data=done))
+        assert len(queued) == 1
+        await queued[0]
+        await buy.approve_order_cb(callback(bot, data=done))
+        async with sessions() as s:
+            order = await s.get(Order, 10)
+            assert order.status == 'paid' and order.service_id == 1
+            assert order.pricing_meta['manual_sanaei']['actor'] == 99
+            assert (await s.get(User, 1)).wallet_balance == balance
+            svc = await s.get(ClientService, 1)
+            assert svc.used_bytes == 40 and svc.expires_at == datetime.utcfromtimestamp(expiry / 1000)
+        mutation.assert_not_awaited()
+        buy.send_renewal_confirmation.assert_awaited_once()
+        buy.apply_purchase_commission.assert_awaited_once()
+    asyncio.run(run())
+
+
+def test_reseller_counter_offset_and_delayed_reset():
+    from app.bot.handlers.public.reseller import _reseller_effective_used_bytes as used
+    service = SimpleNamespace(traffic_baseline_bytes=120)
+    assert used(service, 140) == 20
+    assert used(service, 12) == 12
+    assert used(service, 130) == 130
