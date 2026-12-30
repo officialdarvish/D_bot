@@ -4,6 +4,8 @@
 
 <p align="center"><strong>VPN subscriptions, payments and reseller management on Telegram.</strong><br><a href="README_FA.md">فارسی</a></p>
 
+<p align="center"><a href="LICENSE"><img src="https://img.shields.io/badge/License-Proprietary-red" alt="License: Proprietary" /></a></p>
+
 <a id="features"></a>
 
 ## ✨ Features
@@ -42,5 +44,9 @@ For direct source launches without Docker, [build and verify the frontend export
 ---
 
 Anonymous install counting is enabled by default and uses a random install ID. [Data and settings](integrations/installation_counter/README.md)
+
+## License
+
+D BOT is proprietary, source-available software; public access is not an open-source grant. Personal and commercial operation require a valid authorization. Redistribution, resale of the software, rebranding and circumvention of licensing controls are prohibited except as expressly authorized or required by law. Third-party rights and previously granted rights remain intact. See the [authoritative English license](LICENSE) and [Persian translation](LICENSE.fa.md).
 
 Maintained by [@officialdarvish](https://github.com/officialdarvish). D BOT’s name, logo and attribution must be preserved. [Source license](LICENSE) · [Design notice](DESIGN_COPYRIGHT.md)

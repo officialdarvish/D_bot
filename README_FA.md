@@ -4,6 +4,8 @@
 
 <p align="center" dir="rtl"><strong>فروش اشتراک VPN، دریافت پرداخت و مدیریت نمایندگی در تلگرام.</strong><br><a href="README.md">English</a></p>
 
+<p align="center"><a href="LICENSE"><img src="https://img.shields.io/badge/License-Proprietary-red" alt="License: Proprietary" /></a></p>
+
 <a id="features"></a>
 
 ## ✨ امکانات
@@ -42,5 +44,9 @@ bash <(curl -fsSL https://raw.githubusercontent.com/officialdarvish/D_bot/main/i
 ---
 
 آمار ناشناس نصب به‌صورت پیش‌فرض فعال است و از شناسهٔ تصادفی نصب استفاده می‌کند. [داده‌ها و تنظیمات](integrations/installation_counter/README.md)
+
+## مجوز نرم‌افزار (License)
+
+D BOT نرم‌افزاری اختصاصی با سورس قابل مشاهده است؛ دسترسی عمومی به معنای مجوز متن‌باز نیست. استفاده شخصی و تجاری نیازمند اجازه معتبر است. توزیع، فروش مجدد خود نرم‌افزار، تغییر برند و دور زدن کنترل‌های مجوز ممنوع‌اند مگر در حدود اجازه صریح یا قانون. حقوق اشخاص ثالث و مجوزهای معتبر پیشین محفوظ‌اند. [متن انگلیسی مرجع](LICENSE) و [ترجمه فارسی](LICENSE.fa.md) را بخوانید.
 
 مدیر پروژه [@officialdarvish](https://github.com/officialdarvish). نام، لوگو و انتساب D BOT باید حفظ شوند. [مجوز سورس](LICENSE) · [حقوق طراحی](DESIGN_COPYRIGHT.md)

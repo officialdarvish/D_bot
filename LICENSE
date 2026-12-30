@@ -1,14 +1,151 @@
-Darvish D Bot - Custom Source License
+D BOT — CUSTOM PROPRIETARY SOFTWARE LICENSE
+Version 1.0
 
 Copyright (c) 2026 Darvish Bot Owner.
-All rights reserved.
+All rights reserved in the original D BOT material.
 
-This source code, design, documentation, and related project files belong to the Darvish Bot owner.
+1. Scope and ownership
 
-You are not allowed to copy, redistribute, resell, publish, modify for redistribution, or use this project source code in another public or private product unless you have received explicit permission from the project owner.
+"Licensor" means the lawful copyright holder(s) of the original D BOT material,
+identified in the project as Darvish Bot Owner (@officialdarvish). "Software"
+means the original D BOT source code, object code, documentation, designs,
+visual assets and related materials in which the Licensor holds the relevant
+rights. This License does not transfer ownership or apply to third-party
+material to the extent governed by other terms (see Section 8). Rights in
+trademarks, names and logos are reserved to their respective owners.
 
-Rebranding, white-labeling, or removing or replacing the D BOT name, logo, visual identity, origin attribution, or copyright notices requires the project owner’s specific prior written permission. This restriction applies to manual changes and changes made with automated tools, including AI. Authorized edits to messages and button labels do not grant permission to change the product identity. Third-party work retains its own license terms.
+2. Limited permission
 
-Permission requests must be made through the official project links listed in the README files.
+Public availability of the repository is not an open-source license. Except
+for rights expressly granted under this License, an applicable separate
+authorization, or mandatory law, no right to install, run, copy, modify,
+distribute, sublicense or commercially exploit the Software is granted.
 
-This software is provided without warranty of any kind. The project owner is not responsible for misuse, server misconfiguration, third-party panel issues, payment provider issues, or any damages caused by deployment or operation.
+A valid license issued by the Licensor, including a valid electronic license
+or a written agreement, grants a limited, non-exclusive, non-transferable
+and non-sublicensable right to install, configure and operate the authorized
+version of the Software for the licensed personal or commercial purpose and
+within the scope, duration, deployment and feature limits of that grant.
+Copies reasonably necessary for authorized installation, operation and backup
+are permitted for those purposes only. No ownership passes to the licensee.
+An activation code is not an assignment of rights; it does not by itself
+authorize redistribution or use beyond its scope.
+
+3. Restricted use and distribution
+
+Unless the Licensor has expressly authorized the specific activity in writing,
+the licensee may not:
+(a) sell, resell, rent, sublicense, transfer, publish, distribute or otherwise
+    supply the Software or copies of it to others, commercially or otherwise;
+(b) redistribute original or modified versions, publish repackaged builds,
+    or operate an unauthorized software distribution, hosting or licensing
+    service using the Software;
+(c) reproduce or adapt the Software or incorporate its protected material
+    into a separate product or derivative work for development, publication
+    or distribution outside the permissions expressly granted;
+(d) falsely represent authorship, ownership, affiliation or endorsement.
+
+A commercial operation expressly authorized by a valid D BOT license is
+distinct from redistribution or resale of D BOT itself. These restrictions
+do not prevent an authorized operator from selling its own customer services
+within the scope of its license.
+
+4. Branding and attribution
+
+The D BOT name, logo, original visual identity and origin attribution must be
+preserved. Removing, obscuring, falsifying or replacing copyright notices,
+license notices, branding or attribution, including white-labeling, requires
+the Licensor's specific prior written permission where the Licensor owns the
+relevant rights. Authorized editing of messages, labels and operational
+settings within the existing branding does not grant rebranding rights.
+Third-party notices must also be retained as their licenses require.
+
+5. License protection
+
+The licensee must not remove, disable, tamper with, evade or bypass the
+Software's licensing, activation, validation or feature-entitlement controls,
+fabricate license credentials, or distribute methods or modified copies
+intended to defeat those controls, except to the extent that a mandatory
+legal right permits such conduct. This provision does not restrict lawful
+exercise of rights under applicable third-party licenses.
+
+6. Separate commercial authorizations
+
+The Licensor may grant additional permissions, including commercial,
+redistribution, modification or branding rights, by a separate written
+agreement. Such an agreement controls only within its express scope and
+does not imply a general permission for others. A licensee must comply with
+applicable law and the terms of services and third-party products it uses.
+
+7. Term and termination
+
+The license continues for the term specified in its grant. It expires on
+expiration of that grant unless renewed. Subject to mandatory law and any
+applicable written agreement, the Licensor may terminate the license by
+notice for a material breach; for a remediable breach, any applicable
+contractual or statutory notice and cure period must be respected. Deliberate
+unauthorized distribution or circumvention may justify immediate termination
+where legally permitted.
+
+Upon valid termination or expiry, the licensee must cease use of the
+proprietary Software and cease making or supplying unauthorized copies,
+and delete or return proprietary copies as required by the applicable grant,
+except copies retained under a legal obligation. This does not require the
+destruction of the licensee's own data or impair rights in third-party material.
+Ownership, attribution, accrued obligations, disclaimers, limitations and
+other provisions intended to survive remain effective as permitted by law.
+
+8. Third-party material and existing rights
+
+Third-party components, dependencies, fonts, icons, upstream code,
+trademarks and other assets are governed by their respective licenses and
+rights. Their notices, source-availability obligations, redistribution and
+modification permissions, and other applicable requirements are preserved.
+If a third-party license or mandatory law grants a right inconsistent with
+this document, that right prevails within its applicable scope. Nothing
+herein purports to relicense another party's material or impose additional
+restrictions on rights granted under its license.
+
+This License applies prospectively to the proprietary material distributed
+under it. It does not retroactively revoke rights already validly granted
+under an earlier license, a separate agreement, or applicable law. Public
+hosting on GitHub also remains subject to GitHub's applicable terms,
+including viewing and forking rights within the service. No broader right
+to exploit proprietary material is granted merely by that availability.
+
+9. Disclaimer of warranty
+
+TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW AND EXCEPT AS EXPRESSLY
+AGREED IN WRITING, THE SOFTWARE IS PROVIDED AS IS AND AS AVAILABLE, WITHOUT
+EXPRESS, IMPLIED OR STATUTORY WARRANTIES, INCLUDING WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, NON-INFRINGEMENT,
+AVAILABILITY, ACCURACY OR UNINTERRUPTED OPERATION. The licensee is responsible
+for lawful deployment, configuration, backups, security and its own services.
+Mandatory consumer rights and any non-excludable warranties remain unaffected.
+
+10. Limitation of liability
+
+TO THE MAXIMUM EXTENT PERMITTED BY LAW, THE LICENSOR IS NOT LIABLE FOR
+INDIRECT, INCIDENTAL, SPECIAL OR CONSEQUENTIAL DAMAGES, LOSS OF PROFITS OR
+DATA, BUSINESS INTERRUPTION OR LOSSES ARISING FROM THIRD-PARTY SERVICES,
+PAYMENT PROVIDERS, PANELS, NETWORK OUTAGES OR MISCONFIGURATION. Where lawful,
+the Licensor's aggregate liability arising under this License is limited to
+the fees actually paid to the Licensor for the affected Software license
+during the twelve months preceding the event giving rise to the claim.
+Nothing excludes or limits liability for fraud, intentional misconduct,
+gross negligence, death or personal injury, or any liability or remedy that
+cannot lawfully be excluded or limited.
+
+11. General provisions and contact
+
+If a provision is unenforceable, the remaining provisions continue to the
+extent permitted by law. No failure to enforce a right is a waiver of it.
+Applicable mandatory law and competent courts are not displaced by this
+License. A separate written agreement may specify governing law and forum
+subject to mandatory law. The English text is the authoritative version;
+translations are provided for convenience, subject to mandatory law.
+
+For license requests or written authorizations, use the official project
+contacts listed in README.md or README_FA.md:
+https://github.com/officialdarvish/D_bot
+https://t.me/itsme_Darvish
