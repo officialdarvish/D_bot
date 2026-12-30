@@ -158,7 +158,9 @@ async def refresh_panel_snapshot(session, svc, *, server=None):
             remote = found
             baseline = int(getattr(svc, 'traffic_baseline_bytes', 0) or 0)
             used = MikroTikService.logical_used_bytes(remote, baseline, svc.used_bytes or 0)
-            total = MikroTikService.logical_total_bytes(remote, baseline, svc.total_bytes or 0)
+            total = MikroTikService.logical_total_bytes(remote, baseline)
+            if used is None or total is None:
+                return None
             enabled = MikroTikService().user_is_active(remote, svc.is_active)
         usage_known, total_known = used is not None, total is not None
         if getattr(svc,'reseller_id',None) and not (usage_known and total_known):
@@ -170,7 +172,7 @@ async def refresh_panel_snapshot(session, svc, *, server=None):
         if kind != 'mikrotik' and getattr(svc,'reseller_id',None):
             used, baseline = effective_used(used, int(svc.traffic_baseline_bytes or 0))
             total = logical_quota(total, baseline)
-            if total is None: return None
+            if used is None or total is None: return None
             if used < int(svc.used_bytes or 0): return None
         if getattr(svc,'reseller_id',None) and used < int(svc.used_bytes or 0): return None
         if not apply_panel_expiry(svc, remote, kind):

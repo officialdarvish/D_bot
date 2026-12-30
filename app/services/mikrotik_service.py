@@ -275,6 +275,16 @@ class MikroTikService:
                         if success_key:
                             self.last_successful_auth_secret = success_key
                     return data
+                # A 404 for a router, a reverse-proxy route, or an HTML response
+                # does not prove that the requested user is absent.
+                if (method.upper() in {'GET', 'DELETE'} and
+                    re.fullmatch(r'/routers/[^/]+/users/[^/]+', path) and
+                    resp.status_code == 404 and
+                    'application/json' in resp.headers.get('content-type', '').lower() and
+                    str(data.get('error') or data.get('detail') or '').strip().casefold() in
+                        {'user not found', 'username not found', 'user does not exist'}):
+                    from app.services.panel_presence import PanelUserMissing
+                    raise PanelUserMissing('MikroTik user not found')
                 errors.append(str(data.get('error') or data.get('detail') or f'HTTP {resp.status_code}'))
 
                 if auth and idx == 0:
@@ -434,8 +444,8 @@ class MikroTikService:
                 raise RuntimeError('MikroTik returned an invalid user snapshot.')
             return found
         except RuntimeError as exc:
-            msg = str(exc).lower()
-            if any(s in msg for s in ('not found', 'not exist', '404')):
+            from app.services.panel_presence import is_confirmed_missing
+            if is_confirmed_missing(exc):
                 return None
             raise
 
@@ -447,45 +457,32 @@ class MikroTikService:
             return max(int(default or 0), 0)
 
     @classmethod
-    def raw_used_bytes(cls, user: dict[str, Any] | None, fallback: int = 0) -> int:
+    def raw_used_bytes(cls, user: dict[str, Any] | None, fallback: int | None = None) -> int | None:
+        """Strict evidence for accounting. A missing, malformed or negative value is unknown."""
+        from app.services.usage_counters import counter
         if not isinstance(user, dict):
-            return cls._int_value(fallback)
+            return None
         for key in ('used_bytes', 'bytes_used', 'used', 'usage_bytes', 'traffic_used_bytes', 'consumed_bytes'):
-            if key in user and user.get(key) not in (None, ''):
-                return cls._int_value(user.get(key), fallback)
-        return cls._int_value(fallback)
+            if key in user:
+                return counter(user[key])
+        return None
 
     @classmethod
-    def logical_used_bytes(cls, user: dict[str, Any] | None, baseline_bytes: int = 0, fallback: int = 0) -> int:
-        """Return traffic consumed in the current D Bot renewal cycle.
-
-        The current MikroTik panel API exposes an ever-increasing usage counter
-        but no traffic-reset endpoint. D Bot therefore stores the counter value
-        at renewal as a baseline and reports only traffic above that baseline.
-        """
-        raw = cls.raw_used_bytes(user, fallback)
-        baseline = cls._int_value(baseline_bytes)
-        if baseline <= 0:
-            return raw
-        if raw >= baseline:
-            return raw - baseline
-        # If the remote script really reset its counter later, the raw value is
-        # already current-cycle traffic. Keep the baseline for quota translation.
-        return raw
+    def logical_used_bytes(cls, user: dict[str, Any] | None, baseline_bytes: int = 0, fallback: int | None = None) -> int | None:
+        from app.services.usage_counters import effective_used
+        used, _ = effective_used(cls.raw_used_bytes(user), baseline_bytes)
+        return used
 
     @classmethod
-    def logical_total_bytes(cls, user: dict[str, Any] | None, baseline_bytes: int = 0, fallback: int = 0) -> int:
+    def logical_total_bytes(cls, user: dict[str, Any] | None, baseline_bytes: int = 0, fallback: int | None = None) -> int | None:
+        from app.services.usage_counters import counter, logical_quota
         if not isinstance(user, dict):
-            return cls._int_value(fallback)
-        raw_total = cls._int_value(user.get('volume_bytes'), fallback)
-        baseline = cls._int_value(baseline_bytes)
-        if raw_total <= 0:
-            return cls._int_value(fallback)
-        if baseline > 0 and raw_total > baseline:
-            return raw_total - baseline
-        # Some future panel versions may reset the raw counter natively and keep
-        # the quota non-cumulative. In that case preserve the expected local quota.
-        return raw_total or cls._int_value(fallback)
+            return None
+        raw_total = counter(user.get('volume_bytes'))
+        baseline = counter(baseline_bytes)
+        if baseline is None:
+            return None
+        return logical_quota(raw_total, baseline)
 
     async def update_user(
         self,
@@ -566,7 +563,9 @@ class MikroTikService:
         if not before:
             raise RuntimeError(f'MikroTik user not found: {username}')
 
-        raw_before = self.raw_used_bytes(before, previous_used_bytes)
+        raw_before = self.raw_used_bytes(before)
+        if raw_before is None:
+            raise RuntimeError("MikroTik renewal requires a valid pre-renewal traffic counter")
         days = max(int(expire_days or 0), 0)
 
         # Native panel renewal: reset usage + enable user + fresh expiry.
@@ -595,8 +594,11 @@ class MikroTikService:
             await self.enable_user(server, username)
             after = await self.get_user(server, username) or after
 
-        raw_after = self.raw_used_bytes(after, 0)
-        remote_total = self._int_value(after.get('volume_bytes'))
+        from app.services.usage_counters import counter
+        raw_after = self.raw_used_bytes(after)
+        remote_total = counter(after.get('volume_bytes'))
+        if raw_after is None or remote_total is None:
+            raise RuntimeError("MikroTik renewal did not return valid post-renewal counters")
 
         # A connected user can consume a small amount immediately after renewal,
         # so allow a tiny post-reset window. A counter that remains at/above the

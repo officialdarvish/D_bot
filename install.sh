@@ -493,9 +493,20 @@ get_project(){
     # D Bot-like remote install: clone repo automatically.
     info "Downloading project from: ${REPO_URL}"
     if [ -d "${APP_DIR}/.git" ]; then
+      # A configured installation has already been excluded by main(). For
+      # recovery of an interrupted install, never fetch moving main into the
+      # existing checkout. If its verifier is unavailable, preserve the files.
+      local selected release_tag target
       git -C "$APP_DIR" -c core.fileMode=false diff --quiet HEAD -- || fail "Tracked changes found. Review before updating."
-      git -C "$APP_DIR" fetch origin "$BRANCH" || fail "Fetch failed. Existing source retained."
-      git -C "$APP_DIR" merge --ff-only FETCH_HEAD || fail "Cannot fast-forward the existing checkout."
+      [ -f "$APP_DIR/scripts/dbot_release_gate.py" ] || fail "Interrupted installation has no official release verifier. Existing source retained. Resume using a verified release ZIP in a clean path."
+      selected="$(python3 "$APP_DIR/scripts/dbot_release_gate.py")" || fail "Official published release verification failed. Existing source retained."
+      read -r release_tag target <<< "$selected"
+      [[ "$release_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-build\.[1-9][0-9]*$ && "$target" =~ ^[0-9a-f]{40}$ ]] || fail "Invalid release verification result."
+      git -C "$APP_DIR" fetch --no-tags https://github.com/officialdarvish/D_bot.git "refs/tags/$release_tag" || fail "Fetch failed. Existing source retained."
+      [ "$(git -C "$APP_DIR" rev-parse --verify 'FETCH_HEAD^{commit}')" = "$target" ] || fail "Published release tag changed; existing source retained."
+      git -C "$APP_DIR" merge-base --is-ancestor HEAD "$target" || fail "Divergent history. Existing source retained."
+      git -C "$APP_DIR" -c core.fileMode=false checkout --detach "$target" || fail "Cannot select the published release."
+      [ -s "$APP_DIR/scripts/setup_web_ssl.sh" ] || fail "Published release source incomplete; refusing branch asset fallback."
     else
       # Git refuses an occupied destination without deleting existing data.
       git clone --depth 1 --branch "$BRANCH" "$REPO_URL" "$APP_DIR"

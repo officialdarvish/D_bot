@@ -56,7 +56,10 @@ def test_retry_backoff_is_bounded_and_increasing():
 
 def test_panel_not_found_counts_as_success_state():
     panel_missing, _retry_delay = _import_cleanup_helpers()
-    assert panel_missing(RuntimeError('404 record not found')) is True
+    from app.services.panel_presence import PanelUserMissing
+    assert panel_missing(PanelUserMissing('Synthetic verified absence')) is True
+    assert panel_missing(RuntimeError('404 record not found')) is False
+    assert panel_missing(RuntimeError('404 router not found')) is False
     assert panel_missing(RuntimeError('connect failed: timed out')) is False
 
 

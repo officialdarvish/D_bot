@@ -18,7 +18,7 @@ def test_paging_exact_name_and_authoritative_subscription(monkeypatch):
     svc=NxService();calls=[]
     async def request(s,method,path,**kwargs):
         calls.append((method,path,kwargs))
-        return {'items':[user(name='buyer-extra'),user()],'total':2}
+        return {'items':[user(id=5,name='buyer-extra'),user()],'total':2}
     monkeypatch.setattr(svc,'_request',request)
     found=asyncio.run(svc.get_user(server(),'buyer'))
     assert found['used_traffic']==300 and found['data_limit']==10000

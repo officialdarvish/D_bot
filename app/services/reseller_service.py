@@ -221,13 +221,11 @@ async def release_reserved_volume(session: AsyncSession, service: ClientService,
     if not reseller:
         return 0
 
-    # Best effort: refresh the panel counter before settling, so a manual delete
-    # returns the correct unused amount. Failures must not block local cleanup.
+    # Compatibility callers requesting a refresh must fail closed on missing
+    # or unverified data. Actual deletion uses the durable freeze/read path.
     if refresh:
-        try:
-            await sync_reseller_service_panel_snapshot(session, service)
-        except Exception:
-            pass
+        if await sync_reseller_service_panel_snapshot(session, service, strict_server=True) is not True:
+            raise ValueError('Final reseller usage is not verified; settlement unchanged.')
 
     from app.services.reseller_billing import is_payg, settle
     if is_payg(reseller):
@@ -383,10 +381,12 @@ async def sync_reseller_service_panel_snapshot(session: AsyncSession, service: C
                     if not service.client_username:
                         service.client_username = service.xui_email
                     baseline = int(getattr(service, 'traffic_baseline_bytes', 0) or 0)
-                    effective_used = MikroTikService.logical_used_bytes(found, baseline, service.used_bytes or 0)
-                    await apply_reseller_usage_delta(session, service, effective_used, confirmed_reset=False)
-                    if found.get('volume_bytes') is not None:
-                        service.total_bytes = MikroTikService.logical_total_bytes(found, baseline, service.total_bytes or 0)
+                    used = MikroTikService.logical_used_bytes(found, baseline)
+                    total = MikroTikService.logical_total_bytes(found, baseline)
+                    if used is None or total is None:
+                        continue
+                    await apply_reseller_usage_delta(session, service, used, confirmed_reset=False)
+                    service.total_bytes = total
                     service.is_active = not bool(found.get('disabled') or found.get('expired'))
                     await session.flush()
                     return True

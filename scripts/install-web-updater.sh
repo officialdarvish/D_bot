@@ -14,6 +14,7 @@ esac
 mkdir -p "$app_dir/.web-update" /usr/local/lib
 chown root:10001 "$app_dir/.web-update"
 chmod 3770 "$app_dir/.web-update"
+install -m 700 "$app_dir/scripts/dbot_release_gate.py" /usr/local/lib/dbot_release_gate.py
 install -m 700 "$app_dir/scripts/web-update-worker.py" /usr/local/lib/dbot-web-update-worker.py
 cat > /etc/systemd/system/dbot-web-update.service <<EOF
 [Unit]

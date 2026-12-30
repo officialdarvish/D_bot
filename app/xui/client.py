@@ -19,10 +19,10 @@ GB = 1024 ** 3
 # The modern JSON Client API remains compatible with 3.8.x and later.
 # Target is the release contract reviewed/tested by D BOT, not the live server version.
 SANAEI_MIN_API_VERSION = "3.8.0"
-SANAEI_TARGET_VERSION = "3.13.0"
+SANAEI_TARGET_VERSION = "3.13.5"
 
 
-# Fixed enums from Sanaei v3.13.0 ClientNodeApplyResponse. Do not retain raw
+# The unchanged v3.13.0/v3.13.5 ClientNodeApplyResponse contract. Do not retain raw
 # provider messages, request URLs, client identities, or arbitrary reason text.
 _NODE_STATUSES = frozenset({"applied", "pending", "failed"})
 _NODE_REASONS = frozenset({"deferred", "downstream_pending", "timeout", "busy", "push_failed", "local_save_failed"})
@@ -424,6 +424,7 @@ class XUIClient:
         # ReadTimeout after only 12 seconds. Mutating POST requests are NOT
         # retried here because the panel may have completed them before the
         # connection timed out; renewal code reconciles those operations first.
+        require_json = bool(kwargs.pop("_require_json", False))
         retry_safe = bool(kwargs.pop("_retry_safe", False)) or str(method).upper() in {"GET", "HEAD", "OPTIONS"}
         attempts = self.read_retry_attempts if retry_safe else 1
         last_exc: BaseException | None = None
@@ -444,6 +445,8 @@ class XUIClient:
                     return data
                 text = response.text.strip()
                 if not text:
+                    if require_json:
+                        raise RuntimeError("Sanaei JSON response unavailable")
                     return {"success": response.is_success}
                 try:
                     data = json.loads(text)
@@ -451,6 +454,8 @@ class XUIClient:
                         self.last_error = self._error_message(data)
                     return data
                 except Exception:
+                    if require_json:
+                        raise RuntimeError("Sanaei JSON response unavailable") from None
                     return {"success": response.is_success, "raw": text}
             except Exception as exc:
                 if not retry_safe or not self._is_transient_transport_error(exc) or attempt >= attempts - 1:
@@ -560,12 +565,18 @@ class XUIClient:
         ):
             try:
                 data = await self._client_api_request(method, path, _retry_safe=True)
-                if not self._is_success(data):
+                if not self._is_success(data) or (strict and (
+                    not isinstance(data, dict) or data.get("success") is not True
+                )):
                     continue
                 obj = self._obj(data)
                 if isinstance(obj, list):
+                    if strict and any(not isinstance(x, dict) for x in obj):
+                        raise RuntimeError("Invalid Sanaei inbound record")
                     return [x for x in obj if isinstance(x, dict)]
                 if isinstance(obj, dict) and isinstance(obj.get("inbounds"), list):
+                    if strict and any(not isinstance(x, dict) for x in obj["inbounds"]):
+                        raise RuntimeError("Invalid Sanaei inbound record")
                     return [x for x in obj["inbounds"] if isinstance(x, dict)]
             except Exception:
                 continue
@@ -711,6 +722,81 @@ class XUIClient:
         return await self._client_api_request(
             "DELETE", f"/panel/api/clients/hwids/{quote(clean, safe='')}/{device_id}"
         )
+
+    async def direct_node_ids(self) -> list[int]:
+        """Read official NodeView records; never persist node addresses or secrets."""
+        data = await self._client_api_request("GET", "/panel/api/nodes/list")
+        if not isinstance(data, dict) or data.get("success") is not True:
+            raise RuntimeError("Sanaei node list unavailable")
+        rows = data.get("obj")
+        if not isinstance(rows, list):
+            raise RuntimeError("Invalid Sanaei node list")
+        ids: set[int] = set()
+        for row in rows:
+            if not isinstance(row, dict):
+                raise RuntimeError("Invalid Sanaei node record")
+            # Transitive nodes cannot be queried by pendingDeletes on this panel.
+            transitive = row.get("transitive", False)
+            if type(transitive) is not bool:
+                raise RuntimeError("Invalid Sanaei node scope")
+            if transitive:
+                continue
+            node_id = row.get("id")
+            if type(node_id) is not int or not 0 < node_id <= 2**63 - 1 or node_id in ids:
+                raise RuntimeError("Invalid Sanaei node ID")
+            ids.add(node_id)
+        if rows and not ids:
+            raise RuntimeError("No direct node found in nonempty Sanaei node list")
+        return sorted(ids)
+
+    async def read_pending_delete_summary(self, node_id: int) -> dict[str, int]:
+        """v3.13.5 local queue diagnostics; the documented POST is read-only.
+
+        Request only one row plus the aggregate in a single consistent snapshot.
+        Do not retain, log or return the sensitive email/cursor, even if present.
+        Missing/invalid responses, older unsupported routes, permissions failures
+        and network failures are *unavailable*, never proof of a clear queue.
+        """
+        if type(node_id) is not int or not 0 < node_id <= 2**63 - 1:
+            raise ValueError("Invalid Sanaei node ID")
+        try:
+            data = await self._client_api_request(
+                "POST", f"/panel/api/nodes/pendingDeletes/{node_id}",
+                json={"limit": 1, "includeSummary": True},
+                headers={"Cache-Control": "no-store"}, _retry_safe=True, _require_json=True,
+            )
+            if not isinstance(data, dict) or data.get("success") is not True:
+                raise ValueError()
+            obj = data.get("obj")
+            if (not isinstance(obj, dict) or type(obj.get("nodeId")) is not int
+                    or obj["nodeId"] != node_id or not isinstance(obj.get("items"), list)
+                    or len(obj["items"]) > 1 or type(obj.get("hasMore")) is not bool
+                    or not isinstance(obj.get("nextCursor"), str)):
+                raise ValueError()
+            summary = obj.get("summary")
+            if not isinstance(summary, dict) or not isinstance(summary.get("countsByReason"), dict):
+                raise ValueError()
+            def valid_count(value):
+                if type(value) is not int or not 0 <= value <= 2**63 - 1:
+                    raise ValueError()
+                return value
+            pending = valid_count(summary.get("totalPending"))
+            quarantined = valid_count(summary.get("quarantined"))
+            reasons = summary["countsByReason"]
+            # The documented counts partition pending; quarantine excludes ordinary.
+            counts = {key: valid_count(reasons.get(key)) for key in (
+                "ordinary", "originalIdentityUnavailable", "receiverIdentityMismatch",
+                "boundPeerRequired", "other",
+            )}
+            if (sum(counts.values()) != pending or pending - counts["ordinary"] != quarantined
+                    or bool(obj["items"]) != bool(pending) or obj["hasMore"] != (pending > 1)):
+                raise ValueError()
+            return {"pending_count": pending, "quarantined_count": quarantined}
+        except Exception:
+            # Provider text may contain the cursor/client identity. Do not copy
+            # exception chains or the transport's last response into diagnostics.
+            self.last_error = "Sanaei pending deletion diagnostics unavailable"
+            raise RuntimeError(self.last_error) from None
 
     async def set_client_hwid_limit(self, email: str, limit_hwid: int) -> Any:
         """Update only the HWID limit through v3.8.0 bulkAdjust.
@@ -893,9 +979,13 @@ class XUIClient:
 
     async def delete_client_by_email(self, email: str, *, keep_traffic: bool = False) -> Any:
         query = "?keepTraffic=1" if keep_traffic else ""
-        return await self._client_api_request(
-            "POST", f"/panel/api/clients/del/{quote(str(email), safe='')}{query}"
+        data = await self._client_api_request(
+            "POST", f"/panel/api/clients/del/{quote(str(email), safe='')}{query}", _require_json=True
         )
+        # An HTML login/proxy page or empty success envelope cannot verify deletion.
+        if not isinstance(data, dict) or data.get("success") is not True:
+            raise RuntimeError("Sanaei delete response unverified")
+        return data
 
     async def attach_client(self, email: str, inbound_ids: Iterable[int]) -> Any:
         ids = self._clean_int_ids(inbound_ids)
@@ -1246,63 +1336,94 @@ class XUIClient:
         needle = email.strip().casefold()
 
         def unpack(data):
-            obj = self._obj(data)
+            if not isinstance(data, dict) or data.get("success") is not True:
+                raise RuntimeError("Sanaei client enumeration unavailable")
+            obj = data.get("obj")
             if isinstance(obj, list):
                 return obj, None
             if isinstance(obj, dict):
+                totals = [obj[k] for k in ("total", "totalCount", "totalRecords") if k in obj]
+                if (any(type(value) is not int or value < 0 for value in totals)
+                        or len(set(totals)) > 1):
+                    raise RuntimeError("Invalid Sanaei client count")
+                total = totals[0] if totals else None
                 for key in ("items", "list", "rows", "clients", "data"):
                     if isinstance(obj.get(key), list):
-                        total = next((obj[k] for k in ("total", "totalCount", "totalRecords")
-                                      if isinstance(obj.get(k), int)), None)
                         return obj[key], total
             raise RuntimeError("Unrecognized Sanaei client list response")
 
-        def matches(rows):
+        def names(rows):
+            if not isinstance(rows, list):
+                raise RuntimeError("Invalid Sanaei client list")
+            values: list[str] = []
             for row in rows:
                 if not isinstance(row, dict):
                     raise RuntimeError("Invalid Sanaei client record")
                 client = row.get("client") if isinstance(row.get("client"), dict) else row
-                if str(client.get("email") or "").strip().casefold() == needle:
-                    return True
-            return False
+                value = client.get("email")
+                if not isinstance(value, str) or not value.strip():
+                    raise RuntimeError("Invalid Sanaei client identity")
+                values.append(value.strip().casefold())
+            return values
 
         complete = False
+        # Fallback only to a successful authoritative paginated read. Rejected,
+        # malformed, or contradictory responses alone cannot establish absence.
         try:
             rows, total = unpack(await self._client_api_request("GET", "/panel/api/clients/list"))
-            if matches(rows):
-                return True
-            complete = total is None or total <= len(rows)
         except Exception:
-            # Some builds expose only the paged endpoint. Its failures propagate.
-            complete = False
+            pass
+        else:
+            values = names(rows)
+            if total is not None and total < len(rows):
+                raise RuntimeError("Invalid Sanaei client count")
+            if len(set(values)) != len(values):
+                raise RuntimeError("Ambiguous Sanaei client names")
+            if needle in values:
+                return True
+            complete = total is None or total == len(rows)
         if not complete:
             seen_pages = set()
+            seen_names: set[str] = set()
+            expected_total = None
             count = 0
             for page in range(1, 10001):
                 rows, total = unpack(await self._client_api_request(
                     "GET", f"/panel/api/clients/list/paged?page={page}&pageSize=500"))
-                if matches(rows):
-                    return True
+                if total is not None:
+                    if expected_total is not None and expected_total != total:
+                        raise RuntimeError("Sanaei client count changed during verification")
+                    expected_total = total
+                values = names(rows)
                 fingerprint = json.dumps(rows, sort_keys=True)
                 if rows and fingerprint in seen_pages:
                     raise RuntimeError("Sanaei client pagination did not advance")
                 seen_pages.add(fingerprint)
+                if len(set(values)) != len(values) or seen_names.intersection(values):
+                    raise RuntimeError("Sanaei client pagination overlaps")
+                seen_names.update(values)
                 count += len(rows)
-                if total is not None and count >= total:
+                if expected_total is not None and count > expected_total:
+                    raise RuntimeError("Invalid Sanaei client count")
+                if needle in values:
+                    return True
+                if expected_total is not None and count == expected_total:
                     break
                 if not rows:
-                    if total is not None and count < total:
+                    if expected_total is not None and count < expected_total:
                         raise RuntimeError("Sanaei client list is incomplete")
                     break
             else:
                 raise RuntimeError("Sanaei client pagination limit exceeded")
         for inbound in await self.get_inbounds(strict=True):
-            settings = inbound.get("settings") or {}
+            settings = inbound.get("settings")
             if isinstance(settings, str):
                 settings = json.loads(settings)
             if not isinstance(settings, dict):
                 raise RuntimeError("Invalid Sanaei inbound settings")
-            if matches(settings.get("clients") or []) or matches(inbound.get("clientStats") or []):
+            if "clients" in settings and needle in names(settings["clients"]):
+                return True
+            if inbound.get("clientStats") is not None and needle in names(inbound["clientStats"]):
                 return True
         return False
 
@@ -1991,48 +2112,150 @@ class XUIClient:
             candidates.append(value)
         return candidates
 
-    async def _client_exists_after_delete(self, email: str) -> bool:
-        """Return True only if the canonical 3x-ui Client API still has it.
+    async def _strict_delete_matches(self, candidates: list[str]) -> set[str]:
+        """Resolve identity using complete official lists and legacy memberships.
 
-        The canonical 3x-ui Client API is the only source of truth here.
-        No inbound.settings scan or legacy inbound mutation is performed.
+        No error text, first page, malformed row or generic 404 can establish
+        that a client is absent. Unlike the historic best-effort repair lookup,
+        failures here propagate and keep deletion in the reconciliation queue.
         """
+        needles = {value.casefold() for value in candidates}
+        matches: set[str] = set()
+
+        def collect(rows):
+            if not isinstance(rows, list):
+                raise RuntimeError("Invalid Sanaei client list")
+            for row in rows:
+                if not isinstance(row, dict):
+                    raise RuntimeError("Invalid Sanaei client record")
+                client = row.get("client") if isinstance(row.get("client"), dict) else row
+                email = client.get("email")
+                if not isinstance(email, str) or not email.strip():
+                    raise RuntimeError("Invalid Sanaei client identity")
+                email = email.strip()
+                if (email.casefold() in needles
+                        or self._client_identifier_values(client).intersection(candidates)):
+                    matches.add(email)
+
+        def unpack(data):
+            if not isinstance(data, dict) or data.get("success") is not True:
+                raise RuntimeError("Sanaei client enumeration unavailable")
+            obj = data.get("obj")
+            if isinstance(obj, list):
+                return obj, None
+            if isinstance(obj, dict):
+                total = next((obj[k] for k in ("total", "totalCount", "totalRecords") if k in obj), None)
+                if total is not None and (type(total) is not int or total < 0):
+                    raise RuntimeError("Invalid Sanaei client count")
+                for key in ("items", "list", "rows", "clients", "data"):
+                    if isinstance(obj.get(key), list):
+                        return obj[key], total
+            raise RuntimeError("Invalid Sanaei client list")
+
         try:
-            found = await self._get_client_api(email)
-            return bool(found and found.get("client"))
+            rows, total = unpack(await self._client_api_request("GET", "/panel/api/clients/list"))
         except Exception:
-            return False
+            complete = False
+        else:
+            collect(rows)
+            complete = total is None or total == len(rows)
+            if total is not None and len(rows) > total:
+                raise RuntimeError("Invalid Sanaei client count")
+        if not complete:
+            count = 0
+            seen_pages = set()
+            seen_emails: set[str] = set()
+            expected_total = None
+            for page in range(1, 10001):
+                rows, total = unpack(await self._client_api_request(
+                    "GET", f"/panel/api/clients/list/paged?page={page}&pageSize=500"))
+                if total is not None:
+                    if expected_total is not None and total != expected_total:
+                        raise RuntimeError("Sanaei client count changed during verification")
+                    expected_total = total
+                fingerprint = json.dumps(rows, sort_keys=True)
+                if rows and fingerprint in seen_pages:
+                    raise RuntimeError("Sanaei client pagination did not advance")
+                seen_pages.add(fingerprint)
+                collect(rows)
+                for row in rows:
+                    record = row.get("client") if isinstance(row.get("client"), dict) else row
+                    email = record["email"].strip().casefold()
+                    if email in seen_emails:
+                        raise RuntimeError("Sanaei client pagination overlaps")
+                    seen_emails.add(email)
+                count += len(rows)
+                if expected_total is not None and count >= expected_total:
+                    if count != expected_total:
+                        raise RuntimeError("Invalid Sanaei client count")
+                    break
+                if not rows:
+                    if expected_total is not None and count < expected_total:
+                        raise RuntimeError("Sanaei client list incomplete")
+                    break
+            else:
+                raise RuntimeError("Sanaei client pagination limit exceeded")
+
+        for inbound in await self.get_inbounds(strict=True):
+            settings = inbound.get("settings")
+            if isinstance(settings, str):
+                settings = json.loads(settings)
+            if not isinstance(settings, dict):
+                raise RuntimeError("Invalid Sanaei inbound settings")
+            # Not all protocols have per-client records; if present, the list
+            # must be structurally valid rather than a silently discarded row.
+            if "clients" in settings:
+                collect(settings["clients"])
+            if inbound.get("clientStats") is not None:
+                collect(inbound["clientStats"])
+        return matches
 
     async def delete_client(self, *identifiers: str | None) -> dict[str, Any]:
         candidates = self._delete_candidates(identifiers)
         if not candidates:
             raise RuntimeError("No client identifier supplied")
 
-        errors: list[str] = []
-        for candidate in candidates:
-            try:
-                data = await self.delete_client_by_email(candidate)
-                return {"result": data, "email": candidate}
-            except SanaeiNodeApplyUnconfirmed:
-                raise
-            except httpx.HTTPStatusError as exc:
-                status = exc.response.status_code if exc.response is not None else 0
-                errors.append(f"{candidate}: HTTP {status}")
-            except Exception as exc:
-                errors.append(f"{candidate}: {exc}")
+        first = candidates[0]
+        try:
+            data = await self.delete_client_by_email(first)
+            return {"result": data, "email": first}
+        except SanaeiNodeApplyUnconfirmed:
+            raise
+        except httpx.HTTPStatusError as exc:
+            # 400/404 may indicate a legacy opaque identifier or an incorrect
+            # route. Neither proves absence. All other errors are ambiguous.
+            if exc.response.status_code not in (400, 404):
+                raise RuntimeError("Sanaei delete unconfirmed") from None
+        except RuntimeError:
+            # A structured rejection still needs strict readback; it must not
+            # be treated as an absent account based on provider text.
+            pass
+        except Exception:
+            # In particular, never replay after a transport timeout.
+            raise RuntimeError("Sanaei delete unconfirmed") from None
 
-        # Older local rows may only retain UUID/subId. Resolve all identifiers with
-        # one official list request, then delete by the canonical panel email.
-        found = await self.find_client_by_identifiers(candidates)
-        client = (found or {}).get("client") or {}
-        email = str(client.get("email") or "").strip()
-        if email and email not in candidates:
-            try:
-                data = await self.delete_client_by_email(email)
-                return {"result": data, "email": email}
-            except SanaeiNodeApplyUnconfirmed:
-                raise
-            except Exception as exc:
-                errors.append(f"{email}: {exc}")
-
-        raise RuntimeError("X-UI delete client failed: " + " | ".join(errors or ["client not found"]))
+        try:
+            async with asyncio.timeout(20):
+                matches = await self._strict_delete_matches(candidates)
+                if not matches:
+                    # A master can lose its desired record while one or more node
+                    # deletions remain pending. A clear master list (or even an
+                    # empty pendingDeletes diagnostic) is not runtime convergence.
+                    # Only a verified standalone panel establishes absence here.
+                    if await self.direct_node_ids():
+                        raise RuntimeError("Node deletion unconfirmed")
+                    return {"result": {"success": True, "verified_absent": True}, "email": first}
+                if len(matches) != 1 or first.casefold() == next(iter(matches)).casefold():
+                    raise RuntimeError("Deletion unconfirmed")
+                canonical = next(iter(matches))
+        except Exception:
+            raise RuntimeError("Sanaei deletion could not be verified") from None
+        # A legacy UUID/subId was positively matched to a single canonical
+        # client; do not guess another identifier or retry an ambiguous write.
+        try:
+            data = await self.delete_client_by_email(canonical)
+            return {"result": data, "email": canonical}
+        except SanaeiNodeApplyUnconfirmed:
+            raise
+        except Exception:
+            raise RuntimeError("Sanaei delete unconfirmed") from None

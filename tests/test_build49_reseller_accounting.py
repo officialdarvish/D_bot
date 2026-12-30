@@ -101,7 +101,7 @@ async def test_pending_delete_refunds_after_confirmation_once(finance,monkeypatc
             identifiers={'deletion_snapshot':{'reseller_refund_state':'pending'}}))
         await s.commit()
     monkeypatch.setattr(cleanup,'SessionLocal',finance)
-    monkeypatch.setattr(cleanup,'sync_reseller_service_panel_snapshot',AsyncMock(return_value=True))
+    monkeypatch.setattr(cleanup,'freeze_and_read_reseller_deletion',AsyncMock(return_value=True))
     monkeypatch.setattr(cleanup,'_delete_task_from_panel',AsyncMock(return_value=(True,None)))
     assert await cleanup.process_service_deletion_queue(limit=1)==1
     assert await cleanup.process_service_deletion_queue(limit=1)==0

@@ -475,3 +475,23 @@ test('Incident center filters, downloads and retries a report using the configur
  await click('تلاش مجدد ارسال فایل');
  assert.ok(requests.includes('/private/admin/api/v2/incidents/AC1234/retry'));
 });
+
+test('MiniApp deadline aborts stalled headers without replaying a payment',async()=>{
+ const {miniAppRequest}=require('../lib/miniapp-http.ts');
+ const original=global.fetch;let calls=0,signal;
+ try{
+  global.fetch=async(url,options)=>{calls++;signal=options.signal;return new Promise(()=>{})};
+  await assert.rejects(()=>miniAppRequest('/funding/quote','signed',{operation_id:'same'},10),/وضعیت همان سفارش/);
+  assert.equal(calls,1);assert.equal(signal.aborted,true);
+ }finally{global.fetch=original}
+});
+
+test('MiniApp deadline also covers a stalled response body',async()=>{
+ const {miniAppRequest}=require('../lib/miniapp-http.ts');
+ const original=global.fetch;let calls=0,signal;
+ try{
+  global.fetch=async(url,options)=>{calls++;signal=options.signal;return {...miniResponse({},200),text:()=>new Promise(()=>{})}};
+  await assert.rejects(()=>miniAppRequest('/funding/1','signed',undefined,10),/زمان انتظار/);
+  assert.equal(calls,1);assert.equal(signal.aborted,true);
+ }finally{global.fetch=original}
+});

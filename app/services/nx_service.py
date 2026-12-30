@@ -66,12 +66,36 @@ class NxService:
 
     async def _list(self,server,path,**filters):
         rows=[]
-        for offset in range(0,100000,100):
+        offset=0
+        seen_ids=set()
+        expected_total=None
+        while offset < 100000:
             data=await self._request(server,'GET',path,params={**filters,'limit':100,'offset':offset})
             items=data if isinstance(data,list) else data.get('items') if isinstance(data,dict) else None
-            if not isinstance(items,list):raise RuntimeError('Invalid NX list response')
+            if not isinstance(items,list) or any(not isinstance(item,dict) for item in items):
+                raise RuntimeError('Invalid NX list response')
+            if len(items)>100:raise RuntimeError('Invalid NX page size')
+            if isinstance(data,dict) and 'total' in data:
+                from app.services.usage_counters import counter
+                total=counter(data['total'])
+                if total is None or total < offset+len(items) or (expected_total is not None and total != expected_total):
+                    raise RuntimeError('Inconsistent NX pagination')
+                expected_total=total
+            if path=='/users':
+                for item in items:
+                    if not isinstance(item.get('name'),str) or not item['name'].strip():
+                        raise RuntimeError('Invalid NX user identity')
+                    ident=item.get('id')
+                    if type(ident) is not int or ident<=0 or ident in seen_ids:
+                        raise RuntimeError('Invalid or repeated NX user identifier')
+                    seen_ids.add(ident)
             rows.extend(items)
-            if len(items)<100 or isinstance(data,dict) and offset+len(items)>=int(data.get('total',100001)):return rows
+            offset+=len(items)
+            if expected_total is not None:
+                if offset==expected_total:return rows
+                if not items:raise RuntimeError('Incomplete NX list response')
+            elif len(items)<100:
+                return rows
         raise RuntimeError('NX result exceeds safe paging limit')
 
     def normalize(self,server,data):

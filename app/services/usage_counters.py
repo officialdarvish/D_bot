@@ -53,11 +53,14 @@ def account_counters(found):
 
 
 def effective_used(raw, baseline=0):
-    """Same renewal-offset calculation for every reader; callers clear a retired offset."""
+    """A delayed/raw decrease is unknown, not proof of a counter reset.
+
+    Only the explicit verified renewal/reset operation may clear the offset.
+    """
     raw, baseline = counter(raw), counter(baseline)
     if raw is None or baseline is None:
         return None, baseline
-    return (raw, 0) if raw < baseline else (raw - baseline, baseline)
+    return (None, baseline) if raw < baseline else (raw - baseline, baseline)
 
 
 def logical_quota(total, offset):

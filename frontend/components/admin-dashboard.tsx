@@ -8,6 +8,7 @@ import {LicenceSection} from '@/components/licence-section';
 import { SessionTimeoutSettings, type WebSessionTimeout } from '@/components/session-timeout-settings';
 import {SystemUpdate} from '@/components/system-update';
 import { ResellerActivityCard } from '@/components/reseller-activity-card';
+import { ResellerDeletionReview, type ResellerDeletionReviewItem } from '@/components/reseller-deletion-review';
 import { ResourceIcon } from '@/components/resource-icon';
 import { TutorialSettings } from '@/components/tutorial-settings';
 import { DiskCleanup } from '@/components/disk-cleanup';
@@ -126,7 +127,8 @@ type DashboardApi = {
 
 type ResourceMetric = { title: string; value: string; detail: string; percent: number; icon: string; cls: string };
 type UserItem = { id: number; telegram_id: number; username?: string; full_name?: string; wallet_total: number; purchases: number; referral_code?: string; joined_at?: string; is_blocked?: boolean; is_reseller?: boolean };
-type ServerItem = { rebecca_default_service_id?: number; nx_subscription_formats?: string[]; reseller_billing_modes?: string[]; reseller_payg_rate_irt?: number; id: number; name: string; display_name?: string; server_type: string; server_type_label?: string; panel_url: string; panel_base_url?: string; panel_path?: string; subscription_url?: string; username: string; auth_username?: string; scope?: string; inbound_ids?: unknown[]; inbounds?: { id: number; remark?: string; protocol?: string; enable?: boolean }[]; client_groups?: { name: string; client_count?: number | null }[]; last_inbound_sync_at?: string; is_active: boolean; user_count?: number; router_name?: string; router_host?: string; router_port?: string | number; router_online?: boolean; router_identity?: string; router_version?: string; router_uptime?: string; router_secrets?: number; router_active?: number; router_error?: string; last_router_sync_at?: string; default_protocol?: string; openvpn_profile_id?: number; l2tp_server?: string; l2tp_ipsec_secret?: string; badge_color?: string; badge_emoji?: string; badge_label?: string; pasarguard_role_name?: string; pasarguard_restricted?: boolean; pasarguard_group_source?: string; pasarguard_group_ids?: number[]; pasarguard_require_template?: boolean; pasarguard_capabilities?: Record<string, any>; pasarguard_limits?: Record<string, any>; pasarguard_warnings?: string[] };
+type SanaeiPendingDeletes = {state:'complete'|'partial'|'unavailable';checked_at:string;node_count:number|null;checked_nodes:number;pending_count:number|null;quarantined_count:number|null;nodes:{node_id:number;state:'complete'|'unavailable';pending_count:number|null;quarantined_count:number|null}[]};
+type ServerItem = { sanaei_pending_deletes?: SanaeiPendingDeletes | null; rebecca_default_service_id?: number; nx_subscription_formats?: string[]; reseller_billing_modes?: string[]; reseller_payg_rate_irt?: number; id: number; name: string; display_name?: string; server_type: string; server_type_label?: string; panel_url: string; panel_base_url?: string; panel_path?: string; subscription_url?: string; username: string; auth_username?: string; scope?: string; inbound_ids?: unknown[]; inbounds?: { id: number; remark?: string; protocol?: string; enable?: boolean }[]; client_groups?: { name: string; client_count?: number | null }[]; last_inbound_sync_at?: string; is_active: boolean; user_count?: number; router_name?: string; router_host?: string; router_port?: string | number; router_online?: boolean; router_identity?: string; router_version?: string; router_uptime?: string; router_secrets?: number; router_active?: number; router_error?: string; last_router_sync_at?: string; default_protocol?: string; openvpn_profile_id?: number; l2tp_server?: string; l2tp_ipsec_secret?: string; badge_color?: string; badge_emoji?: string; badge_label?: string; pasarguard_role_name?: string; pasarguard_restricted?: boolean; pasarguard_group_source?: string; pasarguard_group_ids?: number[]; pasarguard_require_template?: boolean; pasarguard_capabilities?: Record<string, any>; pasarguard_limits?: Record<string, any>; pasarguard_warnings?: string[] };
 type CategoryItem = { service_type_key?: string; service_type_name?: string; id: number; name: string; server_id?: number | null; server_ids?: number[]; server_names?: string[]; is_active?: boolean; bot_visibility?: { status: string; detail: string; providers: string[]; provider_labels: string[]; active_public_server_ids: number[]; inactive_public_server_ids: number[] } };
 type PlanItem = { custom_tariff?:Record<string,number|boolean>; id: number; title: string; volume_gb: number; duration_days: number; price_irt: number; pricing_currency?: 'IRT' | 'USD'; price_usd?: string; category_id?: number; server_id?: number; inbound_ids?: unknown[]; inbound_mode?: 'automatic' | 'manual'; group_name?: string; hwid_limit?: number; happ_encrypted_sub?: boolean; is_active: boolean; is_unlimited?: boolean };
 type ServerGroupsApi = { ok: boolean; items: { server_id: number; groups: { name: string; client_count?: number | null }[]; error?: string }[] };
@@ -136,7 +138,7 @@ type DiscountItem = { id: number; code: string; discount_type: string; value: nu
 type ResellerItem = { entry_kind?:string; entry_id?:number; request_status?:string; panel_username?:string; billing_mode?: 'volume' | 'payg'; wallet_balance_irt?: number; billing_last_run_at?: string; id: number; user: UserItem; server_id?: number | null; allowed_server_ids?: number[]; inbound_policies?: Record<string, { mode: 'manual' | 'automatic'; inbound_ids: number[]; group_name?:string }>; inbound_mode?: 'automatic' | 'manual'; inbound_ids?: number[]; group_name?: string; total_bytes: number; used_bytes: number; reserved_bytes: number; remaining_bytes?: number; expires_at?: string; is_active: boolean; created_at?: string };
 type ResellerServiceItem = { id: number; username: string; panel_username?: string; server_id?: number | null; server_name?: string; server_type?: string; plan_title?: string; total_bytes: number; used_bytes: number; remaining_bytes: number; used_percent: number; expires_at?: string; created_at?: string; is_active: boolean; disabled_reason?: string };
 type ResellerActivityItem = { id: number; action: string; action_label?: string; service_id?: number | null; username: string; server_id?: number | null; server_name?: string; volume_bytes: number; previous_volume_bytes?: number; duration_days?: number; expires_at?: string; created_at?: string; released_bytes?: number; old_used_bytes?: number; old_unused_bytes?: number; added_bytes?: number; deducted_bytes?: number; requested_volume_bytes?: number; quota_before_bytes?: number; quota_after_bytes?: number; quota_remaining_after_bytes?: number; quota_delta_bytes?: number; quota_snapshot_version?: number; service_total_before_bytes?: number; service_total_after_bytes?: number; status?: string; error_type?: string; error_message?: string; failure_stage?: string; operation_id?: string; request_id?: number | null; package_title?: string; legacy_quota_snapshot_unavailable?: boolean; source?: string; refund_state?: 'pending'|'review'|'settled'|null };
-type ResellerServicesApi = { ok: boolean; reseller: ResellerItem; items: ResellerServiceItem[]; activities?: ResellerActivityItem[]; total: number; activity_total?: number };
+type ResellerServicesApi = { ok: boolean; reseller: ResellerItem; items: ResellerServiceItem[]; activities?: ResellerActivityItem[]; deletion_review_tasks?:ResellerDeletionReviewItem[]; total: number; activity_total?: number };
 type OrderItem = { id: number; user?: UserItem | null; plan?: PlanItem | null; amount_irt: number; status: string; payment_method?: string; rejection_reason?: string | null; rejected_by?: number | null; rejected_at?: string | null; receipt_file_id?: string | null; created_at?: string };
 type SettingItem = { key: string; value: string; is_active?: boolean };
 type ServiceTypeItem = { badge_color?: string; badge_emoji?: string; key: string; value: string; is_active: boolean; server_type?: 'xui' | 'pasarguard' | 'nx' | 'rebecca' | 'mikrotik' | 'v2ray'; server_type_mode?: 'auto' | 'manual' };
@@ -945,6 +947,23 @@ function ServersSection({ query, reloadKey, setAuthRequired, openModal, runActio
   const api = useApi<ApiList<ServerItem> & {connection_migration?:{merged:{canonical_id:number;alias_ids:number[]}[];conflicts:{server_ids:number[];reason:string}[]}}>('/admin/api/v2/servers', reloadKey, setAuthRequired);
   const [items, setItems] = useState<ServerItem[]>([]);
   const [refreshingId, setRefreshingId] = useState<number | null>(null);
+  const [pendingNodeRefresh, setPendingNodeRefresh] = useState<number | null>(null);
+  async function refreshPendingDeletes(id:number) {
+    if(pendingNodeRefresh !== null)return;
+    setPendingNodeRefresh(id);
+    try {
+      const result:any = await getAction(`/admin/servers/${id}/pending-deletes`);
+      const diagnostic=result?.diagnostic as SanaeiPendingDeletes | undefined;
+      if(!diagnostic)throw new Error(fa?'پاسخ بررسی معتبر نیست.':'Invalid diagnostics response.');
+      setItems(prev=>prev.map(item=>item.id===id?{...item,sanaei_pending_deletes:diagnostic}:item));
+      const complete=diagnostic.state==='complete';
+      show(complete?(fa?'وضعیت صف حذف نودها خوانده شد.':'Node deletion queue read.'):(fa?'بررسی کامل صف ممکن نبود؛ وضعیت نامشخص است.':'Queue diagnostics incomplete; status unknown.'),complete);
+    } catch(err) {
+      const msg=err instanceof Error?err.message:String(err);
+      if(msg==='AUTH_REQUIRED')setAuthRequired(true);
+      else show(msg,false);
+    } finally {setPendingNodeRefresh(null);}
+  }
   useEffect(() => { if (api.data?.items) setItems(api.data.items); }, [api.data]);
   const rows = filterItems(items, query, ['name', 'display_name', 'panel_url', 'username', 'router_name']);
   async function refreshOne(id: number) {
@@ -1003,6 +1022,21 @@ function ServersSection({ query, reloadKey, setAuthRequired, openModal, runActio
           ...(s.pasarguard_require_template ? [['Template routing', 'Auto-detected'] as [string, any]] : []),
         ] as [string, any][] : []),
         ['Last sync', s.last_inbound_sync_at || '-'],
+        ...(s.server_type==='xui' ? [
+          [fa?'صف حذف سنایی (فقط خواندنی)':'Sanaei deletion queue (read-only)',
+            s.sanaei_pending_deletes?.state==='complete' && s.sanaei_pending_deletes.pending_count!==null && s.sanaei_pending_deletes.quarantined_count!==null
+              ? (fa?`در صف: ${s.sanaei_pending_deletes.pending_count}، قرنطینه: ${s.sanaei_pending_deletes.quarantined_count}`:`Pending: ${s.sanaei_pending_deletes.pending_count}, quarantined: ${s.sanaei_pending_deletes.quarantined_count}`)
+              : (s.sanaei_pending_deletes?.state==='partial'?(fa?'بررسی ناقص؛ شمارش کلی نامشخص':'Partial; total unknown'):(fa?'نامشخص / در دسترس نیست':'Unknown / unavailable'))],
+          [fa?'نودهای مستقیم بررسی‌شده':'Direct nodes checked',s.sanaei_pending_deletes?.node_count!=null?`${s.sanaei_pending_deletes.checked_nodes}/${s.sanaei_pending_deletes.node_count}`:'—'],
+          ...(s.sanaei_pending_deletes?.nodes || []).map(node=>[
+            (fa?'نود ':'Node ') + node.node_id,
+            node.state==='complete' && node.pending_count!==null && node.quarantined_count!==null
+              ? (fa?`در صف: ${node.pending_count}، قرنطینه: ${node.quarantined_count}`:`Pending: ${node.pending_count}, quarantined: ${node.quarantined_count}`)
+              : (fa?'نامشخص':'Unknown')
+          ] as [string,any]),
+          [fa?'زمان آخرین بررسی صف':'Queue checked at',s.sanaei_pending_deletes?.checked_at||'—'],
+          [fa?'توجه':'Note',fa?'این گزارش تأیید حذف واقعی روی نود نیست.':'This report does not verify actual deletion on nodes.'],
+        ] as [string,any][] : []),
         ['Scope', s.scope || 'public'],
         ['Username', s.username],
         ['URL', s.panel_url],
@@ -1012,6 +1046,7 @@ function ServersSection({ query, reloadKey, setAuthRequired, openModal, runActio
       const statusClassName = !s.is_active ? 'red' : (statusBadge === 'Online' || statusBadge === 'Active' ? 'green' : 'red');
       return <EntityCard key={s.id} title={`${serviceBadgeEmoji} ${s.display_name || s.name}`} icon={<Server />} badge={statusBadge} badgeClass={statusClassName} kvs={kvs} actions={<>
         <button className="btn success" disabled={refreshingId === s.id} onClick={() => refreshOne(s.id)}><RefreshCw size={15} className={refreshingId === s.id ? 'spin' : ''} /> {refreshingId === s.id ? 'Testing' : 'Test & Update'}</button>
+        {s.server_type==='xui'&&<button className="btn" disabled={pendingNodeRefresh!==null} onClick={()=>void refreshPendingDeletes(s.id)}><RefreshCw size={15} className={pendingNodeRefresh===s.id?'spin':''}/>{fa?'بررسی صف حذف نودها':'Check node deletion queue'}</button>}
         <button className="btn" onClick={() => openModal(serverForm(s))}>Edit</button>
         <button className={(s.is_active ? 'btn danger' : 'btn success')} onClick={() => runAction(`/admin/toggle/servers/${s.id}`, s.is_active ? 'Server deactivated' : 'Server activated')}>{s.is_active ? 'Deactivate' : 'Activate'}</button>
         <button className="btn" disabled={changing} onClick={()=>void changeServer(s,'duplicate')}>Duplicate</button>
@@ -1377,7 +1412,8 @@ function ResellersSection({ query, reloadKey, setAuthRequired, openModal, runAct
 }
 
 function ResellerServicesLetter({ reseller, reloadKey, setAuthRequired, onClose }: { reseller: ResellerItem; reloadKey: number; setAuthRequired: (v: boolean) => void; onClose: () => void }) {
-  const { data, loading, error } = useApi<ResellerServicesApi>(`/admin/api/v2/resellers/${reseller.id}/services`, reloadKey, setAuthRequired);
+  const path = `/admin/api/v2/resellers/${reseller.id}/services`;
+  const { data, loading, error, setData } = useApi<ResellerServicesApi>(path, reloadKey, setAuthRequired);
   const items = data?.items || [];
   const activities = data?.activities || [];
   const account = data?.reseller || reseller;
@@ -1409,6 +1445,7 @@ function ResellerServicesLetter({ reseller, reloadKey, setAuthRequired, onClose 
       <div><b>{failedCount}</b><span>Failed operations</span></div>
     </div>
     {loading ? <p className="muted">Loading reseller configs...</p> : error ? <EmptyState message={error} /> : <>
+      <ResellerDeletionReview rid={reseller.id} items={data?.deletion_review_tasks||[]} onAuthRequired={()=>setAuthRequired(true)} onChanged={async()=>{setData(await fetchJson<ResellerServicesApi>(path));}}/>
       <div className="reseller-activity-head">
         <div><h3>Activity & renewal history</h3><p className="muted">Purchases, configurations and renewals at a glance. Open a card for details.</p></div>
         <span className="badge">{activities.length} operations</span>

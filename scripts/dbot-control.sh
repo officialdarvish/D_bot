@@ -1023,7 +1023,7 @@ wait_for_api_health(){
 }
 
 prepare_update(){
-  local private target
+  local private target selected release_tag
   private="$(python3 - <<'LOCK'
 from pathlib import Path
 import hashlib,stat
@@ -1044,9 +1044,12 @@ LOCK
   umask 022
   [ -d .git ] || { echo 'Missing Git checkout. Update stopped.' >&2; return 1; }
   git -c core.fileMode=false diff --quiet HEAD -- || { echo 'Tracked local edits detected. Update stopped.' >&2; return 1; }
-  echo "Fetching latest source from GitHub..."
-  git fetch origin main || { echo 'Fetch failed. Existing source retained.' >&2; return 1; }
-  target="$(git rev-parse --verify 'FETCH_HEAD^{commit}')" || return 1
+  echo "Verifying latest published release from GitHub..."
+  selected="$(python3 scripts/dbot_release_gate.py)" || return 1
+  read -r release_tag target <<< "$selected"
+  [[ "$release_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-build\.[1-9][0-9]*$ && "$target" =~ ^[0-9a-f]{40}$ ]] || return 1
+  git fetch --no-tags https://github.com/officialdarvish/D_bot.git "refs/tags/$release_tag" || { echo 'Fetch failed. Existing source retained.' >&2; return 1; }
+  [ "$(git rev-parse --verify 'FETCH_HEAD^{commit}')" = "$target" ] || { echo 'Published release tag changed; update stopped.' >&2; return 1; }
   git merge-base --is-ancestor HEAD "$target" || { echo 'Divergent history. Review manually.' >&2; return 1; }
   git -c core.fileMode=false checkout --detach "$target" || return 1
   echo "Selected commit $target"
@@ -1086,7 +1089,7 @@ update_app(){
     wait_for_api_health || { echo -e "${C_RED}API did not recover after the forced rebuild.${C_NC}"; return 1; }
     verify_service_types_api || {
       echo -e "${C_RED}Update verification failed: /api/admin/service-types is not registered as a JSON endpoint in the running API container.${C_NC}"
-      echo "Check that the latest source was pushed to the main branch, then run dbot update again."
+      echo "Check that the latest official release was published, then run dbot update again."
       return 1
     }
   fi

@@ -215,7 +215,9 @@ async def delete_local_service_records(session, svc):
     await session.execute(update(Order).where(Order.service_id == svc.id).values(service_id=None))
     await session.execute(update(TestAccountUsage).where(TestAccountUsage.service_id == svc.id).values(service_id=None))
     if getattr(svc, 'reseller_id', None):
-        await release_reserved_volume(session, svc)
+        # Financial settlement must use the durable reseller deletion queue.
+        await enqueue_service_deletion(session, svc, reason='user_delete')
+        return
     svc.is_active = False
     old_name = (svc.client_username or svc.xui_email or 'client')
     tombstone_name = f'deleted_{svc.id}_{old_name}'
@@ -1676,6 +1678,7 @@ async def delete_service_ask(callback: CallbackQuery):
 
 @router.callback_query(F.data.startswith('svc:delete_confirm:'))
 async def delete_service(callback: CallbackQuery, *, notification_bot=None):
+    from app.services.panel_presence import is_confirmed_missing
     if callback.message:
         cancel_auto_refresh(callback.message.chat.id, callback.message.message_id)
     sid=int(callback.data.split(':')[-1])
@@ -1721,7 +1724,7 @@ async def delete_service(callback: CallbackQuery, *, notification_bot=None):
                 msg = str(e).lower()
                 # If the admin already removed the client directly from 3x-ui,
                 # local cleanup must still continue instead of blocking the user.
-                if 'not found' in msg or 'not exist' in msg or 'not exists' in msg:
+                if is_confirmed_missing(e):
                     panel_already_missing = True
                 else:
                     deletion_task = await enqueue_service_deletion(
@@ -1738,7 +1741,7 @@ async def delete_service(callback: CallbackQuery, *, notification_bot=None):
                 await PasarGuardService().delete_user(server, svc.xui_email or svc.client_username)
             except Exception as e:
                 msg = str(e).lower()
-                if 'not found' in msg or '(404)' in msg or 'not exist' in msg or 'not exists' in msg:
+                if is_confirmed_missing(e):
                     panel_already_missing = True
                 else:
                     deletion_task = await enqueue_service_deletion(
@@ -1751,7 +1754,7 @@ async def delete_service(callback: CallbackQuery, *, notification_bot=None):
                 await MikroTikService().delete_user(server, svc.xui_email or svc.client_username)
             except Exception as e:
                 msg = str(e).lower()
-                if 'not found' in msg or 'not exist' in msg or 'not exists' in msg:
+                if is_confirmed_missing(e):
                     panel_already_missing = True
                 else:
                     deletion_task = await enqueue_service_deletion(

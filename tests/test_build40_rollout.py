@@ -39,11 +39,12 @@ def test_cli_update_stops_before_checkout(tmp_path, state):
     function = function[:lock] + '  private=$PWD\n' + function[function.index('  command -v flock', lock):]
     (tmp_path / '.git').mkdir()
     result = subprocess.run(['bash','-c',function + """
+python3(){ printf 'v1.5.0-build.50 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n'; }
 git(){
   case "$*" in
     *diff*) [ "$test_state" != dirty ] ;;
     fetch*) [ "$test_state" != fetch ] ;;
-    rev-parse*) echo fixture ;;
+    rev-parse*) echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ;;
     merge-base*) [ "$test_state" != diverged ] ;;
     *checkout*) touch checked ;;
     *) return 1 ;;
@@ -54,3 +55,59 @@ prepare_update
 """, "test", state], cwd=tmp_path, capture_output=True)
     assert (result.returncode == 0) == (state == 'ok')
     assert (tmp_path / 'checked').exists() == (state == 'ok')
+
+
+def test_interrupted_installer_does_not_fetch_main_and_rejects_missing_verifier():
+    source=(ROOT/'install.sh').read_text()
+    project=source[source.index('get_project(){'):source.index('patch_compose(){')]
+    assert 'fetch origin "$BRANCH"' not in project
+    assert 'scripts/dbot_release_gate.py' in project
+    assert 'refs/tags/$release_tag' in project
+    assert "FETCH_HEAD^{commit}" in project
+    assert 'refusing branch asset fallback' in project
+    # Fresh installation retains its original documented clone route.
+    assert 'git clone --depth 1 --branch "$BRANCH"' in project
+
+
+@pytest.mark.parametrize('state',['missing_helper','verify_fail','tag_changed','ok'])
+def test_interrupted_installer_release_gate_preserves_checkout(tmp_path,state):
+    source=(ROOT/'install.sh').read_text()
+    function=source[source.index('get_project(){'):source.index('patch_compose(){')]
+    project=tmp_path/'project';project.mkdir()
+    for path in ('.git','app','scripts'):(project/path).mkdir()
+    for path in ('docker-compose.yml','Dockerfile','scripts/setup_web_ssl.sh'):
+        (project/path).write_text('fixture')
+    if state!='missing_helper':(project/'scripts/dbot_release_gate.py').write_text('# fixture')
+    script=tmp_path/'install-fixture.sh'
+    script.write_text(function+"""
+APP_DIR="$PWD/project"
+REPO_URL=https://github.com/officialdarvish/D_bot.git
+BRANCH=main
+info(){ :; }
+ok(){ :; }
+fail(){ echo "$*" >&2; exit 1; }
+ensure_runtime_scripts(){ :; }
+python3(){
+  [ "$test_state" != verify_fail ] || return 1
+  echo 'v1.5.0-build.50 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+}
+git(){
+  printf '%s\\n' "$*" >> "$PWD/calls"
+  case "$*" in
+    *diff*) return 0 ;;
+    *'fetch --no-tags'*) return 0 ;;
+    *rev-parse*) if [ "$test_state" = tag_changed ]; then echo bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb; else echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; fi ;;
+    *merge-base*) return 0 ;;
+    *checkout*) touch "$PWD/checked" ;;
+    *) return 1 ;;
+  esac
+}
+test_state="$1"
+get_project
+""")
+    result=subprocess.run(['bash',str(script),state],cwd=tmp_path,capture_output=True,text=True)
+    assert (result.returncode==0)==(state=='ok'),result.stderr
+    assert (tmp_path/'checked').exists()==(state=='ok')
+    calls=(tmp_path/'calls').read_text()
+    assert 'fetch origin main' not in calls
+    assert ('refs/tags/v1.5.0-build.50' in calls)==(state in ('ok','tag_changed'))

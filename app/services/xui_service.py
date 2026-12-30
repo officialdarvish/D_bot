@@ -169,6 +169,61 @@ class XuiService:
         finally: await xui.close()
 
 
+    @staticmethod
+    def unavailable_pending_deletes():
+        return {
+            "state": "unavailable", "checked_at": datetime.now(timezone.utc).isoformat(),
+            "node_count": None, "checked_nodes": 0, "pending_count": None,
+            "quarantined_count": None, "nodes": [],
+        }
+
+    async def pending_delete_diagnostics(self, server: Server) -> dict:
+        """Bounded, safe aggregate of directly enrolled nodes, for administrators.
+
+        Counts are advisory (master's local pending-delete queue), not evidence
+        of runtime convergence. Never use them for automatic deletion or billing.
+        """
+        result = self.unavailable_pending_deletes()
+        xui = None
+        try:
+            async with asyncio.timeout(12):
+                xui = XUIClient(server.panel_url, server.username, decrypt_text(server.password_encrypted))
+                if not await xui.login():
+                    return result
+                ids = await xui.direct_node_ids()
+                result["node_count"] = len(ids)
+                # A hostile/misconfigured panel cannot create unbounded work.
+                gate = asyncio.Semaphore(4)
+                async def read(node_id):
+                    row = {"node_id": node_id, "state": "unavailable",
+                           "pending_count": None, "quarantined_count": None}
+                    async with gate:
+                        try:
+                            async with asyncio.timeout(4):
+                                counts = await xui.read_pending_delete_summary(node_id)
+                            row.update(counts, state="complete")
+                        except Exception:
+                            pass
+                    result["nodes"].append(row)
+                await asyncio.gather(*(read(n) for n in ids[:32]))
+        except Exception:
+            # Unsupported old versions, malformed responses, timeout/forbidden:
+            # explicitly unavailable or partial, never inferred zero counts.
+            pass
+        finally:
+            if xui is not None:
+                await xui.close()
+        verified = [row for row in result["nodes"] if row["state"] == "complete"]
+        result["nodes"].sort(key=lambda row: row["node_id"])
+        result["checked_nodes"] = len(verified)
+        if result["node_count"] == len(verified):
+            result.update(state="complete", pending_count=sum(row["pending_count"] for row in verified),
+                          quarantined_count=sum(row["quarantined_count"] for row in verified))
+        elif verified:
+            result["state"] = "partial"
+        result["checked_at"] = datetime.now(timezone.utc).isoformat()
+        return result
+
     def _identifier_tokens(self, values):
         result = []
         for value in values or []:

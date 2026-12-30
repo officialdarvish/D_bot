@@ -57,15 +57,7 @@ def _no_open_conversion():
         ServiceConversion.status.in_(('reserved', 'retry_check', 'needs_review', 'failed', 'error', 'review_archived')),
     ).exists()
 
-_NOT_FOUND_TOKENS = (
-    'not found',
-    'not exist',
-    'not exists',
-    'record not found',
-    'no such',
-    'already deleted',
-    '404',
-)
+
 
 
 def retry_delay(attempt_count: int) -> timedelta:
@@ -76,8 +68,8 @@ def retry_delay(attempt_count: int) -> timedelta:
 
 
 def _panel_missing(exc: Exception) -> bool:
-    message = str(exc).lower()
-    return any(token in message for token in _NOT_FOUND_TOKENS)
+    from app.services.panel_presence import is_confirmed_missing
+    return is_confirmed_missing(exc)
 
 
 def _task_identifiers(
@@ -183,6 +175,9 @@ async def enqueue_service_deletion(
             ids = dict(task.identifiers or {})
             snapshot = dict(ids.get('deletion_snapshot') or {})
             snapshot['reseller_refund_state'] = 'pending'
+            account = await session.get(ResellerAccount, svc.reseller_id)
+            if account:
+                snapshot['reseller_billing_mode'] = account.billing_mode
             ids['deletion_snapshot'] = snapshot
             task.identifiers = ids
         svc.is_active = False
@@ -190,6 +185,11 @@ async def enqueue_service_deletion(
         svc.disabled_at = svc.disabled_at or now
         if not is_tombstone(svc):
             svc.client_username = f'deleted_{source_service_id}_{original_username}'[:150]
+        account = await session.get(ResellerAccount, svc.reseller_id)
+        if account:
+            # Reserved reflects active services only; the deducted sellable
+            # inventory remains held until the separate verified settlement.
+            await reconcile_reseller_accounting(session, account)
     else:
         # Public/test services can be fully removed. The queue now owns all
         # identifiers needed for eventual deletion from the upstream panel.
@@ -429,25 +429,241 @@ async def _notify_completed_task(bot, session, task: ServiceDeletionTask, now: d
         logger.warning('Service deletion completion notice failed task_id=%s: %s', task.id, exc)
 
 
-async def process_service_deletion_queue(bot=None, *, limit: int = TASK_BATCH_SIZE) -> int:
-    """Retry pending panel deletions without restoring services to user lists."""
+def _confirm_deletion_credential(kind, found, expected):
+    """Match the stored credential/immutable provider ID when comparable.
+
+    No legacy ID means no new requirement. Known, differing identifiers must
+    never authorize deletion of a replacement user with the same name.
+    """
+    token = str(expected or '').strip()
+    if not token:
+        return
+    if kind == 'xui':
+        client = found.get('client') or {}
+        values = [client.get(key) for key in ('uuid','id','password','auth')]
+        comparable = True
+    elif kind == 'nx':
+        config = found.get('config') or {}
+        values = [found.get('uuid'), found.get('id'), config.get('uuid'), config.get('password')]
+        comparable = True
+    elif kind == 'pasarguard' and token.isdigit():
+        # PasarGuard create stores the numeric user ID, but rotation may store
+        # a non-numeric protocol credential instead. Never compare unlike IDs.
+        values = [found.get('id')]
+        comparable = True
+    elif kind in {'mikrotik','openvpn','l2tp'} and found.get('password') is not None:
+        values = [found.get('password')]
+        comparable = True
+    else:
+        return
+    candidates = {str(value).strip() for value in values if value is not None and str(value).strip()}
+    if comparable and token not in candidates:
+        raise ValueError('Stored deletion identity is not verified; possible replacement user.')
+
+
+async def read_reseller_deletion_state(server, name, expected_credential=None):
+    """Read an exact client on the original panel; None means confirmed absence."""
+    if not server or not name:
+        raise ValueError('Original deletion server or username is unavailable.')
+    if server.server_type == 'xui':
+        provider = XuiService()
+        found = await provider.find_client_any(server, name)
+        if found is None:
+            if await provider.client_username_exists(server, name):
+                raise ValueError('Sanaei client exists but its snapshot is unavailable.')
+            return None
+        if not isinstance(found, dict) or (found.get('client') or {}).get('email') != name:
+            raise ValueError('Sanaei deletion identity did not match.')
+        _confirm_deletion_credential(server.server_type, found, expected_credential)
+        return found
+    if server.server_type in {'pasarguard', 'nx', 'rebecca'}:
+        found = await PasarGuardService().get_user(server, name)
+    elif server.server_type in {'mikrotik', 'openvpn', 'l2tp'}:
+        found = await MikroTikService().get_user(server, name)
+    else:
+        raise ValueError('Unsupported deletion panel.')
+    if found is None:
+        return None
+    if not isinstance(found, dict) or found.get('username') != name:
+        raise ValueError('Deletion identity did not match.')
+    _confirm_deletion_credential(server.server_type, found, expected_credential)
+    return found
+
+
+async def freeze_and_read_reseller_deletion(session, svc, task):
+    """No deletion until consumption is frozen and a fresh exact counter is available.
+
+    Sanaei node-apply failures propagate: master disable by itself is insufficient.
+    A verified absent record cannot provide a new final counter.
+    """
+    from app.services.conversion_provider import set_enabled, _status_matches
+    from app.services.reseller_service import logical_reseller_usage
+    from app.services.usage_counters import xui_counters, account_counters, logical_quota
+    server = await session.get(Server, task.server_id) if task.server_id else None
+    ids = task.identifiers or {}
+    name = ids.get('xui_email') or ids.get('client_username') or task.username
+    if not server or svc.server_id != task.server_id:
+        raise ValueError('Original deletion server changed.')
+    found = await read_reseller_deletion_state(server, name, ids.get('xui_uuid'))
+    if found is None:
+        return False
+    if server.server_type in {'mikrotik', 'openvpn', 'l2tp'}:
+        provider = MikroTikService()
+        await provider.set_enabled(server, name, False)
+        found = await read_reseller_deletion_state(server, name, ids.get('xui_uuid'))
+        if found is None:
+            return False
+        # Both opposite defaults must agree: no assumed disabled status.
+        if provider.user_is_active(found, True):
+            raise ValueError('MikroTik disable status unconfirmed.')
+        baseline = int(svc.traffic_baseline_bytes or 0)
+        used = provider.logical_used_bytes(found, baseline)
+        total = provider.logical_total_bytes(found, baseline)
+    else:
+        await set_enabled(server, name, False)
+        found = await read_reseller_deletion_state(server, name, ids.get('xui_uuid'))
+        if found is None:
+            return False
+        if not _status_matches(server.server_type, found, False):
+            raise ValueError('Panel disable status unconfirmed.')
+        raw, total = xui_counters(found) if server.server_type == 'xui' else account_counters(found)
+        used = logical_reseller_usage(svc, raw)
+        total = logical_quota(total, svc.traffic_baseline_bytes)
+    if used is None or total is None:
+        raise ValueError('Final usage or quota is unknown.')
+    await apply_reseller_usage_delta(session, svc, used, confirmed_reset=False)
+    # Quota for a historical funded cycle is not inferred anew from a panel
+    # adjustment during deletion; only actual consumption determines settlement.
+    svc.is_active = False
+    await session.flush()
+    return True
+
+
+async def _book_reseller_deletion_settlement(session, task, svc, *, source, review=None):
+    """Book a unique settlement and record the original pending activity separately."""
+    from app.services.reseller_billing import is_payg
+    account = await session.get(ResellerAccount, svc.reseller_id)
+    if not account:
+        raise ValueError('Reseller account is unavailable.')
+    ids = dict(task.identifiers or {})
+    snapshot = dict(ids.get('deletion_snapshot') or {})
+    if snapshot.get('reseller_billing_mode') not in (None, account.billing_mode):
+        raise ValueError('Reseller billing mode changed; review is required.')
+    before = int(account.total_bytes or 0)
+    refund = await release_reserved_volume(session, svc, refresh=False, allow_tombstone=True)
+    after = int(account.total_bytes or 0)
+    snapshot.update(reseller_refund_state='settled', reseller_refunded_bytes=refund)
+    if review:
+        snapshot['reseller_refund_review'] = review
+    ids['deletion_snapshot'] = snapshot
+    task.identifiers = ids
+    task.admin_notified_at = None
+    activity = await session.scalar(select(ResellerServiceActivity).where(
+        ResellerServiceActivity.event_key == f'delete:{task.source_service_id}'))
+    if activity:
+        activity.meta = {**(activity.meta or {}), 'panel_cleanup_pending':False,
+                         'refund_state':'settled', 'settlement_released_bytes':refund}
+    key = f'delete_settlement:{task.source_service_id}'
+    if not await session.scalar(select(ResellerServiceActivity.id).where(ResellerServiceActivity.event_key==key)):
+        session.add(ResellerServiceActivity(reseller_id=svc.reseller_id,service_id=svc.id,
+            server_id=task.server_id,username=task.username,action='delete_settlement',event_key=key,
+            volume_bytes=refund,meta={'source':source,'status':'success','refund_state':'settled',
+            'billing_mode':account.billing_mode,'released_bytes':refund,'quota_before_bytes':before,
+            'quota_after_bytes':after,'quota_remaining_after_bytes':after,'quota_delta_bytes':refund,
+            'quota_snapshot_version':2, **({'manual_review':review} if review else {})}))
+    return refund
+
+
+async def unresolved_reseller_deletions(session, reseller_id):
+    rows = (await session.execute(select(ServiceDeletionTask, ClientService).join(
+        ClientService, ClientService.id == ServiceDeletionTask.source_service_id
+    ).where(ClientService.reseller_id == reseller_id))).all()
+    return [(task, svc) for task, svc in rows if
+            (task.identifiers or {}).get('deletion_snapshot',{}).get('reseller_refund_state') in {'pending','review'}
+            and not svc.reseller_cycle_settled]
+
+
+async def reconcile_reseller_deletion(session, reseller_id, task_id, final_used, note, reviewer, confirmed):
+    """Manager attests a verified final cycle counter after independently checking all nodes.
+
+    No remote mutation, no arbitrary refund, no repeat credits. Exact bytes only.
+    """
+    from app.services.usage_counters import counter
+    from app.services.reseller_service import allocated_reseller_volume
+    if not confirmed or not 8 <= len(note.strip()) <= 500:
+        raise ValueError('Confirm panel/all-node absence and provide a verification reference.')
+    used = counter(final_used)
+    if used is None:
+        raise ValueError('Enter the verified final renewal-cycle counter in bytes.')
+    task = await session.get(ServiceDeletionTask, task_id)
+    if not task:
+        raise ValueError('Deletion task not found.')
+    svc = await session.get(ClientService, task.source_service_id)
+    if not svc or svc.reseller_id != reseller_id:
+        raise ValueError('Deletion does not belong to this reseller.')
+    # All financial paths acquire the reseller before task/service locks.
+    await lock_reseller_accounting(session, reseller_id)
+    task = await session.get(ServiceDeletionTask, task_id, with_for_update=True, populate_existing=True)
+    if not task:
+        raise ValueError('Deletion task no longer exists.')
+    svc = await session.get(ClientService, task.source_service_id, with_for_update=True, populate_existing=True)
+    if not svc or svc.reseller_id != reseller_id:
+        raise ValueError('Deletion ownership changed.')
+    snapshot = (task.identifiers or {}).get('deletion_snapshot',{})
+    state = snapshot.get('reseller_refund_state')
+    if state == 'settled':
+        return {'ok':True, 'already_settled':True, 'refunded_bytes':int(snapshot.get('reseller_refunded_bytes') or 0)}
+    if state not in {'pending','review'} or svc.reseller_cycle_settled or not is_tombstone(svc):
+        raise ValueError('Deletion is not eligible for settlement.')
+    if used < int(svc.used_bytes or 0):
+        raise ValueError('Verified final consumption cannot be below the last confirmed sample.')
+    account = await session.get(ResellerAccount, reseller_id)
+    if not account or snapshot.get('reseller_billing_mode') not in (None, account.billing_mode):
+        raise ValueError('Reseller billing mode changed.')
+    server = await session.get(Server, task.server_id) if task.server_id else None
+    ids = task.identifiers or {}
+    name = ids.get('xui_email') or ids.get('client_username') or task.username
+    try:
+        if await read_reseller_deletion_state(server, name, ids.get('xui_uuid')) is not None:
+            raise ValueError('Client still exists on the panel; settle only after confirmed deletion.')
+    except ValueError:
+        raise
+    except Exception as exc:
+        raise ValueError('Panel absence could not be verified; settlement remains pending.') from exc
+    await apply_reseller_usage_delta(session, svc, used, confirmed_reset=False)
+    review = {'reviewer':str(reviewer), 'reference':note.strip(),
+              'final_used_bytes':used,'confirmed_at':datetime.utcnow().isoformat()}
+    refund = await _book_reseller_deletion_settlement(session,task,svc,source='manager_review',review=review)
+    task.status='completed';task.completed_at=datetime.utcnow();task.last_error=None
+    return {'ok':True,'already_settled':False,'refunded_bytes':refund}
+
+
+async def process_service_deletion_queue(bot=None, *, limit: int = TASK_BATCH_SIZE, task_id=None, sessions=None) -> int:
+    """Retry cleanup; never refund stale samples or interpret routing errors as absence."""
     processed = 0
+    sessions = sessions or SessionLocal
     for _ in range(max(int(limit or 0), 0)):
-        async with SessionLocal() as session:
+        async with sessions() as session:
             now = datetime.utcnow()
-            task = (await session.execute(
-                select(ServiceDeletionTask)
-                .where(
-                    ServiceDeletionTask.status.in_(_PENDING_TASK_STATUSES),
-                    ServiceDeletionTask.next_attempt_at <= now,
-                )
-                .order_by(ServiceDeletionTask.next_attempt_at.asc(), ServiceDeletionTask.id.asc())
-                .with_for_update(skip_locked=True)
-                .limit(1)
-            )).scalar_one_or_none()
+            query = select(ServiceDeletionTask).where(
+                ServiceDeletionTask.status.in_(_PENDING_TASK_STATUSES),
+                ServiceDeletionTask.next_attempt_at <= now)
+            if task_id is not None:
+                query = query.where(ServiceDeletionTask.id == task_id)
+            task = (await session.execute(query.order_by(ServiceDeletionTask.next_attempt_at.asc(),
+                ServiceDeletionTask.id.asc()).limit(1))).scalar_one_or_none()
             if task is None:
                 break
-
+            tid = task.id
+            candidate = await session.get(ClientService, task.source_service_id)
+            if candidate and candidate.reseller_id:
+                await lock_reseller_accounting(session, candidate.reseller_id)
+            task = (await session.execute(select(ServiceDeletionTask).where(
+                ServiceDeletionTask.id == tid, ServiceDeletionTask.status.in_(_PENDING_TASK_STATUSES),
+                ServiceDeletionTask.next_attempt_at <= now).with_for_update(skip_locked=True)
+                .execution_options(populate_existing=True))).scalar_one_or_none()
+            if task is None:
+                continue
             task.attempt_count = int(task.attempt_count or 0) + 1
             task.last_attempt_at = now
             ids = dict(task.identifiers or {})
@@ -455,67 +671,85 @@ async def process_service_deletion_queue(bot=None, *, limit: int = TASK_BATCH_SI
             pending_refund = snapshot.get('reseller_refund_state') == 'pending'
             svc = await session.get(ClientService, task.source_service_id) if pending_refund else None
             verified_usage = False
-            if svc and svc.reseller_id:
-                await lock_reseller_accounting(session, svc.reseller_id)
-                try:
-                    verified_usage = (await sync_reseller_service_panel_snapshot(session, svc, strict_server=True)) is True
-                except Exception:
-                    verified_usage = False
-                svc.is_active = False
-            success, error = await _delete_task_from_panel(session, task)
+            already_absent = False
+            error = None
+            if pending_refund:
+                if not svc or not svc.reseller_id:
+                    error = 'Reseller deletion lacks its accounting record.'
+                else:
+                    await lock_reseller_accounting(session, svc.reseller_id)
+                    account = await session.get(ResellerAccount, svc.reseller_id)
+                    if not account or snapshot.get('reseller_billing_mode') not in (None, account.billing_mode):
+                        error = 'Reseller billing mode changed; manual review required.'
+                    else:
+                        snapshot.setdefault('reseller_billing_mode', account.billing_mode)
+                        try:
+                            fresh = await freeze_and_read_reseller_deletion(session, svc, task)
+                            already_absent = fresh is False
+                            verified_usage = fresh is True
+                            if verified_usage:
+                                # Persist the frozen final reading BEFORE the destructive call.
+                                snapshot['reseller_final_used_bytes'] = int(svc.used_bytes or 0)
+                                snapshot['reseller_final_usage_verified'] = True
+                                ids['deletion_snapshot'] = snapshot
+                                task.identifiers = ids
+                                tid = task.id
+                                rid = svc.reseller_id
+                                await session.commit()
+                                await lock_reseller_accounting(session, rid)
+                                task = await session.get(ServiceDeletionTask, tid, with_for_update=True, populate_existing=True)
+                                if not task or task.status not in _PENDING_TASK_STATUSES:
+                                    processed += 1
+                                    continue
+                                # Another worker/manager may have changed the
+                                # evidence while this transaction was unlocked.
+                                svc = await session.get(ClientService, task.source_service_id, with_for_update=True, populate_existing=True)
+                                ids = dict(task.identifiers or {})
+                                snapshot = dict(ids.get('deletion_snapshot') or {})
+                                if (not svc or svc.reseller_id != rid or
+                                    snapshot.get('reseller_refund_state') != 'pending' or
+                                    snapshot.get('reseller_final_used_bytes') != int(svc.used_bytes or 0) or
+                                    not snapshot.get('reseller_final_usage_verified')):
+                                    raise ValueError('Final usage evidence changed while reacquiring lock.')
+                            elif already_absent:
+                                verified_usage = bool(snapshot.get('reseller_final_usage_verified') and
+                                    snapshot.get('reseller_final_used_bytes') == int(svc.used_bytes or 0))
+                        except Exception as exc:
+                            error = 'Cannot verify frozen final consumption: ' + type(exc).__name__
+                if svc:
+                    svc.is_active = False
+            if error is not None:
+                success = False
+            else:
+                # The adapter must confirm deletion/absence, including Sanaei
+                # node outcomes. Master absence alone is insufficient.
+                success, error = await _delete_task_from_panel(session, task)
             if success:
                 if pending_refund:
-                    refund = 0
-                    state = 'review'
-                    before = 0
                     if verified_usage and svc and svc.reseller_id:
-                        account = await session.get(ResellerAccount,svc.reseller_id)
-                        before = int(account.total_bytes or 0) if account else 0
-                        refund = await release_reserved_volume(session, svc, refresh=False, allow_tombstone=True)
-                        state = 'settled'
-                    snapshot.update(reseller_refund_state=state, reseller_refunded_bytes=refund)
-                    ids['deletion_snapshot'] = snapshot
-                    task.identifiers = ids
-                    task.admin_notified_at = None
-                    activity = await session.scalar(select(ResellerServiceActivity).where(ResellerServiceActivity.event_key == f'delete:{task.source_service_id}'))
-                    if activity:
-                        account = await session.get(ResellerAccount, activity.reseller_id)
-                        after = int(account.total_bytes or 0) if account else 0
-                        activity.meta = {**(activity.meta or {}), 'panel_cleanup_pending':False,
-                            'refund_state':state, 'settlement_released_bytes':refund}
-                    if state == 'settled' and svc and svc.reseller_id:
-                        account = await session.get(ResellerAccount,svc.reseller_id)
-                        after = int(account.total_bytes or 0) if account else 0
-                        key = f'delete_settlement:{task.source_service_id}'
-                        if not await session.scalar(select(ResellerServiceActivity.id).where(ResellerServiceActivity.event_key==key)):
-                            session.add(ResellerServiceActivity(reseller_id=svc.reseller_id,service_id=svc.id,
-                                server_id=task.server_id,username=task.username,action='delete_settlement',event_key=key,
-                                volume_bytes=refund,meta={'source':'deletion_worker','status':'success','refund_state':state,
-                                'released_bytes':refund,'quota_before_bytes':before,'quota_after_bytes':after,
-                                'quota_remaining_after_bytes':after,'quota_delta_bytes':refund,'quota_snapshot_version':2}))
-
+                        await _book_reseller_deletion_settlement(session,task,svc,source='deletion_worker')
+                    else:
+                        snapshot.update(reseller_refund_state='review',reseller_refunded_bytes=0)
+                        ids['deletion_snapshot'] = snapshot
+                        task.identifiers = ids
+                        task.admin_notified_at = None
+                        activity = await session.scalar(select(ResellerServiceActivity).where(
+                            ResellerServiceActivity.event_key == f'delete:{task.source_service_id}'))
+                        if activity:
+                            activity.meta = {**(activity.meta or {}),'panel_cleanup_pending':False,
+                                             'refund_state':'review','settlement_released_bytes':0}
                 task.status = 'completed'
                 task.completed_at = now
                 task.last_error = None
                 await _notify_completed_task(bot, session, task, now)
-                logger.info(
-                    'Service panel deletion completed task_id=%s source_service_id=%s attempts=%s',
-                    task.id,
-                    task.source_service_id,
-                    task.attempt_count,
-                )
+                logger.info('Service panel deletion completed task_id=%s source_service_id=%s attempts=%s',
+                            task.id, task.source_service_id, task.attempt_count)
             else:
                 task.status = 'retry'
                 task.last_error = (error or 'Unknown panel deletion error')[:4000]
                 task.next_attempt_at = now + retry_delay(task.attempt_count)
-                logger.warning(
-                    'Service panel deletion retry scheduled task_id=%s source_service_id=%s attempt=%s next=%s error=%s',
-                    task.id,
-                    task.source_service_id,
-                    task.attempt_count,
-                    task.next_attempt_at,
-                    task.last_error,
-                )
+                logger.warning('Service panel deletion retry scheduled task_id=%s source_service_id=%s attempt=%s next=%s error=%s',
+                               task.id, task.source_service_id, task.attempt_count, task.next_attempt_at, task.last_error)
             await session.commit()
             processed += 1
     return processed
@@ -660,8 +894,7 @@ async def _enqueue_due_services(session, now: datetime, *, limit: int | None = S
                 ~ClientService.client_username.like('deleted_%'),
             ),
         )
-        .order_by(ClientService.disabled_at.asc(), ClientService.id.asc())
-        .with_for_update(skip_locked=True)
+        .order_by(ClientService.reseller_id.asc(), ClientService.disabled_at.asc(), ClientService.id.asc())
     )
     if limit is not None:
         candidate_query = candidate_query.limit(max(int(limit), 1))
@@ -669,7 +902,11 @@ async def _enqueue_due_services(session, now: datetime, *, limit: int | None = S
 
     test_ids = await _test_service_ids(session, [int(svc.id) for svc in candidates])
     queued = 0
-    for svc in candidates:
+    for candidate in candidates:
+        await lock_reseller_accounting(session, candidate.reseller_id)
+        svc = await session.get(ClientService, candidate.id, with_for_update=True, populate_existing=True)
+        if not svc or is_tombstone(svc) or svc.hidden_from_owner:
+            continue
         if await verified_panel_snapshot(session, svc) is None or svc.is_active:
             continue
         if not is_auto_purge_service(svc, now):
@@ -728,6 +965,13 @@ def _xui_snapshot_email(found: dict | None) -> str:
 
 async def _apply_xui_snapshot(session, svc: ClientService, found: dict, now: datetime) -> tuple[bool, bool]:
     """Apply a live X-UI snapshot and return (reactivated, disabled_changed)."""
+    if getattr(svc,'reseller_id',None):
+        await lock_reseller_accounting(session,svc.reseller_id)
+        from app.services.usage_counters import xui_counters, effective_used, logical_quota
+        raw,total = xui_counters(found)
+        used,offset = effective_used(raw,int(svc.traffic_baseline_bytes or 0))
+        if used is None or logical_quota(total,offset) is None or used < int(svc.used_bytes or 0):
+            return False,False
     client = found.get('client') or {}
     traffic = found.get('traffic') or {}
     panel_email = str(client.get('email') or svc.xui_email or svc.client_username or '').strip()
@@ -752,7 +996,7 @@ async def _apply_xui_snapshot(session, svc: ClientService, found: dict, now: dat
     if used is not None:
         if getattr(svc, 'reseller_id', None):
             used,offset=effective_used(used,int(svc.traffic_baseline_bytes or 0))
-            if used >= int(svc.used_bytes or 0):
+            if used is not None and used >= int(svc.used_bytes or 0):
                 await apply_reseller_usage_delta(session, svc, used, confirmed_reset=False)
                 svc.traffic_baseline_bytes=offset
                 total_raw=logical_quota(total_raw, offset)
@@ -930,7 +1174,7 @@ async def reconcile_expired_service_list(*, scan_limit: int | None = None) -> di
                             reseller_ids.add(int(svc.reseller_id))
                             used,offset=effective_used(used,int(svc.traffic_baseline_bytes or 0))
                             total=logical_quota(total,offset)
-                            if total is None:continue
+                            if used is None or total is None:continue
                             if used < int(svc.used_bytes or 0):continue
                             await apply_reseller_usage_delta(session, svc, used, confirmed_reset=False)
                             svc.traffic_baseline_bytes=offset
@@ -964,14 +1208,18 @@ async def reconcile_expired_service_list(*, scan_limit: int | None = None) -> di
                             stats['updated'] += int(previous != 'missing_on_panel')
                             continue
                         baseline = int(getattr(svc, 'traffic_baseline_bytes', 0) or 0)
-                        used = MikroTikService.logical_used_bytes(found, baseline, svc.used_bytes or 0)
+                        used = MikroTikService.logical_used_bytes(found, baseline)
+                        total = MikroTikService.logical_total_bytes(found, baseline)
+                        if used is None or total is None:
+                            stats['errors'] += 1
+                            continue
                         if getattr(svc, 'reseller_id', None):
                             reseller_ids.add(int(svc.reseller_id))
                             if used < int(svc.used_bytes or 0):continue
                             await apply_reseller_usage_delta(session, svc, used, confirmed_reset=False)
                         else:
                             svc.used_bytes = used
-                        svc.total_bytes = MikroTikService.logical_total_bytes(found, baseline, svc.total_bytes or 0)
+                        svc.total_bytes = total
                         exp = found.get('expire_at')
                         if exp:
                             try:
@@ -1043,6 +1291,10 @@ async def reconcile_expired_service_list(*, scan_limit: int | None = None) -> di
 
 async def _cleanup_service_snapshot(session, service_id, now):
     svc = await session.get(ClientService, service_id)
+    if not svc or is_tombstone(svc) or svc.hidden_from_owner:
+        return 0
+    await lock_reseller_accounting(session, svc.reseller_id)
+    svc = await session.get(ClientService, service_id, with_for_update=True, populate_existing=True)
     if not svc or is_tombstone(svc) or svc.hidden_from_owner:
         return 0
     if not await session.scalar(select(ClientService.id).where(ClientService.id == service_id, _no_open_conversion())):

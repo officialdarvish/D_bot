@@ -1,13 +1,22 @@
 import {errorMessage} from './error-message';
 
 /** Fixed, same-origin Mini App API. Never parse proxy/login HTML as JSON. */
-export async function miniAppRequest<T>(path:string,auth:string,body?:unknown):Promise<T>{
+export async function miniAppRequest<T>(path:string,auth:string,body?:unknown,timeoutMs=body===undefined?20000:60000):Promise<T>{
  if(!auth)throw new Error('مینی‌اپ را از دکمه کنار کادر چت تلگرام باز کنید.');
  if(!path.startsWith('/')||path.startsWith('//')||/[#\\\r\n]/.test(path))throw new Error('مسیر درخواست مینی‌اپ معتبر نیست.');
+ // One deadline spans both headers and response body. Aborting a POST does
+ // not undo server work, so never replay it or discard its order reference.
+ const controller=new AbortController();
+ const timeoutMessage='زمان انتظار پاسخ سرور به پایان رسید. ممکن است درخواست انجام شده باشد؛ وضعیت همان سفارش را بررسی کنید و دوباره پرداخت نکنید.';
+ let timer:ReturnType<typeof setTimeout>|undefined;
+ const deadline=new Promise<never>((_,reject)=>{
+  timer=setTimeout(()=>{reject(new Error(timeoutMessage));controller.abort()},timeoutMs);
+ });
+ const request=async():Promise<T>=>{
  const multipart=typeof FormData!=='undefined'&&body instanceof FormData;
  let response:Response;
  try{
-  response=await fetch('/api/miniapp'+path,{method:body===undefined?'GET':'POST',cache:'no-store',credentials:'omit',redirect:'manual',headers:{Accept:'application/json','X-Telegram-Init-Data':auth,...(body!==undefined&&!multipart?{'Content-Type':'application/json'}:{})},...(body===undefined?{}:{body:multipart?body as FormData:JSON.stringify(body)})});
+  response=await fetch('/api/miniapp'+path,{method:body===undefined?'GET':'POST',cache:'no-store',credentials:'omit',redirect:'manual',signal:controller.signal,headers:{Accept:'application/json','X-Telegram-Init-Data':auth,...(body!==undefined&&!multipart?{'Content-Type':'application/json'}:{})},...(body===undefined?{}:{body:multipart?body as FormData:JSON.stringify(body)})});
  }catch{
   throw new Error('ارتباط با سرور انجام نشد. اتصال را بررسی کنید؛ پیش از پرداخت یا ارسال دوباره، وضعیت همان سفارش را ببینید.');
  }
@@ -24,6 +33,9 @@ export async function miniAppRequest<T>(path:string,auth:string,body?:unknown):P
  }
  if(!response.ok)throw new Error(errorMessage(data,'درخواست انجام نشد؛ وضعیت سفارش را بررسی و دوباره تلاش کنید.','fa'));
  return data as T;
+ };
+ try{return await Promise.race([request(),deadline])}
+ finally{if(timer!==undefined)clearTimeout(timer)}
 }
 
 export const RECEIPT_MAX_BYTES=8*1024**2;

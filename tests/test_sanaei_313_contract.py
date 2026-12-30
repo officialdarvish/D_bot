@@ -37,7 +37,7 @@ async def test_legacy_and_new_confirmed_json_write(simulated_panel,obj):
     assert calls[0].url.path=="/secret/panel/api/clients/add"
     assert calls[0].headers["accept"].startswith("application/json")
     assert calls[0].headers["authorization"]=="Bearer fixture"
-    assert SANAEI_MIN_API_VERSION=="3.8.0" and SANAEI_TARGET_VERSION=="3.13.0"
+    assert SANAEI_MIN_API_VERSION=="3.8.0" and SANAEI_TARGET_VERSION=="3.13.5"
 
 @pytest.mark.parametrize("obj", [
     {"nodePending":True},
