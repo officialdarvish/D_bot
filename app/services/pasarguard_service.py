@@ -1275,8 +1275,14 @@ class PasarGuardService:
             raise
         if not isinstance(data, dict) or not data or ('status' not in data and 'username' not in data):
             raise RuntimeError('PasarGuard returned an invalid user snapshot.')
-        data['used_bytes'] = int(data.get('used_traffic') or 0)
-        data['total_bytes'] = int(data.get('data_limit') or 0)
+        from app.services.usage_counters import account_counters
+        used, total = account_counters(data)
+        # Legacy status-only responses are allowed for non-financial operations.
+        # The shared accounting parser refuses their unknown counters.
+        data['usage_known'] = used is not None
+        data['total_known'] = total is not None
+        data['used_bytes'] = used if used is not None else 0
+        data['total_bytes'] = total if total is not None else 0
         data['sub_link'] = data.get('subscription_url') or ''
         status = str(data.get('status') or '').lower()
         data['enabled'] = self._renewal_user_enabled(data)

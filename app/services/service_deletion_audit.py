@@ -184,6 +184,9 @@ def admin_deletion_message(
         f'• حجم کل: {_compact_gb(total)} گیگ\n'
         f'• حجم مانده: {_compact_gb(remaining)} گیگ\n'
         f'• تاریخ انقضا: {fa_date(expires_at) if expires_at else "-"}'
+        + ('\n⚠️ تسویه حجم نمایندگی نیازمند بررسی مدیر است.' if snapshot.get('reseller_refund_state') == 'review' else
+           '\n⏳ بازگشت حجم نمایندگی در انتظار تأیید حذف و مصرف پنل است.' if snapshot.get('reseller_refund_state') == 'pending' else
+           f'\n↩️ حجم برگشتی: {_compact_gb(int(snapshot.get("reseller_refunded_bytes") or 0))} گیگ' if snapshot.get('reseller_refund_state') == 'settled' else '')
         + (f'\n• نام مالک: {snapshot.get("owner_full_name") or "-"}\n• سرور: {snapshot.get("server_name") or "-"}\n• وضعیت حذف: {_panel_status_label(panel_status)}' if is_test else '')
     )
 

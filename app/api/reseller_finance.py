@@ -145,9 +145,14 @@ async def renew_managed_service(kind:str,ident:int,service_key:str=Form(...),vol
         mode=obj.billing_mode if kind=='account' else p.get('billing_mode','payg')
         quota=volume_gb*GB
         if kind=='account':
-            svc=await s.get(ClientService,row['service_id']);old=int(svc.reseller_reserved_bytes or 0)
+            svc=await s.get(ClientService,row['service_id'])
+            from app.services.reseller_service import unused_reseller_volume, begin_reseller_cycle
+            old=unused_reseller_volume(svc)
             available=int(obj.total_bytes or 0)
-        else:old=int(p.get('allocations',{}).get(service_key,0));available=int(p.get('available_bytes',0))
+        else:
+            from app.services.reseller_management import panel_unused_allocation
+            old=panel_unused_allocation(p,service_key,row['used'])
+            available=int(p.get('available_bytes',0))
         delta=quota-old if mode=='volume' else 0
         if delta>available:raise HTTPException(409,'حجم نماینده برای تمدید کافی نیست.')
         if not prior:
@@ -155,8 +160,11 @@ async def renew_managed_service(kind:str,ident:int,service_key:str=Form(...),vol
         try:await freeze_remote(s,row,row['used']+quota,enabled=True,expire_at=datetime.utcnow()+timedelta(days=days))
         except Exception as exc:raise HTTPException(503,f'تمدید روی پنل انجام نشد؛ با همان عملیات دوباره تلاش کنید: {exc}')
         if kind=='account':
-            obj.total_bytes=available-delta;svc.total_bytes=row['used']+quota;svc.reseller_reserved_bytes=quota if mode=='volume' else 0
-            svc.reseller_reserved_used_baseline=row['used'];svc.is_active=True;svc.disabled_reason=None;svc.expires_at=datetime.utcnow()+timedelta(days=days)
+            obj.total_bytes=available-delta
+            logical=row.get('logical_used',row['used'])
+            svc.total_bytes=logical+quota
+            begin_reseller_cycle(svc,quota if mode=='volume' else 0,used_baseline=logical)
+            svc.is_active=True;svc.disabled_reason=None;svc.expires_at=datetime.utcnow()+timedelta(days=days)
             m=await s.scalar(select(ResellerUsageMeter).where(ResellerUsageMeter.service_id==svc.id))
             if m:m.suspended=False;m.suspension_pending=False
         else:

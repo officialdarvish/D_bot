@@ -27,7 +27,7 @@ def native(client,monkeypatch):
  from app.services import reseller_service
  from app.database import session as db_session
  for module in [actions,payments,checkout,flow,buy,db_session]:monkeypatch.setattr(module,'SessionLocal',sessions)
- monkeypatch.setattr(flow,'sync_all_reseller_services',AsyncMock())
+ monkeypatch.setattr(flow,'sync_all_reseller_services',AsyncMock(return_value={3:True}))
  monkeypatch.setattr(flow,'get_reseller_username_error',AsyncMock(return_value=None))
  monkeypatch.setattr(flow,'resolve_reseller_username',AsyncMock(side_effect=lambda s,server,name:(name,False)))
  monkeypatch.setattr(flow.settings,'ADMIN_IDS','99');monkeypatch.setattr(flow.settings,'OWNER_IDS','')
@@ -352,6 +352,7 @@ def test_reseller_delete_audit_keeps_pending_panel_cleanup(native,monkeypatch):
   async with sessions() as s:
    entry=await s.scalar(select(ResellerServiceActivity).where(ResellerServiceActivity.action=='delete'))
    assert entry.meta['panel_cleanup_pending'] is True
-   assert entry.meta['released_bytes']==20*GB
-   assert (await s.get(ResellerAccount,1)).total_bytes==120*GB
+   assert entry.meta['released_bytes']==0
+   assert entry.meta['refund_state']=='pending'
+   assert (await s.get(ResellerAccount,1)).total_bytes==100*GB
  asyncio.run(check())

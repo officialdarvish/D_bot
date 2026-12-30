@@ -67,7 +67,7 @@ def test_snapshot_locks_reseller_before_service_autoflush(client,monkeypatch):
   async with sessions() as s:
    (await s.get(Server,1)).server_type='pasarguard'
    s.add(ResellerAccount(id=1,user_id=1,server_id=1,total_bytes=100,reserved_bytes=10))
-   svc=await s.get(ClientService,1);svc.reseller_id=1;svc.reseller_reserved_bytes=10;await s.commit()
+   svc=await s.get(ClientService,1);svc.reseller_id=1;svc.reseller_reserved_bytes=10;svc.used_bytes=0;await s.commit()
   engine=sessions.kw['bind']
   event.listen(engine.sync_engine,'before_execute',record)
   try:

@@ -1184,25 +1184,24 @@ class XUIClient:
                         inbound_ids.append(iid)
         if not client:
             return None
-        used_traffic = 0
-        external_links: list[Any] = []
-        if isinstance(obj, dict):
-            try:
-                used_traffic = int(obj.get("usedTraffic") or obj.get("used_traffic") or 0)
-            except Exception:
-                used_traffic = 0
-            raw_links = obj.get("externalLinks") or obj.get("external_links") or []
-            if isinstance(raw_links, list):
-                external_links = raw_links
+        from app.services.usage_counters import first_counter
+        used_traffic = first_counter((obj, "usedTraffic"), (obj, "used_traffic"),
+                                     (client, "usedTraffic"), (client, "used_traffic"))
+        total = first_counter((client, "totalGB"), (client, "total"), (obj, "totalGB"))
+        external_links = []
+        raw_links = obj.get("externalLinks") or obj.get("external_links") or []
+        if isinstance(raw_links, list):
+            external_links = raw_links
         normalized = self._normalize_client_record(client)
-        traffic = {"up": 0, "down": used_traffic, "total": int(normalized.get("totalGB") or 0)}
+        traffic = {}
+        if used_traffic is not None:
+            traffic.update(up=0, down=used_traffic)
+        if total is not None:
+            traffic["total"] = total
         return {
-            "client": normalized,
-            "traffic": traffic,
-            "used_traffic": used_traffic,
-            "external_links": external_links,
-            "inbound": None,
-            "inbound_ids": inbound_ids,
+            "client": normalized, "traffic": traffic, "used_traffic": used_traffic,
+            "usage_known": used_traffic is not None, "total_known": total is not None,
+            "external_links": external_links, "inbound": None, "inbound_ids": inbound_ids,
         }
 
     async def _list_clients_api(self) -> list[dict[str, Any]]:
@@ -1369,7 +1368,7 @@ class XUIClient:
                 canonical = await self._get_client_api(email)
                 if canonical and canonical.get("client"):
                     return canonical
-            return {"client": client, "traffic": {}, "inbound": None, "inbound_ids": []}
+            return {"client": client, "traffic": {}, "usage_known": False, "total_known": False, "inbound": None, "inbound_ids": []}
         return None
 
     async def find_client_by_identifiers(self, identifiers: Iterable[str | None]) -> dict[str, Any] | None:
@@ -1389,7 +1388,7 @@ class XUIClient:
                 canonical = await self._get_client_api(email)
                 if canonical and canonical.get("client"):
                     return canonical
-            return {"client": client, "traffic": {}, "inbound": None, "inbound_ids": []}
+            return {"client": client, "traffic": {}, "usage_known": False, "total_known": False, "inbound": None, "inbound_ids": []}
         return None
 
     def _parse_online_obj(self, obj: Any) -> list[str]:
@@ -1505,10 +1504,10 @@ class XUIClient:
         add_bytes = XuiClientPayload(email=email, total_gb=add_gb, expire_days=0).total_bytes
         if add_bytes <= 0:
             raise RuntimeError("Volume must be greater than zero")
-        try:
-            current_total = int(client.get("totalGB") or client.get("total") or traffic.get("total") or 0)
-        except Exception:
-            current_total = 0
+        from app.services.usage_counters import xui_counters, counter
+        _, current_total = xui_counters(found)
+        if current_total is None or counter(current_total + add_bytes) is None:
+            raise RuntimeError("X-UI did not report a valid current quota; volume addition stopped")
         new_total = current_total + add_bytes
         client["totalGB"] = new_total
         client["enable"] = True
@@ -1520,8 +1519,9 @@ class XUIClient:
             real_total = int(real.get("totalGB") or real.get("total") or real_tr.get("total") or 0)
         except Exception:
             real_total = 0
-        if real_total and real_total < new_total:
-            raise RuntimeError("X-UI add volume failed: totalGB did not increase on panel")
+        _, verified_total = xui_counters(after)
+        if verified_total is None or verified_total != new_total:
+            raise RuntimeError("X-UI add volume unconfirmed: verify the quota before retrying")
         return data
 
     async def add_client_days(self, email: str, add_days: int) -> dict[str, Any]:

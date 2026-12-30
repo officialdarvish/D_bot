@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "version": "1.5.0",
-  "build": 48,
+  "build": 49,
   "channel": "main",
   "notes": {
-    "fa": "دسته‌بندی و تجمیع خطاهای خواندن پنل، بازیابی امن و ثبت دستی تبدیل سنایی بدون تکرار ساخت.",
-    "en": "Classify and aggregate panel-read errors; safely reconcile existing Sanaei conversions without replaying writes."
+    "fa": "اصلاح حسابداری نمایندگی، جلوگیری از محاسبه و تسویه تکراری، اعتبارسنجی مصرف و بازگشت حجم پس از تایید حذف.",
+    "en": "Validate reseller traffic, prevent repeated charges/refunds, reconcile renewal offsets and settle confirmed deletions."
   }
 }

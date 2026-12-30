@@ -193,6 +193,8 @@ async def create_tables():
             'ALTER TABLE client_services ADD COLUMN IF NOT EXISTS reseller_id INTEGER NULL',
             'ALTER TABLE client_services ADD COLUMN IF NOT EXISTS reseller_reserved_bytes BIGINT DEFAULT 0',
             'ALTER TABLE client_services ADD COLUMN IF NOT EXISTS reseller_lifetime_used_bytes BIGINT DEFAULT 0',
+            'ALTER TABLE client_services ADD COLUMN IF NOT EXISTS reseller_cycle_lifetime_baseline BIGINT',
+            'ALTER TABLE client_services ADD COLUMN IF NOT EXISTS reseller_cycle_settled BOOLEAN NOT NULL DEFAULT FALSE',
             "WITH marker AS (INSERT INTO settings(key, value) VALUES ('reseller_inventory_model_v114_applied', '1') ON CONFLICT (key) DO NOTHING RETURNING key) UPDATE reseller_accounts SET total_bytes = GREATEST(COALESCE(total_bytes, 0) - COALESCE(reserved_bytes, 0), 0) WHERE EXISTS (SELECT 1 FROM marker)",
             "ALTER TABLE reseller_accounts ADD COLUMN IF NOT EXISTS inbound_mode VARCHAR(16) DEFAULT 'automatic'",
             "ALTER TABLE reseller_accounts ADD COLUMN IF NOT EXISTS inbound_ids JSON DEFAULT '[]'",

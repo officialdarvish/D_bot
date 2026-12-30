@@ -27,6 +27,7 @@ from app.services.reseller_service import (
     refund_unused_volume, drop_inactive_reservation, create_reseller_access_request,
     ensure_reseller_for_user, apply_package, apply_reseller_usage_delta,
     reconcile_reseller_accounting, sync_reseller_service_panel_snapshot,
+    allocated_reseller_volume, unused_reseller_volume, begin_reseller_cycle, logical_reseller_usage, lock_reseller_accounting,
 )
 from app.services.xui_service import XuiService
 from app.services.mikrotik_service import MikroTikService
@@ -674,14 +675,7 @@ async def pick_available_reseller_username(session, server: Server, base_usernam
 
 def _reseller_effective_used_bytes(svc, raw):
     """Exclude traffic carried over when a panel did not reset on renewal."""
-    current = max(0, int(raw or 0))
-    baseline = max(0, int(getattr(svc, 'traffic_baseline_bytes', 0) or 0))
-    if current < baseline:
-        # The provider subsequently reset the counter. Retire the offset.
-        svc.traffic_baseline_bytes = 0
-        return current
-    return current - baseline
-
+    return logical_reseller_usage(svc, raw)
 
 async def sync_reseller_service_from_panel(session, svc) -> bool | None:
     """Refresh reseller client usage from X-UI before showing it.
@@ -705,7 +699,7 @@ async def sync_reseller_service_from_panel(session, svc) -> bool | None:
                 return False
             baseline = int(getattr(svc, 'traffic_baseline_bytes', 0) or 0)
             effective_used = MikroTikService.logical_used_bytes(found, baseline, svc.used_bytes or 0)
-            await apply_reseller_usage_delta(session, svc, effective_used)
+            await apply_reseller_usage_delta(session, svc, effective_used, confirmed_reset=False)
             if found.get('volume_bytes') is not None:
                 svc.total_bytes = MikroTikService.logical_total_bytes(found, baseline, svc.total_bytes or 0)
             svc.is_active = not bool(found.get('disabled') or found.get('expired'))
@@ -724,11 +718,14 @@ async def sync_reseller_service_from_panel(session, svc) -> bool | None:
                 await drop_inactive_reservation(session, svc)
                 await session.flush()
                 return False
-            used = int(found.get('used_bytes') or 0)
-            total = int(found.get('total_bytes') or svc.total_bytes or 0)
-            await apply_reseller_usage_delta(session, svc, _reseller_effective_used_bytes(svc, used))
-            if total:
-                svc.total_bytes = total
+            from app.services.usage_counters import account_counters, logical_quota
+            used, total = account_counters(found)
+            if used is None or total is None: return None
+            effective = _reseller_effective_used_bytes(svc, used)
+            total = logical_quota(total, svc.traffic_baseline_bytes)
+            if total is None: return None
+            await apply_reseller_usage_delta(session, svc, effective, confirmed_reset=False)
+            svc.total_bytes = total
             svc.is_active = bool(found.get('enabled', True))
             if found.get('sub_link'):
                 svc.sub_link = found.get('sub_link')
@@ -747,17 +744,22 @@ async def sync_reseller_service_from_panel(session, svc) -> bool | None:
             repaired = await sync_reseller_service_panel_snapshot(session, svc)
             if repaired:
                 return True
+            if await XuiService().client_username_exists(server, svc.xui_email or svc.client_username):
+                return None
             svc.is_active = False
             await drop_inactive_reservation(session, svc)
             await session.flush()
             return False
         c = found.get('client') or {}
         tr = found.get('traffic') or {}
-        used = int(tr.get('up') or 0) + int(tr.get('down') or 0)
-        total = tr.get('total') or c.get('totalGB') or c.get('total') or svc.total_bytes
-        await apply_reseller_usage_delta(session, svc, _reseller_effective_used_bytes(svc, int(used or 0)))
-        if total:
-            svc.total_bytes = int(total)
+        from app.services.usage_counters import xui_counters, logical_quota
+        used, total = xui_counters(found)
+        if used is None or total is None: return None
+        effective = _reseller_effective_used_bytes(svc, used)
+        total = logical_quota(total, svc.traffic_baseline_bytes)
+        if total is None: return None
+        await apply_reseller_usage_delta(session, svc, effective, confirmed_reset=False)
+        svc.total_bytes = total
         svc.is_active = bool(c.get('enable', svc.is_active))
         if not svc.is_active:
             await drop_inactive_reservation(session, svc)
@@ -777,8 +779,10 @@ async def sync_all_reseller_services(session, reseller: ResellerAccount, *, comm
     if active_servers_only:query=query.join(Server,Server.id==ClientService.server_id).where(Server.is_active.is_(True))
     services = (await session.execute(query)).scalars().all()
     changed = False
+    verified = {}
     for svc in services:
         result = await sync_reseller_service_from_panel(session, svc)
+        verified[svc.id] = result
         if result is not None:
             changed = True
     await reconcile_reseller_accounting(session, reseller)
@@ -789,6 +793,7 @@ async def sync_all_reseller_services(session, reseller: ResellerAccount, *, comm
             await session.flush()
     elif not commit:
         await session.flush()
+    return verified
 
 async def require_reseller(callback: CallbackQuery):
     async with SessionLocal() as session:
@@ -1938,8 +1943,9 @@ async def reseller_add_volume_apply(message: Message, state: FSMContext):
                 )
                 await handle_user_facing_error(message, e, context='Reseller add volume failed', reply_markup=reseller_back_kb(f'reseller:user:{sid}'))
                 return
+            previous_allocation = allocated_reseller_volume(svc)
             svc.total_bytes = new_total
-            svc.reseller_reserved_bytes = int(svc.reseller_reserved_bytes or current_total or 0) + add_bytes
+            svc.reseller_reserved_bytes = 0 if is_payg(reseller) else previous_allocation + add_bytes
             svc.is_active = True
             svc.disabled_at = None
             svc.disabled_reason = None
@@ -2297,14 +2303,18 @@ async def reseller_renew_duration(message: Message, state: FSMContext):
 
             # Refresh all reseller services before settlement so the quota uses
             # the latest traffic counters before calculating unused return.
-            await sync_all_reseller_services(session, reseller, commit=False)
+            verified = await sync_all_reseller_services(session, reseller, commit=False)
+            if verified.get(sid) is not True:
+                await session.rollback()
+                await ui_message(message,'⚠️ مصرف دوره قبل از پنل تأیید نشد؛ برای جلوگیری از تسویه اشتباه، تمدید انجام نشد.',reply_markup=reseller_back_kb(f'reseller:user:{sid}'))
+                return
             await session.refresh(svc)
             await session.refresh(reseller)
 
-            old_reserved_bytes = int(svc.reseller_reserved_bytes or svc.total_bytes or 0)
+            old_reserved_bytes = allocated_reseller_volume(svc)
             old_used_bytes = int(svc.used_bytes or 0)
             old_expires_at = svc.expires_at
-            old_unused_bytes = max(old_reserved_bytes - old_used_bytes, 0)
+            old_unused_bytes = unused_reseller_volume(svc)
             await reconcile_reseller_accounting(session, reseller)
             quota_before_bytes = int(reseller.total_bytes or 0)
             reseller_remaining = capacity_bytes(reseller)
@@ -2338,7 +2348,7 @@ async def reseller_renew_duration(message: Message, state: FSMContext):
                 f'📅 مدت: {expire_days} روز\n'
                 f'⏳ انقضا: {fa_date(expires_at)}'
             )
-            released_bytes = await refund_unused_volume(session, svc, reseller)
+            released_bytes = await refund_unused_volume(session, svc, reseller, refresh=False)
             await reserve_volume_for_service(session, reseller, new_bytes)
             svc.reseller_reserved_used_baseline = 0
             renew_baseline_bytes = 0
@@ -2442,8 +2452,8 @@ async def reseller_renew_duration(message: Message, state: FSMContext):
                 await handle_user_facing_error(message, e, context='Reseller renew user on panel failed', reply_markup=reseller_back_kb(f'reseller:user:{sid}'))
                 return
             svc.total_bytes = new_bytes
-            svc.reseller_reserved_bytes = new_bytes
             svc.used_bytes = 0
+            begin_reseller_cycle(svc, 0 if is_payg(reseller) else new_bytes)
             svc.traffic_baseline_bytes = int(max(renew_baseline_bytes, 0))
             svc.expires_at = expires_at
             svc.is_active = True
@@ -2535,11 +2545,16 @@ async def reseller_delete_user(callback: CallbackQuery):
         user, reseller = await get_user_reseller(session, callback.from_user.id)
         if not reseller_owns_visible_service(svc, reseller):
             await callback.answer('یوزر پیدا نشد.', show_alert=True); return
+        await lock_reseller_accounting(session, reseller.id)
+        reseller = await session.get(ResellerAccount, reseller.id, populate_existing=True)
+        svc = await session.get(ClientService, sid, with_for_update=True, populate_existing=True)
+        if not reseller_owns_visible_service(svc, reseller):
+            await callback.answer('یوزر پیدا نشد.', show_alert=True); return
         server = await session.get(Server, svc.server_id)
         try:
-            await sync_reseller_service_panel_snapshot(session, svc)
+            final_usage_verified = (await sync_reseller_service_panel_snapshot(session, svc, strict_server=True)) is True
         except Exception:
-            pass
+            final_usage_verified = False
         name = svc.client_username or svc.xui_email or '-'
         email = svc.xui_email or svc.client_username or '-'
         total_gb = bytes_to_gb(svc.total_bytes)
@@ -2591,7 +2606,16 @@ async def reseller_delete_user(callback: CallbackQuery):
         deletion_quota_before=int(remaining_bytes(reseller))
         deletion_volume=int(svc.total_bytes or 0)
         deletion_used=int(svc.used_bytes or 0)
-        refund = await refund_unused_volume(session, svc, reseller)
+        # Refund only after deletion is confirmed and the final read was valid.
+        # Hold the allocation when the panel is unavailable; a queued worker
+        # can settle after a fresh sample, or leave a manual review trail.
+        refund = 0
+        refund_state = 'pending' if panel_delete_queued else 'review'
+        if not panel_delete_queued and final_usage_verified:
+            refund = await refund_unused_volume(session, svc, reseller, refresh=False)
+            refund_state = 'settled'
+        deletion_snapshot['reseller_refund_state'] = refund_state
+        deletion_snapshot['reseller_refunded_bytes'] = refund
         if panel_delete_queued:
             deletion_task = await enqueue_service_deletion(
                 session,
@@ -2630,7 +2654,7 @@ async def reseller_delete_user(callback: CallbackQuery):
                   'quota_before_bytes':deletion_quota_before,'quota_after_bytes':int(remaining_bytes(reseller)),
                   'quota_remaining_after_bytes':int(remaining_bytes(reseller)),
                   'quota_delta_bytes':int(refund or 0),'quota_snapshot_version':2,
-                  'panel_cleanup_pending':bool(panel_delete_queued)},
+                  'panel_cleanup_pending':bool(panel_delete_queued),'refund_state':refund_state},
         ))
         await session.commit()
     await notify_service_deletion_task_admin(
@@ -2654,6 +2678,7 @@ async def reseller_delete_user(callback: CallbackQuery):
         f'⏳ تاریخ انقضا: {expire_text}\n\n'
         f'↩️ حجم مصرف‌نشده برگشتی به سهمیه نماینده: {bytes_to_gb(refund):g} گیگ'
         + ('\n🔁 حذف از پنل پس از برقراری اتصال خودکار انجام می‌شود.' if panel_delete_queued else '')
+        + ('\n⚠️ بازگشت حجم تا تأیید مصرف و حذف روی پنل، معلق است؛ مدیر می‌تواند گزارش را بررسی کند.' if refund_state != 'settled' else '')
     )
     await edit_or_answer(
         callback,

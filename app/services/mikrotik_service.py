@@ -429,7 +429,10 @@ class MikroTikService:
             raise RuntimeError('MikroTik router name is not configured')
         try:
             data = await self._request(server, 'GET', f'/routers/{quote(router)}/users/{quote(username)}')
-            return data.get('data') or {}
+            found = data.get('data')
+            if not isinstance(found, dict) or not found:
+                raise RuntimeError('MikroTik returned an invalid user snapshot.')
+            return found
         except RuntimeError as exc:
             msg = str(exc).lower()
             if any(s in msg for s in ('not found', 'not exist', '404')):
