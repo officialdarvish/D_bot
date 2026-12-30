@@ -128,6 +128,8 @@ ACTIONS = {
     4004: "منوی مدیریت را دوباره باز کنید. سفارش تحویل شده است.",
     3302: "پیش از هر اقدام، سرویس را در پنل با سفارش تطبیق دهید.",
     4201: "ابتدا اعتبار لینک فعلی و نتیجه تغییر در پنل را بررسی کنید.",
+    5304: "اتصال و زمان پاسخ پنل را بررسی کنید؛ اطلاعات قبلی سرویس حفظ شده است.",
+    5305: "خطای API و محل ثبت‌شده را بررسی کنید؛ وضعیت تأییدنشده معادل حذف سرویس نیست.",
     5301: "اتصال، دسترسی و پاسخ پنل این سرور را بررسی کنید.",
     1002: "در صورت تداوم، مسیر اتصال ربات به تلگرام را بررسی کنید.",
     8001: "فضای دیسک، مقصد پشتیبان و مجوز ارسال فایل را بررسی کنید.",
@@ -187,6 +189,13 @@ def classify(text):
         ((n, l, t) for n, l, t, *keys in RULES if any(k in head for k in keys)),
         (9900, 2, "خطای داخلی دسته‌بندی‌نشده"),
     )
+    if "panel snapshot unavailable" in head:
+        if "failure=timeout" in head or "timeouterror" in head:
+            code, level, title = 5304, 3, "مهلت دریافت وضعیت سرویس از پنل"
+        else:
+            code, level, title = 5305, 3, "خطای دریافت وضعیت سرویس از پنل"
+    if "sanaeinodeapplyunconfirmed" in head:
+        code, level, title = 5002, 2, "اعمال تغییرات روی نود سنایی"
     if code == 9900:
         tail = low.splitlines()[-1] if low else ""
         code, level, title = next(
@@ -205,6 +214,10 @@ def classify(text):
         (r for r, *keys in REASONS if any(k in low for k in keys)),
         "علت قطعی مشخص نیست. جزئیات فنی در فایل ثبت شده است.",
     )
+    if code == 5305 and "failure=api" in head:
+        reason = "پنل پاسخ خطای API داد؛ کد HTTP و محل خطا در فایل ثبت شده است."
+    elif code == 5305 and "failure=transport" in head:
+        reason = "ارتباط خواندن اطلاعات پنل برقرار نماند."
     return code, level, title, reason
 
 
@@ -267,7 +280,7 @@ class Report:
         if len(clean) > 65536:
             clean = clean[:32000] + "\n[بخشی از گزارش طولانی حذف شد]\n" + clean[-32000:]
         head = clean.partition("Traceback")[0]
-        ids = dict(re.findall(r"\b(order|server|user|telegram|service)_id=(\d{1,19})\b", head))
+        ids = dict(re.findall(r"\b(order|server|user|telegram|service|conversion)_id=(\d{1,19})\b", head))
         order = re.search(r"Mini App [^\n#]+#(\d{1,18})", head)
         if order:
             ids.setdefault("order", order[1])
@@ -296,8 +309,9 @@ class Report:
             .replace(tzinfo=timezone.utc)
             .astimezone(ZoneInfo(settings.TZ))
         )
-        labels = {"order": "سفارش", "server": "سرور", "service": "سرویس"}
+        labels = {"order": "سفارش", "server": "سرور", "service": "سرویس", "conversion": "درخواست تبدیل"}
         ids = " · ".join(f"{v} #{self.ids[k]}" for k, v in labels.items() if k in self.ids)
+        affected = re.search(r"\baffected_services=(\d{1,9})\b", self.detail.partition("Traceback")[0]) if self.code in (5304, 5305) else None
         return "\n".join(
             filter(
                 None,
@@ -306,6 +320,7 @@ class Report:
                     f"DB-{self.code} · INC-{self.ref}",
                     ids,
                     self.reason,
+                    f"تعداد سرویس‌های درگیر در این بررسی: {affected[1]}" if affected else "",
                     "🛠 " + self.action,
                     f"تعداد رخدادها تا این لحظه {count}" if count > 1 else "",
                     f"{when:%Y-%m-%d %H:%M:%S %z} · D BOT {self.version}",

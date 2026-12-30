@@ -8,6 +8,7 @@ from app.database.session import SessionLocal
 from app.core.config import settings
 from app.database.models import Server, Plan, ResellerBuildConfig, ClientService
 from app.services.panel_snapshot import apply_panel_expiry, reset_volume_alerts
+from app.services.panel_read_diagnostics import describe_read_failure
 from app.services.xui_service import XuiService
 from app.xui.client import SANAEI_TARGET_VERSION
 from app.services.mikrotik_service import MikroTikService
@@ -22,19 +23,36 @@ async def _sync_provider_usage(provider: str) -> None:
     from app.services.panel_snapshot import refresh_panel_snapshot
     from app.database.transaction_retry import run_snapshot_transaction
     async with SessionLocal() as session:
-        ids = list((await session.execute(select(ClientService.id).join(Server, Server.id == ClientService.server_id)
+        ids = list((await session.execute(select(ClientService.id, ClientService.server_id).join(Server, Server.id == ClientService.server_id)
             .where(Server.is_active.is_(True), Server.server_type.in_(['pasarguard','nx', 'rebecca']) if provider=='pasarguard' else Server.server_type == provider)
             .where(or_(ClientService.client_username.is_(None), ~ClientService.client_username.like('deleted_%')))
-            .order_by(ClientService.reseller_id.asc(), ClientService.id.asc()))).scalars().all())
-    for service_id in ids:
+            .order_by(ClientService.reseller_id.asc(), ClientService.id.asc()))).all())
+    # One failed remote read per server per scan. Other servers are still
+    # serviced; no service is marked missing or disabled on a read failure.
+    failures = {}
+    for service_id, server_id in ids:
+        if server_id in failures:
+            failures[server_id][2] += 1
+            continue
         async def operation(session):
             svc = await session.get(ClientService, service_id)
-            if svc:
-                return await refresh_panel_snapshot(session, svc)
+            if svc and svc.server_id == server_id:
+                session.info['aggregate_snapshot_failures'] = True
+                server = await session.get(Server, server_id)
+                await refresh_panel_snapshot(session, svc, server=server)
+                failure = session.info.get('snapshot_read_failure')
+                if failure and server:
+                    return failure, server.server_type
         try:
-            await run_snapshot_transaction(SessionLocal, operation, label=f'{provider}:{service_id}')
+            result = await run_snapshot_transaction(SessionLocal, operation, label=f'{provider}:{service_id}')
+            if result:
+                (failure, elapsed), kind = result
+                failures[server_id] = [failure, elapsed, 1, kind, service_id]
         except Exception:
             logger.exception('Panel usage sync failed type=%s service_id=%s', provider, service_id)
+    for server_id, (failure, elapsed, count, kind, first_service) in failures.items():
+        logger.warning('Panel snapshot unavailable server_id=%s service_id=%s provider=%s elapsed_ms=%s affected_services=%s %s',
+                       server_id, first_service, kind, elapsed, count, failure.fields())
 
 
 async def sync_mikrotik_usage() -> None:
@@ -256,14 +274,14 @@ async def sync_all_servers() -> None:
                     if server.server_type in {'pasarguard','nx', 'rebecca'}:
                         ok, old_ids, new_ids, err = await refresh_server_inbounds(session, server)
                         await session.commit()
-                        return server_id, 'pasarguard', ok, err
+                        return server_id, provider, ok, err
                     return server_id, str(server.server_type or ''), True, ''
                 except Exception as exc:
                     await session.rollback()
                     return server_id, str(provider or ''), False, str(exc)
 
     results = await asyncio.gather(*(_sync_one(server_id) for server_id in server_ids))
-    verified=[sid for sid,provider,ok,_ in results if ok and provider in {'xui','mikrotik','pasarguard'}]
+    verified=[sid for sid,provider,ok,_ in results if ok and provider in {'xui','mikrotik','pasarguard','nx','rebecca'}]
     if verified:
         try:
             from app.services.incident_store import resolve_servers
@@ -272,7 +290,10 @@ async def sync_all_servers() -> None:
             logger.debug('Diagnostic state update unavailable')
     for server_id, server_type, ok, err in results:
         if not ok and server_type != 'missing':
-            logger.warning('Server sync failed server_id=%s type=%s: %s', server_id, server_type, err)
+            # Report controlled metadata instead of API response text, which
+            # can include account names, private URLs or credentials.
+            failure = describe_read_failure(RuntimeError(str(err)))
+            logger.warning('Server sync failed server_id=%s type=%s %s', server_id, server_type, failure.fields())
 
 
 async def sync_pasarguard_usage() -> None:

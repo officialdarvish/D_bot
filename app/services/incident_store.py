@@ -50,6 +50,8 @@ def fingerprint(r):
     key = [r.code, r.level, r.reason, r.ids]
     if r.code == 5301:
         key = ["sync", r.ids.get("server")]
+    elif r.code in (5304, 5305) and r.ids.get("server"):
+        key = ["snapshot", r.code, r.ids["server"], r.reason]
     elif r.code in (1002, 1003):
         key = ["telegram", "poll" if "fetch updates" in r.detail.lower() else "request", r.ids]
     elif not r.ids or r.code == 9900:

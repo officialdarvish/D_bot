@@ -1,13 +1,17 @@
 """Read-only panel snapshots, normalized to naive UTC database timestamps."""
 import asyncio
 import logging
+import time
+import weakref
 from datetime import datetime, timezone
 
 from app.services.xui_service import XuiService
-from app.services.pasarguard_service import PasarGuardService
+from app.services.pasarguard_service import PasarGuardService, PasarGuardConnectionError
 from app.services.mikrotik_service import MikroTikService
 from app.services.reseller_service import apply_reseller_usage_delta, drop_inactive_reservation, lock_reseller_accounting
 from app.services.service_grace import local_terminal_reason, mark_service_active, mark_service_disabled
+
+from app.services.panel_read_diagnostics import describe_read_failure
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +57,27 @@ def reset_volume_alerts(svc):
 
 
 PANEL_READ_TIMEOUT_SECONDS = 12
+# Bound simultaneous background/interactive reads in this process. The semaphore
+# belongs to the running event loop (also permits isolated test event loops).
+_read_slots = weakref.WeakKeyDictionary()
+
+
+async def _bounded_panel_read(session, server, name):
+    loop = asyncio.get_running_loop()
+    slots = _read_slots.setdefault(loop, asyncio.Semaphore(4))
+    deadline = loop.time() + PANEL_READ_TIMEOUT_SECONDS
+    async with asyncio.timeout(PANEL_READ_TIMEOUT_SECONDS):
+        async with slots:
+            for attempt in range(2):
+                try:
+                    return await _read_panel_user(session, server, name)
+                except Exception as exc:
+                    if (attempt or isinstance(exc, PasarGuardConnectionError) or not describe_read_failure(exc).transient
+                            or deadline - loop.time() < .5):
+                        raise
+                    await asyncio.sleep(.25)
+    raise TimeoutError()
+
 
 
 async def _read_panel_user(session, server, name):
@@ -66,7 +91,15 @@ async def _read_panel_user(session, server, name):
             found = cache[server.id].get(name)
             if found and found.get('usage_known', True):
                 return found
-        return await XuiService().find_client_any(server, name)
+        provider = XuiService()
+        found = await provider.find_client_any(server, name)
+        if not found:
+            # The repair lookup returns None even after some errors. Only
+            # strict enumeration can establish absence; never mark missing on
+            # ambiguous reads or a client still visible in the authoritative list.
+            if await provider.client_username_exists(server, name):
+                raise RuntimeError("X-UI client exists but snapshot is unavailable")
+        return found
     if server.server_type in {'pasarguard','nx', 'rebecca'}:
         return await PasarGuardService().get_user(server, name)
     if server.server_type == 'mikrotik':
@@ -87,14 +120,19 @@ async def refresh_panel_snapshot(session, svc, *, server=None):
         return None
     kind = server.server_type
     name = svc.xui_email or svc.client_username
+    session.info.pop('snapshot_read_failure', None)
+    started = time.monotonic()
     try:
-        found = await asyncio.wait_for(
-            _read_panel_user(session, server, name), timeout=PANEL_READ_TIMEOUT_SECONDS,
-        )
+        found = await _bounded_panel_read(session, server, name)
     except Exception as exc:
         # Capture scalar identifiers before any awaited work. Never dereference
         # an expired ORM object while handling a failed transaction.
-        logger.warning('Panel snapshot unavailable service_id=%s: %s', service_id, type(exc).__name__)
+        failure = describe_read_failure(exc)
+        elapsed = round((time.monotonic() - started) * 1000)
+        session.info['snapshot_read_failure'] = (failure, elapsed)
+        if not session.info.get('aggregate_snapshot_failures'):
+            logger.warning('Panel snapshot unavailable server_id=%s service_id=%s provider=%s elapsed_ms=%s %s',
+                           server_id, service_id, kind, elapsed, failure.fields())
         return None
 
     # Do not dirty/lock a child service before its reseller account.

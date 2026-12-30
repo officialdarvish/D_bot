@@ -14,6 +14,7 @@ from app.database.session import SessionLocal
 from app.database.models import ClientService, Server, ServerCategory, Plan, User, ServiceConversion
 from app.services.plan_conversion import load_rules, quote_conversion, format_volume, format_conversion_preview, GIB
 from app.services.conversion_provider import live_source, set_enabled, create_converted
+from app.xui.client import SanaeiNodeApplyUnconfirmed
 from app.services.conversion_recovery import ensure_available, claim_message, READY
 from app.services.service_deletion_audit import build_service_deletion_snapshot
 from app.jobs.service_cleanup import enqueue_service_deletion, record_completed_service_deletion
@@ -297,7 +298,13 @@ async def convert_confirm(callback: CallbackQuery, state: FSMContext, *, native:
             logger.exception('Conversion completed but delivery failed for service %s', new_id)
             await callback.message.answer('کانفیگ جدید در «کانفیگ‌های من» ثبت شده است؛ ارسال کارت ناموفق بود. از آن بخش لینک را دریافت کنید.', reply_markup=kb([[back_button('menu:my_services')]]))
     except Exception as exc:
-        logger.exception('Plan conversion failed after reservation id=%s', conversion_id)
+        if isinstance(exc, SanaeiNodeApplyUnconfirmed):
+            # Keep the known node diagnostics (controlled fields only) in the
+            # same incident, not a second alert or original response payload.
+            logger.exception('Plan conversion failed after reservation conversion_id=%s stage=%s SanaeiNodeApplyUnconfirmed\n%s',
+                             conversion_id, stage, exc.diagnostic_log())
+        else:
+            logger.exception('Plan conversion failed after reservation conversion_id=%s', conversion_id)
         # Never automatically retry ambiguous writes; an API timeout can mean creation succeeded.
         async with SessionLocal() as session:
             record = await session.get(ServiceConversion, conversion_id) if conversion_id else None
@@ -305,7 +312,10 @@ async def convert_confirm(callback: CallbackQuery, state: FSMContext, *, native:
                 # Any panel mutation may have succeeded before a timeout/readback failure.
                 # Always hold the claimed source for manual reconciliation.
                 record.status = 'needs_review'
-                record.error = f'stage={stage}: {exc}'[:1500]
+                detail = f'stage={stage}: {exc}'
+                if isinstance(exc, SanaeiNodeApplyUnconfirmed):
+                    detail += '\n' + exc.diagnostic_log()
+                record.error = detail[:1500]
                 await session.commit()
         # A network timeout may occur AFTER a provider created the client. Never
         # retry blindly. Inform administrators so they can reconcile both panels.

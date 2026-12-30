@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "version": "1.5.0",
-  "build": 47,
+  "build": 48,
   "channel": "main",
   "notes": {
-    "fa": "رفع خطای مصرف نمایندگی و بازبینی تمدید سنایی با امکان ثبت دستی بدون اجرای دوباره.",
-    "en": "Fix reseller usage sync and reconcile confirmed Sanaei renewals without repeating panel operations."
+    "fa": "دسته‌بندی و تجمیع خطاهای خواندن پنل، بازیابی امن و ثبت دستی تبدیل سنایی بدون تکرار ساخت.",
+    "en": "Classify and aggregate panel-read errors; safely reconcile existing Sanaei conversions without replaying writes."
   }
 }
