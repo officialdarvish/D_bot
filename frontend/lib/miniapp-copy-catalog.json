@@ -39,6 +39,11 @@
     "kind": "button",
     "group": "home"
   },
+  "home.text.cached_panel_usage": {
+    "text": "آخرین اطلاعات ذخیره‌شده؛ برای استعلام جدید به‌روزرسانی کنید.",
+    "kind": "text",
+    "group": "home"
+  },
   "home.text.64ad5cc2e6": {
     "text": "پنل در دسترس نیست؛ آخرین مصرف ثبت‌شده",
     "kind": "text",
@@ -520,7 +525,7 @@
     "group": "home"
   },
   "home.text.dd48ba3ebd": {
-    "text": "Pay As You Go · تسویه هر ۳۰ دقیقه",
+    "text": "Pay As You Go · تسویه هر ۱۰ دقیقه",
     "kind": "text",
     "group": "home"
   },
@@ -685,7 +690,7 @@
     "group": "home"
   },
   "home.text.33d4065095": {
-    "text": "مصرف کانفیگ‌ها هر یک دقیقه از پنل به‌روزرسانی می‌شود.",
+    "text": "اطلاعات ثبت‌شده نمایش داده می‌شود؛ همگام‌سازی خودکار پنل هر ۳۰ تا ۴۵ دقیقه و استعلام دستی با دکمه به‌روزرسانی.",
     "kind": "text",
     "group": "home"
   },

@@ -5,6 +5,7 @@ usage checkpoint and fractional carry commit together under the account lock.
 """
 import logging
 import asyncio
+import time
 from datetime import datetime, timedelta
 from sqlalchemy import select, func, or_
 from app.database.models import ResellerAccount, ResellerUsageMeter, ResellerBillingEntry, ClientService, Server
@@ -12,6 +13,7 @@ from app.database.session import SessionLocal
 
 GB=1024**3
 MODES={'volume','payg'}
+PAYG_INTERVAL_MINUTES=10
 log=logging.getLogger(__name__)
 
 
@@ -78,12 +80,13 @@ async def meter_for(session,account,svc,*,baseline=False):
     return meter
 
 
-async def settle(session,account,*,now=None,active_servers_only=False):
+async def settle(session,account,*,now=None,active_servers_only=False,eligible_server_ids=None):
     """Caller holds reseller FOR UPDATE. Never clamps debt or resets checkpoints."""
     if not is_payg(account):return {'cost':0,'bytes':0}
     now=now or datetime.utcnow();cost=traffic=0
     query=select(ClientService).where(ClientService.reseller_id==account.id)
     if active_servers_only:query=query.join(Server,Server.id==ClientService.server_id).where(Server.is_active.is_(True))
+    if eligible_server_ids is not None:query=query.where(ClientService.server_id.in_(eligible_server_ids))
     services=(await session.execute(query)).scalars().all()
     for svc in services:
         meter=await meter_for(session,account,svc)
@@ -159,10 +162,11 @@ async def set_remote(server,svc,enabled):
     else:raise ValueError('Unsupported PAYG provider')
 
 
-async def _reconcile_suspensions(reseller_id=None):
-    """Retry only billing-owned pauses; never re-enable an unrelated manual pause."""
+async def _reconcile_suspensions(reseller_id=None, *, scheduled=False):
+    """Retry only actual billing-owned work; never scan all healthy PAYG accounts."""
+    from app.services.payg_scheduler import maintenance_reseller_ids
     async with SessionLocal() as session:
-        ids=(await session.execute(select(ResellerAccount.id).where(or_(ResellerAccount.billing_mode=='payg',ResellerAccount.id.in_(select(ClientService.reseller_id).where(ClientService.disabled_reason=='mode_switch_manual')), ResellerAccount.id.in_(select(ResellerUsageMeter.reseller_id).where(or_(ResellerUsageMeter.suspended.is_(True),ResellerUsageMeter.suspension_pending.is_(True)))))))).scalars().all()
+        ids=await maintenance_reseller_ids(session,reseller_id=reseller_id)
     for rid in ids:
         if reseller_id is not None and rid!=reseller_id:continue
         try:
@@ -171,28 +175,65 @@ async def _reconcile_suspensions(reseller_id=None):
                 if not account:continue
                 from app.services.reseller_management import profile
                 if (await profile(session,f'account:{rid}')).get('transition'):continue
-                rows=(await session.execute(select(ClientService).join(Server,Server.id==ClientService.server_id).where(ClientService.reseller_id==rid,Server.is_active.is_(True)))).scalars().all()
+                if scheduled:
+                    # Only dedupe the same financial state. A preceding
+                    # positive-wallet recovery must never delay a subsequent
+                    # settlement that drains the credit to exactly zero.
+                    state=(rid,account.billing_mode,int(account.wallet_balance_irt or 0)<=0,
+                        bool(account.is_active),bool(account.expires_at and account.expires_at<=datetime.utcnow()))
+                    now_tick=time.monotonic()
+                    if now_tick-_scheduled_suspension_attempt.get(state,float('-inf'))<60:
+                        continue
+                    _scheduled_suspension_attempt[state]=now_tick
+                rows=(await session.execute(select(ClientService).join(Server,Server.id==ClientService.server_id).where(ClientService.reseller_id==rid,Server.is_active.is_(True),Server.server_type.in_(['xui','pasarguard','nx','rebecca'])))).scalars().all()
                 for svc in rows:
                     if str(svc.client_username).startswith('deleted_'):continue
                     if svc.disabled_reason=='mode_switch_manual':
+                        if not svc.is_active:
+                            continue
                         server=await session.get(Server,svc.server_id)
                         try:
                             if server:await set_remote(server,svc,False)
                             svc.is_active=False
                         except Exception:log.exception('Mode switch manual pause failed service=%s',svc.id)
                         continue
-                    meter=await meter_for(session,account,svc)
                     server=await session.get(Server,svc.server_id) if svc.server_id else None
                     invalid=not server or not server_allows(account,server)
-                    must_pause=(is_payg(account) and int(account.wallet_balance_irt or 0)<0) or not account.is_active or (account.expires_at and account.expires_at<=datetime.utcnow()) or invalid
-                    if must_pause and (svc.is_active or meter.suspension_pending):
-                        meter.suspension_pending=True;await session.commit()
+                    must_pause=(is_payg(account) and int(account.wallet_balance_irt or 0)<=0) or not account.is_active or (account.expires_at and account.expires_at<=datetime.utcnow()) or invalid
+                    meter=await session.scalar(select(ResellerUsageMeter).where(ResellerUsageMeter.service_id==svc.id))
+                    if not meter:
+                        if not must_pause or not svc.is_active:
+                            continue
+                        meter=await meter_for(session,account,svc)
+                    if meter.suspension_pending and not svc.is_active and svc.disabled_reason not in (None,'billing_credit'):
+                        # The owner/another lifecycle action already disabled
+                        # this service. Do not claim it as a billing-only pause.
+                        meter.suspension_pending=False
+                        continue
+                    if meter.suspension_pending or (must_pause and svc.is_active):
+                        meter.suspension_pending=True
+                        # Durable intent precedes remote stop. After committing,
+                        # reacquire the parent lock before a provider write so
+                        # concurrent recharge/settlement cannot race the flag.
+                        sid=svc.id
+                        await session.commit()
+                        account=await session.get(ResellerAccount,rid,with_for_update=True,populate_existing=True)
+                        svc=await session.get(ClientService,sid,populate_existing=True)
+                        server=await session.get(Server,svc.server_id,populate_existing=True) if svc and svc.server_id else None
+                        if (not account or not svc or svc.reseller_id!=rid or not server or not server.is_active
+                            or str(svc.client_username).startswith('deleted_')
+                            or (await profile(session,f'account:{rid}')).get('transition')):
+                            continue
+                        meter=await meter_for(session,account,svc)
+                        if not meter.suspension_pending:
+                            continue
                         try:
-                            if not server:raise ValueError('Service server is missing')
                             await set_remote(server,svc,False)
                             svc.is_active=False;svc.disabled_reason='billing_credit';meter.suspended=True;meter.suspension_pending=False;meter.last_error=None
                         except Exception as exc:meter.last_error=str(exc)[:500]
                     elif not must_pause and meter.suspended:
+                        if svc.disabled_reason not in ('billing_credit', None):
+                            continue
                         if (svc.expires_at and svc.expires_at<=datetime.utcnow()) or (svc.total_bytes and svc.used_bytes>=svc.total_bytes):
                             continue
                         try:
@@ -204,9 +245,9 @@ async def _reconcile_suspensions(reseller_id=None):
 
 
 async def billing_cycle(bot=None):
-    """Catch up on restart, then at most once per reseller per 30 minutes."""
+    """Catch up on restart; read and settle eligible usage every ten minutes."""
     async with SessionLocal() as s:
-        from app.services.payg_scheduler import reseller_ids
+        from app.services.payg_scheduler import reseller_ids, active_payg_server_ids
         ids=await reseller_ids(s)
     for rid in ids:
         try:
@@ -215,18 +256,32 @@ async def billing_cycle(bot=None):
                 account=await s.get(ResellerAccount,rid)
                 from app.services.reseller_management import profile
                 if account and (await profile(s,f'account:{rid}')).get('transition'):continue
-                if not account or (account.billing_last_run_at and datetime.utcnow()-account.billing_last_run_at<timedelta(minutes=30)):
+                if (not account or not is_payg(account) or not account.is_active or
+                    (account.expires_at and account.expires_at<=datetime.utcnow()) or
+                    (account.billing_last_run_at and datetime.utcnow()-account.billing_last_run_at<timedelta(minutes=PAYG_INTERVAL_MINUTES))):
                     continue
+                eligible=await active_payg_server_ids(s)
+                if not eligible:
+                    continue
+                # A known zero must not wait for a slow or unavailable usage
+                # read. Stop first, then account for the final fresh sample.
+                if int(account.wallet_balance_irt or 0)<=0:
+                    await reconcile_suspensions(rid,scheduled=True)
                 from app.bot.handlers.public.reseller import sync_all_reseller_services
-                await sync_all_reseller_services(s,account,commit=True,active_servers_only=True)
+                await sync_all_reseller_services(s,account,commit=True,active_servers_only=True,eligible_server_ids=eligible)
             async with SessionLocal() as s:
                 account=await s.get(ResellerAccount,rid,with_for_update=True)
-                if not account or not is_payg(account):continue
+                if not account or not is_payg(account) or not account.is_active or (account.expires_at and account.expires_at<=datetime.utcnow()):continue
                 from app.services.reseller_management import profile
                 if (await profile(s,f'account:{rid}')).get('transition'):continue
                 now=datetime.utcnow()
-                if account.billing_last_run_at and now-account.billing_last_run_at<timedelta(minutes=30):continue
-                result=await settle(s,account,now=now,active_servers_only=True);await s.commit()
+                if account.billing_last_run_at and now-account.billing_last_run_at<timedelta(minutes=PAYG_INTERVAL_MINUTES):continue
+                eligible=await active_payg_server_ids(s)
+                result=await settle(s,account,now=now,active_servers_only=True,eligible_server_ids=eligible);await s.commit()
+                # Stop at the same settlement boundary, including exactly zero,
+                # instead of waiting for the next suspension scheduler tick.
+                if account.wallet_balance_irt<=0:
+                    await reconcile_suspensions(rid,scheduled=True)
                 if bot:
                     from app.services.panel_wallet_alerts import notify_reseller_wallet
                     await notify_reseller_wallet(bot,account.id)
@@ -237,7 +292,6 @@ async def billing_cycle(bot=None):
                         try:await bot.send_message(user.telegram_id,f"💼 تسویه PAYG نمایندگی\nمصرف: {result['bytes']/GB:.3f} گیگ\nهزینه: {result['cost']:,} تومان\nموجودی: {account.wallet_balance_irt:,} تومان")
                         except Exception:log.warning('PAYG notification failed id=%s',rid)
         except Exception:log.exception('Reseller PAYG settlement failed id=%s',rid)
-    await reconcile_suspensions()
 
 
 async def update_server_policy(session,server,modes,rate):
@@ -259,10 +313,17 @@ async def update_server_policy(session,server,modes,rate):
 
 
 _suspension_lock=asyncio.Lock()
+_scheduled_suspension_attempt={}
 
-async def reconcile_suspensions(reseller_id=None):
+async def reconcile_suspensions(reseller_id=None, *, scheduled=False):
     async with _suspension_lock:
-        await _reconcile_suspensions(reseller_id)
+        if scheduled:
+            # Scheduled cutoff and billing may wake within seconds of each
+            # other; manual recharge recovery remains immediately callable.
+            cutoff=time.monotonic()-60
+            for rid, when in list(_scheduled_suspension_attempt.items()):
+                if when<=cutoff:_scheduled_suspension_attempt.pop(rid,None)
+        await _reconcile_suspensions(reseller_id,scheduled=scheduled)
 
 
 async def review_receipt(session,receipt_id,actor,approve):

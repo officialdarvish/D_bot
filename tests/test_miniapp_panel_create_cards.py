@@ -219,6 +219,27 @@ def test_panel_configs_join_main_list_without_retail_records(panels,monkeypatch)
   assert any(x['source']=='public' and x['source_label']=='خرید عمومی' for x in services)
   assert not any(x.get('panel_id')==1 for x in http.get('/api/miniapp/session',headers=OTHER).json()['services'])
   assert len([x for x in http.get('/api/miniapp/session',headers=H).json()['services'] if x.get('panel_id')==1])==1
+  reads=rows.await_count
+  rows.side_effect=AssertionError('cached Mini App refresh must not probe purchased panel')
+  for _ in range(3):
+   response=http.get('/api/miniapp/session?cached=true',headers=H)
+   assert response.status_code==200
+   cached=next(x for x in response.json()['services'] if x.get('panel_id')==1)
+   assert cached['cached'] and cached['used_bytes']==GB and cached['remaining_bytes']==2*GB
+  assert rows.await_count==reads
+  # A newer completed operation cannot be hidden by absence in an older list.
+  async def add_after_snapshot():
+   async with sessions() as session:
+    session.add(MiniAppOperation(user_id=1,key=str(uuid.uuid4()),kind='panel_create',status='done',
+      payload={'panel_id':1,'username':'later_client','volume':3,'days':30},
+      result={'remote_id':rid+1,'username':'later_client'}))
+    await session.commit()
+  asyncio.run(add_after_snapshot())
+  response=http.get('/api/miniapp/session?cached=true',headers=H)
+  assert any(x['username']=='later_client' and x['cached'] for x in response.json()['services'])
+  assert rows.await_count==reads
+  assert not any(x.get('panel_id')==1 for x in http.get('/api/miniapp/session?cached=true',headers=OTHER).json()['services'])
+  rows.side_effect=None
  monkeypatch.setattr(PasarGuardService,'get_user',AsyncMock(return_value={**rows.return_value[0],'subscription_url':'https://actual.example/sub/opaque?one=1&two=2'}))
  link=c.get(f"/api/miniapp/panels/1/configurations/{made['id']}/link",headers=H)
  assert link.status_code==200 and link.json()['link']=='https://actual.example/sub/opaque?one=1&two=2'

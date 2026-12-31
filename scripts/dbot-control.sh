@@ -333,7 +333,9 @@ show_setup_info(){
   echo
   printf '%b\n' "${C_YELLOW}Runtime${C_NC}"
   printf '  Timezone         : %s\n' "${TZ:-not set}"
-  printf '  Server Sync      : %s seconds\n' "${SERVER_SYNC_SECONDS:-5}"
+  local sync_seconds="${SERVER_SYNC_SECONDS:-1800}"
+  if ! [[ "$sync_seconds" =~ ^[0-9]+$ ]] || [ "$sync_seconds" -lt 1800 ]; then sync_seconds=1800; fi
+  printf '  Server Sync      : %s seconds\n' "$sync_seconds"
 }
 
 show_infrastructure_secrets(){
@@ -598,9 +600,9 @@ edit_runtime(){
     1) v="$(ask_default 'Timezone' "${TZ:-Asia/Tehran}")"; set_env_value TZ "$v" ;;
     2)
       while true; do
-        v="$(ask_default 'Server sync seconds' "${SERVER_SYNC_SECONDS:-5}")"
-        [[ "$v" =~ ^[0-9]+$ ]] && [ "$v" -ge 1 ] && break
-        echo "Enter a positive number."
+        v="$(ask_default 'Server sync seconds (minimum 1800)' "${SERVER_SYNC_SECONDS:-1800}")"
+        [[ "$v" =~ ^[0-9]+$ ]] && [ "$v" -ge 1800 ] && break
+        echo "Enter 1800 seconds or more."
       done
       set_env_value SERVER_SYNC_SECONDS "$v" ;;
     0) return ;;

@@ -19,12 +19,14 @@ from app.services.service_grace import local_terminal_reason, mark_service_activ
 logger = logging.getLogger(__name__)
 
 
-async def _sync_provider_usage(provider: str) -> None:
+async def _sync_provider_usage(provider: str | None) -> None:
     from app.services.panel_snapshot import refresh_panel_snapshot
     from app.database.transaction_retry import run_snapshot_transaction
     async with SessionLocal() as session:
+        providers = ('xui', 'mikrotik', 'pasarguard', 'nx', 'rebecca') if provider is None else (
+            ('pasarguard', 'nx', 'rebecca') if provider == 'pasarguard' else (provider,))
         ids = list((await session.execute(select(ClientService.id, ClientService.server_id).join(Server, Server.id == ClientService.server_id)
-            .where(Server.is_active.is_(True), Server.server_type.in_(['pasarguard','nx', 'rebecca']) if provider=='pasarguard' else Server.server_type == provider)
+            .where(Server.is_active.is_(True), Server.server_type.in_(providers))
             .where(or_(ClientService.client_username.is_(None), ~ClientService.client_username.like('deleted_%')))
             .order_by(ClientService.reseller_id.asc(), ClientService.id.asc()))).all())
     # One failed remote read per server per scan. Other servers are still
@@ -37,22 +39,35 @@ async def _sync_provider_usage(provider: str) -> None:
         async def operation(session):
             svc = await session.get(ClientService, service_id)
             if svc and svc.server_id == server_id:
-                session.info['aggregate_snapshot_failures'] = True
+                from app.services.service_grace import is_auto_purge_service
+                # Known ended services are rechecked only in the dedicated
+                # eight-hour cleanup cycle; a manual disable is not terminal.
+                if not svc.is_active and svc.disabled_at is not None and is_auto_purge_service(svc):
+                    return None
+                session.info.update(aggregate_snapshot_failures=True, background_usage_scan=True)
                 server = await session.get(Server, server_id)
+                if not server or not server.is_active or server.server_type not in providers:
+                    return None
                 await refresh_panel_snapshot(session, svc, server=server)
                 failure = session.info.get('snapshot_read_failure')
-                if failure and server:
-                    return failure, server.server_type
+                if failure:
+                    return failure, server.server_type, session.info.get('snapshot_failure_suppressed', False)
         try:
             result = await run_snapshot_transaction(SessionLocal, operation, label=f'{provider}:{service_id}')
             if result:
-                (failure, elapsed), kind = result
-                failures[server_id] = [failure, elapsed, 1, kind, service_id]
+                (failure, elapsed), kind, suppressed = result
+                failures[server_id] = [failure, elapsed, 1, kind, service_id, suppressed]
         except Exception:
             logger.exception('Panel usage sync failed type=%s service_id=%s', provider, service_id)
-    for server_id, (failure, elapsed, count, kind, first_service) in failures.items():
-        logger.warning('Panel snapshot unavailable server_id=%s service_id=%s provider=%s elapsed_ms=%s affected_services=%s %s',
-                       server_id, first_service, kind, elapsed, count, failure.fields())
+    for server_id, (failure, elapsed, count, kind, first_service, suppressed) in failures.items():
+        if not suppressed:
+            logger.warning('Panel snapshot unavailable server_id=%s service_id=%s provider=%s elapsed_ms=%s affected_services=%s %s',
+                           server_id, first_service, kind, elapsed, count, failure.fields())
+
+
+async def sync_all_usage() -> None:
+    """One coalescing background scan for every supported provider."""
+    await _sync_provider_usage(None)
 
 
 async def sync_mikrotik_usage() -> None:

@@ -47,7 +47,7 @@ class Settings(BaseSettings):
     NOWPAYMENTS_PRICE_CURRENCY: str = 'usd'
     NOWPAYMENTS_API_URL: str = 'https://api.nowpayments.io/v1'
     NOWPAYMENTS_IPN_CALLBACK_URL: str = ''
-    SERVER_SYNC_SECONDS: int = 300
+    SERVER_SYNC_SECONDS: int = 1800
     SERVER_SYNC_CONCURRENCY: int = 2
     WEB_ADMIN_USERNAME: str = 'admin'
     WEB_ADMIN_PASSWORD: str = ''

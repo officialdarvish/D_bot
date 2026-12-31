@@ -142,12 +142,12 @@ async def test_provider_failure_keeps_pending_pause_and_retries(finance,monkeypa
 
 async def test_billing_interval_persists_across_worker_restarts(finance):
  async with finance() as s:
-  a=await s.get(ResellerAccount,1);a.billing_last_run_at=datetime.utcnow()-timedelta(minutes=29)
+  a=await s.get(ResellerAccount,1);a.billing_last_run_at=datetime.utcnow()-timedelta(minutes=9)
   other=await s.get(ResellerAccount,2);other.billing_last_run_at=datetime.utcnow();await s.commit()
  await billing.billing_cycle()
  async with finance() as s:
   a=await s.get(ResellerAccount,1);assert a.wallet_balance_irt==100
-  a.billing_last_run_at=datetime.utcnow()-timedelta(minutes=31);await s.commit()
+  a.billing_last_run_at=datetime.utcnow()-timedelta(minutes=11);await s.commit()
  await billing.billing_cycle();await billing.billing_cycle()
  async with finance() as s:assert (await s.get(ResellerAccount,1)).wallet_balance_irt==75
 

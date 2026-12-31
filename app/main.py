@@ -13,9 +13,9 @@ from app.core.security import warn_missing_secrets
 from app.database.base import Base
 from app.database.session import engine
 from app.database import models
-from app.jobs.service_alerts import scan_service_alerts
-from app.jobs.service_cleanup import cleanup_expired_services
-from app.jobs.server_sync import sync_all_servers, sync_mikrotik_usage, sync_pasarguard_usage
+from app.jobs.service_alerts import scan_service_alerts, scan_cached_expiry_alerts
+from app.jobs.service_cleanup import cleanup_schedule_next_run, scheduled_cleanup_expired_services
+from app.jobs.server_sync import sync_all_servers, sync_all_usage
 from app.services.pasarguard_panel_meter import sync_panel_payg
 from app.jobs.backup_delivery import deliver_scheduled_backup
 from app.jobs.monthly_sales_report import deliver_monthly_sales_report
@@ -387,24 +387,25 @@ async def main():
         executors={'default': AsyncIOExecutor()},
         job_defaults={'coalesce': True, 'max_instances': 1, 'misfire_grace_time': 60},
     )
-    scheduler.add_job(scan_service_alerts, 'interval', minutes=5, args=[bot], id='service_alerts', replace_existing=True)
+    scheduler.add_job(scan_service_alerts, 'interval', minutes=30, args=[bot], id='service_alerts', replace_existing=True)
+    # Time reminders use recent verified database values; they never call a panel.
+    scheduler.add_job(scan_cached_expiry_alerts, 'interval', minutes=5, args=[bot], id='cached_expiry_alerts', replace_existing=True)
     from app.services.conversion_recovery import sweep_abandoned_conversions
     scheduler.add_job(sweep_abandoned_conversions, 'interval', minutes=1,
                       id='conversion_claim_recovery', replace_existing=True,
                       next_run_time=datetime.now(scheduler.timezone))
     scheduler.add_job(
-        cleanup_expired_services,
+        scheduled_cleanup_expired_services,
         'interval',
-        minutes=10,
-        args=[bot],
+        hours=8,
+        args=[bot, scheduler],
         id='service_cleanup',
         replace_existing=True,
-        next_run_time=datetime.now(scheduler.timezone),
+        next_run_time=await cleanup_schedule_next_run(),
     )
-    scheduler.add_job(sync_all_servers, 'interval', seconds=max(300, settings.SERVER_SYNC_SECONDS), id='server_auto_sync', replace_existing=True)
-    scheduler.add_job(sync_mikrotik_usage, 'interval', minutes=5, id='mikrotik_usage_sync', replace_existing=True)
-    scheduler.add_job(sync_pasarguard_usage, 'interval', minutes=5, id='pasarguard_usage_sync', replace_existing=True)
-    scheduler.add_job(sync_panel_payg, 'interval', minutes=30, args=[bot], id='pasarguard_panel_payg', replace_existing=True, next_run_time=None)
+    scheduler.add_job(sync_all_servers, 'interval', seconds=max(1800, settings.SERVER_SYNC_SECONDS), id='server_auto_sync', replace_existing=True)
+    scheduler.add_job(sync_all_usage, 'interval', minutes=45, id='all_provider_usage_sync', replace_existing=True)
+    scheduler.add_job(sync_panel_payg, 'interval', minutes=10, args=[bot], id='pasarguard_panel_payg', replace_existing=True, next_run_time=None)
     scheduler.add_job(
         deliver_scheduled_backup,
         'interval',
@@ -432,12 +433,12 @@ async def main():
     )
     scheduler.add_job(sync_menu_safely, 'interval', minutes=5, args=[bot], id='miniapp_menu', replace_existing=True)
     from app.services.reseller_billing import billing_cycle, reconcile_suspensions
-    scheduler.add_job(billing_cycle, 'interval', minutes=30, args=[bot], id='reseller_payg_billing', replace_existing=True, next_run_time=None)
-    scheduler.add_job(reconcile_suspensions, 'interval', minutes=1, id='reseller_payg_suspension', replace_existing=True, next_run_time=None)
+    scheduler.add_job(billing_cycle, 'interval', minutes=10, args=[bot], id='reseller_payg_billing', replace_existing=True, next_run_time=None)
+    scheduler.add_job(reconcile_suspensions, 'interval', minutes=10, kwargs={'scheduled': True}, id='reseller_payg_suspension', replace_existing=True, next_run_time=None)
     from app.services.payg_scheduler import reconcile_payg_jobs
     from app.services.pasarguard_panel_meter import sync_volume_panels
     from app.services.panel_wallet_recharge import process_panel_recharges
-    scheduler.add_job(sync_volume_panels, 'interval', minutes=1, args=[bot], id='panel_volume_sync', replace_existing=True, next_run_time=None)
+    scheduler.add_job(sync_volume_panels, 'interval', minutes=60, args=[bot], id='panel_volume_sync', replace_existing=True, next_run_time=None)
     from app.services.order_work import recover_orders, expire_card_drafts
     scheduler.add_job(expire_card_drafts, 'interval', minutes=5, id='expire_card_drafts', replace_existing=True, max_instances=1)
     scheduler.add_job(recover_orders, 'interval', seconds=20, args=[bot], id='recover_orders', replace_existing=True, max_instances=1)

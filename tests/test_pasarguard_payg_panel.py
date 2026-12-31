@@ -142,7 +142,7 @@ def test_web_pricing_roundtrip_and_scheduler_wiring(client, monkeypatch):
     jobs={kw.value.value:call for call in calls for kw in call.keywords if kw.arg=='id' and isinstance(kw.value,ast.Constant)}
     charge=jobs['pasarguard_panel_payg']
     assert charge.args[0].id=='sync_panel_payg'
-    assert ast.literal_eval(next(kw.value for kw in charge.keywords if kw.arg=='minutes'))==30
+    assert ast.literal_eval(next(kw.value for kw in charge.keywords if kw.arg=='minutes'))==10
     assert jobs['payg_job_gate'].args[0].id=='reconcile_payg_jobs'
 
 
@@ -152,5 +152,5 @@ def test_wallet_checkpoints_and_auto_suspend_reenable_are_present():
     assert 'locked.total_charged_irt' in src
     assert 'account.wallet_balance = balance - paid' in src
     assert 'm.auto_disabled_user_ids' in src
-    assert 'await self.set_users(server, order, False, only_ids=active_ids)' in src
+    assert 'await self.set_users(server, order, False, only_ids=active_ids, verified_users=users)' in src
     assert 'only_ids=restore_ids' in src

@@ -325,7 +325,7 @@ setup_wizard(){
   REDIS_PORT="6379"
   REDIS_DB="0"
   API_HOST="0.0.0.0"
-  SERVER_SYNC_SECONDS="5"
+  SERVER_SYNC_SECONDS="1800"
   FERNET_KEY="$(generate_fernet_key)"
   JWT_SECRET="$(generate_password)$(generate_password)"
 

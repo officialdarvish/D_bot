@@ -29,7 +29,7 @@ type TelegramApp = {
  HapticFeedback?:{selectionChanged:()=>void;notificationOccurred?:(v:string)=>void};
 };
 declare global { interface Window { Telegram?:{WebApp:TelegramApp} } }
-type Service={id:number;username:string;title:string;server:string;provider:string;total_bytes:number;used_bytes:number;remaining_bytes:number|null;unlimited:boolean;active:boolean;expires_at:string|null;created_at:string|null;reseller?:boolean;source?:string;source_label?:string;panel_id?:number;panel_operation_id?:number;stale?:boolean;checkout_delivery?:boolean;password?:string;connection_server?:string;ipsec_secret?:string};
+type Service={id:number;username:string;title:string;server:string;provider:string;total_bytes:number;used_bytes:number;remaining_bytes:number|null;unlimited:boolean;active:boolean;expires_at:string|null;created_at:string|null;reseller?:boolean;source?:string;source_label?:string;panel_id?:number;panel_operation_id?:number;stale?:boolean;cached?:boolean;checkout_delivery?:boolean;password?:string;connection_server?:string;ipsec_secret?:string};
 type Plan={custom_tariff?:{min_gb:number;max_gb:number;min_days:number;max_days:number};id:number;title:string;volume_gb:number;duration_days:number;unlimited:boolean;price:string;category:string;server:string;provider:string};
 type Category={badge_color?:string;key:string;title:string;type_key:string;type_label:string;plan_ids:number[]};
 type Config={welcome:string;animations:boolean;fullscreen:boolean;show_support:boolean;support_url:string;links:{label:string;url:string}[]};
@@ -61,7 +61,7 @@ export default function MiniApp(){
  const telegram=useRef<TelegramApp|null>(null),qrRef=useRef(''),loadVersion=useRef(0),alive=useRef(true),root=useRef<HTMLElement|null>(null);
  const api=useCallback(<T,>(path:string,body?:unknown):Promise<T>=>miniAppRequest<T>(path,telegram.current?.initData||'',body),[]);
  const load=useCallback(async(force=false)=>{const version=++loadVersion.current;setLoading(true);setError('');try{
-   let result=await api<Snapshot>('/session');
+   let result=await api<Snapshot>('/session?cached=true');
    if(force&&result.buttons.my_services)result=await api<Snapshot>('/usage');
    if(!alive.current||version!==loadVersion.current)return;
    // Apply permissions and menu immediately, independently of catalog health.
@@ -76,7 +76,7 @@ export default function MiniApp(){
  useEffect(()=>{if(!data)return;let live=true,inFlight=false;const timer=setInterval(async()=>{if(document.visibilityState==='hidden'||inFlight)return;inFlight=true;const version=loadVersion.current;try{const r=await api<{panels:PurchasedPanel[]}>('/panels');if(live&&version===loadVersion.current)setData(old=>old?{...old,panels:r.panels}:old)}catch{}finally{inFlight=false}},10000);return()=>{live=false;clearInterval(timer)}},[!!data,api]);
  useEffect(()=>{if(!data||!data.buttons.my_services)return;let live=true,inFlight=false;
    const refresh=async()=>{if(inFlight||document.visibilityState==='hidden')return;inFlight=true;const version=loadVersion.current;
-     try{const result=await api<Snapshot>('/usage');if(!live||!alive.current||version!==loadVersion.current)return;
+     try{const result=await api<Snapshot>('/session?cached=true');if(!live||!alive.current||version!==loadVersion.current)return;
        setData(result);setSelected(old=>{if(!old)return null;const latest=[...result.services,...(result.reseller?.services||[])].find(s=>s.id===old.id&&!!s.reseller===!!old.reseller);return latest?{...latest,checkout_delivery:old.checkout_delivery}:old.checkout_delivery?old:null});
      }catch{}finally{inFlight=false}};
    void refresh();const timer=setInterval(()=>void refresh(),60000);
@@ -213,6 +213,7 @@ export default function MiniApp(){
           {home && !s.unlimited && s.remaining_bytes !== null && <CapacityBar remaining={100 - pct(s)} />}
           {customer && <ChevronLeft size={17} />}
           {s.stale && <small className="ma-stale">{copy('home.text.64ad5cc2e6')}</small>}
+          {s.cached && <small className="ma-stale">{copy('home.text.cached_panel_usage')}</small>}
           <span className="sr-only">{s.server} · {origin} · {usage(s)} · {copy('home.button.d0a7d1f83d')}</span>
         </button>
       );
@@ -248,6 +249,7 @@ export default function MiniApp(){
             <span><CalendarDays size={16} />{timeLeft(s)}</span>
           </span>
           {s.stale && <small className="ma-stale">{copy('home.text.64ad5cc2e6')}</small>}
+          {s.cached && <small className="ma-stale">{copy('home.text.cached_panel_usage')}</small>}
           <span className="sr-only">
             {copy('home.button.d0a7d1f83d')} · {usage(s)}
           </span>
@@ -502,6 +504,7 @@ export default function MiniApp(){
                     <span>{copy('home.text.c1185c0e7c')} · {date(selected.expires_at)}</span>
                   </div>
                   {selected.stale && <small className="ma-stale">{copy('home.text.64ad5cc2e6')}</small>}
+                  {selected.cached && <small className="ma-stale">{copy('home.text.cached_panel_usage')}</small>}
                 </div>
                 {selected.provider === 'mikrotik' && (
                   <div className="ma-card ma-credentials">

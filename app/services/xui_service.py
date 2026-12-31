@@ -274,7 +274,7 @@ class XuiService:
         finally:
             await xui.close()
 
-    async def list_client_snapshots(self, server: Server) -> list[dict]:
+    async def list_client_snapshots(self, server: Server, *, strict: bool = False) -> list[dict]:
         """List panel clients once and normalize them for admin reconciliation.
 
         The manual expired-list repair can inspect hundreds of inactive DB rows.
@@ -288,21 +288,38 @@ class XuiService:
         try:
             if not await xui.login():
                 raise RuntimeError('X-UI login failed')
-            obj = await xui.list_clients()
+            if strict:
+                data = await xui._client_api_request("GET", "/panel/api/clients/list")
+                if not isinstance(data, dict) or data.get("success") is not True:
+                    raise RuntimeError("Sanaei bulk client list unavailable")
+                obj = data.get("obj")
+            else:
+                obj = await xui.list_clients()
             candidates = obj
             if isinstance(obj, dict):
                 for key in ('items', 'list', 'rows', 'clients', 'data'):
                     if isinstance(obj.get(key), list):
                         candidates = obj.get(key)
                         break
+            if strict:
+                if not isinstance(candidates, list) or len(candidates) > 20000:
+                    raise ValueError("Invalid Sanaei bulk client list")
+                if isinstance(obj, dict):
+                    totals = [obj[k] for k in ("total", "totalCount", "totalRecords") if k in obj]
+                    if any(type(n) is not int or n != len(candidates) for n in totals):
+                        raise ValueError("Incomplete Sanaei bulk client list")
+            seen = set()
             result: list[dict] = []
             for row in candidates if isinstance(candidates, list) else []:
                 if not isinstance(row, dict):
+                    if strict: raise ValueError("Invalid Sanaei bulk user row")
                     continue
                 client = dict(row.get('client') or row)
                 email = self._safe_text(client.get('email') or row.get('email'))
-                if not email:
+                if not email or (strict and (client.get('email') != email or email.casefold() in seen)):
+                    if strict: raise ValueError("Invalid or duplicate Sanaei bulk user identity")
                     continue
+                seen.add(email.casefold())
                 inbound_ids: list[int] = []
                 for raw in row.get('inboundIds') or row.get('inbound_ids') or client.get('inboundIds') or []:
                     try:
