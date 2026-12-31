@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "version": "1.5.0",
-  "build": 51,
+  "build": 52,
   "channel": "main",
   "notes": {
-    "fa": "کاهش استعلام پنل، همگام‌سازی ۴۵ دقیقه‌ای مصرف، پاک‌سازی ۸ ساعته، محاسبه حجمی ساعتی و تسویه و کنترل توقف PAYG هر ۱۰ دقیقه.",
-    "en": "Reduce panel polling, synchronize all-panel usage every 45 minutes, schedule cleanup every eight hours, meter volume panels hourly and settle eligible PAYG accounts every ten minutes."
+    "fa": "Long Polling پنجاه‌ثانیه‌ای تلگرام، رعایت دقیق Retry-After، جلوگیری از دریافت‌کننده تکراری و بازیابی امن اتصال؛ زمان‌بندی پنل Build 51 بدون تغییر.",
+    "en": "50-second Telegram long polling, exact Retry-After cooldowns, shared Redis single-receiver ownership and safe connection recovery; preserve Build 51 panel schedules."
   }
 }

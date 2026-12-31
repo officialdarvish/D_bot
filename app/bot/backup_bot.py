@@ -13,6 +13,7 @@ from app.bot.custom_texts import CustomizableBot
 from app.core.config import settings
 from app.database.defaults import get_setting_value, set_setting_value
 from app.services.backup_config import BACKUP_INTERVALS, BACKUP_INTERVAL_LABELS, BACKUP_SECONDARY_BOT_TOKEN_KEY, decrypt_secondary_bot_token
+from app.services.telegram_polling import run_guarded_polling, same_bot_identity
 from app.services.telegram_connection import get_connection_config, prepare_shared_runtime_connection, build_telegram_session
 
 logger = logging.getLogger(__name__)
@@ -160,7 +161,7 @@ async def _read_secondary_token() -> str:
     return (await get_setting_value('backup_bot_token', '')).strip()
 
 
-async def backup_bot_supervisor(stop_event: asyncio.Event) -> None:
+async def backup_bot_supervisor(stop_event: asyncio.Event, redis) -> None:
     """Keep the optional second Telegram bot alive and hot-reload its token."""
     active_token = ''
     bot: Bot | None = None
@@ -193,20 +194,29 @@ async def backup_bot_supervisor(stop_event: asyncio.Event) -> None:
     try:
         while not stop_event.is_set():
             token = await _read_secondary_token()
+            if polling_task is not None and polling_task.done():
+                if not polling_task.cancelled():
+                    error = polling_task.exception()
+                    if error:
+                        logger.warning('Secondary backup bot polling stopped (%s)', type(error).__name__)
+                await stop_active()
             if token != active_token:
                 await stop_active()
-                if token:
+                if token and same_bot_identity(token, settings.BOT_TOKEN):
+                    # Even a rotated token for the same bot ID is not a second bot.
+                    logger.warning('Secondary backup bot uses the primary bot ID; receiver not started')
+                    active_token = token
+                elif token:
                     try:
                         connection_config = await get_connection_config(include_secrets=True)
                         runtime_connection = await prepare_shared_runtime_connection(connection_config)
                         secondary_session = await build_telegram_session(runtime_connection)
                         bot = CustomizableBot(token=token, session=secondary_session)
-                        await bot.delete_webhook(drop_pending_updates=False)
                         dp = Dispatcher()
                         dp.include_router(build_backup_router())
-                        polling_task = asyncio.create_task(dp.start_polling(bot, handle_signals=False))
+                        polling_task = asyncio.create_task(run_guarded_polling(dp, bot, redis, handle_signals=False))
                         active_token = token
-                        logger.info('Secondary backup bot polling started')
+                        logger.info('Secondary backup bot receiver scheduled')
                     except Exception:
                         logger.exception('Could not start secondary backup bot')
                         await stop_active()

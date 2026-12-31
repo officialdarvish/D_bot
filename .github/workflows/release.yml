@@ -76,6 +76,18 @@ jobs:
           done
           export RECEIPTS_TEST_POSTGRES="postgresql+asyncpg://postgres:$POSTGRES_PASSWORD@127.0.0.1:55437/postgres"
           python -m pytest -q tests/test_order_recovery_pg.py
+      - name: Exercise Telegram polling leases against an isolated Redis instance
+        shell: bash
+        run: |
+          set -euo pipefail
+          redis_container=$(docker run --detach --rm -p 127.0.0.1:56379:6379 redis:7-alpine)
+          trap 'docker stop "$redis_container" >/dev/null' EXIT
+          for i in {1..30}; do
+            if docker exec "$redis_container" redis-cli ping | grep -q PONG; then break; fi
+            sleep 1
+          done
+          export DBOT_TEST_REDIS_URL='redis://127.0.0.1:56379/0'
+          python -m pytest -q tests/test_build52_telegram_polling.py
       - name: Docker runtime build and asset validation
         run: |
           docker build --target runtime --tag dbot-release-check .
