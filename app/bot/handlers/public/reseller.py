@@ -678,7 +678,7 @@ def _reseller_effective_used_bytes(svc, raw):
     """Exclude traffic carried over when a panel did not reset on renewal."""
     return logical_reseller_usage(svc, raw)
 
-async def sync_reseller_service_from_panel(session, svc) -> bool | None:
+async def sync_reseller_service_from_panel(session, svc, *, strict_server=False) -> bool | None:
     """Refresh reseller client usage from X-UI before showing it.
 
     Returns True if refreshed, False if the panel says the client is missing,
@@ -689,7 +689,12 @@ async def sync_reseller_service_from_panel(session, svc) -> bool | None:
     if not svc:
         return None
     if not server:
-        return await sync_reseller_service_panel_snapshot(session, svc)
+        return None if strict_server else await sync_reseller_service_panel_snapshot(session, svc)
+    if strict_server:
+        from app.services.reseller_billing import policy
+        modes, rate = policy(server)
+        if not server.is_active or 'payg' not in modes or rate<=0:
+            return None
     if server.server_type == 'mikrotik':
         try:
             found = await MikroTikService().get_user(server, svc.xui_email or svc.client_username)
@@ -744,7 +749,7 @@ async def sync_reseller_service_from_panel(session, svc) -> bool | None:
     try:
         found = await XuiService().find_client_any(server, svc.xui_email or svc.client_username)
         if not found:
-            repaired = await sync_reseller_service_panel_snapshot(session, svc)
+            repaired = False if strict_server else await sync_reseller_service_panel_snapshot(session, svc)
             if repaired:
                 return True
             if await XuiService().client_username_exists(server, svc.xui_email or svc.client_username):
@@ -777,14 +782,15 @@ async def sync_reseller_service_from_panel(session, svc) -> bool | None:
         logger.warning('Failed to sync reseller service %s from panel: %s', getattr(svc, 'id', None), e)
         return None
 
-async def sync_all_reseller_services(session, reseller: ResellerAccount, *, commit: bool = True, active_servers_only: bool = False) -> None:
+async def sync_all_reseller_services(session, reseller: ResellerAccount, *, commit: bool = True, active_servers_only: bool = False, eligible_server_ids=None) -> dict:
     query=select(ClientService).where(*reseller_service_visible_filters(reseller.id))
     if active_servers_only:query=query.join(Server,Server.id==ClientService.server_id).where(Server.is_active.is_(True))
+    if eligible_server_ids is not None:query=query.where(ClientService.server_id.in_(eligible_server_ids))
     services = (await session.execute(query)).scalars().all()
     changed = False
     verified = {}
     for svc in services:
-        result = await sync_reseller_service_from_panel(session, svc)
+        result = await sync_reseller_service_from_panel(session, svc, strict_server=True) if eligible_server_ids is not None else await sync_reseller_service_from_panel(session, svc)
         verified[svc.id] = result
         if result is not None:
             changed = True
@@ -814,7 +820,7 @@ async def reseller_dashboard_text(session, reseller: ResellerAccount) -> str:
     if is_payg(reseller):
         return (f'💼 نمایندگی Pay As You Go\n\n💳 موجودی کیف پول نمایندگی: {int(reseller.wallet_balance_irt or 0):,} تومان\n'
                 f'👥 یوزر فعال: {stats["total_users"]}\n📊 مصرف تاریخی: {bytes_to_gb(stats["used_bytes"])} گیگ\n'
-                '⏱ هزینه مصرف هر ۳۰ دقیقه با تعرفه هر سرور تسویه می‌شود.\nدر صورت اتمام اعتبار، کانفیگ‌ها متوقف می‌شوند.')
+                '⏱ هزینه مصرف هر ۱۰ دقیقه با تعرفه هر سرور تسویه می‌شود.\nدر صورت اتمام اعتبار، کانفیگ‌ها متوقف می‌شوند.')
     return (
         '💼 <b>منو نمایندگی D Bot</b>\n'
         '━━━━━━━━━━━━━━━━━━━━━━\n\n'
@@ -1336,7 +1342,7 @@ async def reseller_create_username(message: Message, state: FSMContext):
     auto_note = (f'\n\n⚠️ اسم کانفیگی که انتخاب کرده‌اید تکراری است.\n' f'✅ نام جدید به‌صورت خودکار انتخاب شد: <code>{username}</code>') if username_was_changed else ''
     await ui_message(
         message,
-        ('💾 سقف ترافیک کانفیگ را به گیگ وارد کنید. هزینه فقط از مصرف واقعی، هر ۳۰ دقیقه از کیف پول نمایندگی کم می‌شود.' if reseller and is_payg(reseller) else f'💾 لطفاً حجم کانفیگ را به گیگ ارسال کنید.\nحداکثر قابل ساخت: {max_create_gb:g} گیگ') + auto_note,
+        ('💾 سقف ترافیک کانفیگ را به گیگ وارد کنید. هزینه فقط از مصرف واقعی، هر ۱۰ دقیقه از کیف پول نمایندگی کم می‌شود.' if reseller and is_payg(reseller) else f'💾 لطفاً حجم کانفیگ را به گیگ ارسال کنید.\nحداکثر قابل ساخت: {max_create_gb:g} گیگ') + auto_note,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[back_button('reseller:create')]])
     )
 

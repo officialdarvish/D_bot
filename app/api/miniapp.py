@@ -161,7 +161,7 @@ async def panel_snapshot(session,user):
 
 
 @router.get('/session')
-async def snapshot(user=Depends(customer),before:int=0):
+async def snapshot(user=Depends(customer),before:int=0,cached:bool=False):
     names = ('buy', 'my_services', 'wallet_topup', 'account', 'tickets', 'convert', 'test_account', 'reseller_request', 'panel_sales', 'tutorials', 'rules')
     button_values = {name: await get_user_button(name) for name in names}
     buttons = {name: value[1] for name, value in button_values.items()}
@@ -189,7 +189,7 @@ async def snapshot(user=Depends(customer),before:int=0):
             services = [service_data(s, p, srv) for s, p, srv in rows if visible_in_my_services(s)]
             if config['reseller_enabled']:
                 from app.services.miniapp_panel_configs import panel_configurations
-                services.extend(await panel_configurations(session, user))
+                services.extend(await panel_configurations(session, user, cached=cached))
         if buttons['account']:
             from app.api.miniapp_checkout import submitted_order_clause
             rows = (await session.execute(select(Order).where(Order.user_id == user.id,submitted_order_clause(),Order.id<before if before else True).order_by(Order.id.desc()).limit(20))).scalars().all()

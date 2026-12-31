@@ -114,6 +114,9 @@ class PasarGuardService:
         self._explicit_timeout = timeout is not None
         self._auth_cache: dict[str, tuple[float, dict, str]] = {}
         self._api_base_cache: dict[str, str] = {}
+        # Opt-in only for the coordinator's read-only background adapter.
+        self._background_usage_reads = False
+        self._background_probe_profile = None
 
     @staticmethod
     def _cache_key(server: Server) -> str:
@@ -311,6 +314,13 @@ class PasarGuardService:
                         unreachable_origins.add(origin)
                     continue
                 if response.status_code < 400:
+                    if self._background_usage_reads:
+                        try:
+                            profile = response.json()
+                            if isinstance(profile, dict):
+                                self._background_probe_profile = profile
+                        except ValueError:
+                            pass
                     self._api_base_cache[cache_key] = api_base
                     self._auth_cache = {auth_key: (time.monotonic() + max(0, settings.PASARGUARD_AUTH_CACHE_SECONDS), dict(headers), api_base)}
                     return headers, api_base
@@ -350,6 +360,12 @@ class PasarGuardService:
             if response.status_code in (404, 405):
                 last_route_error = f'{response.status_code}: {detail}'
                 continue
+            if self._background_usage_reads and response.status_code in (400, 401, 403, 422, 429):
+                from app.services.panel_read_diagnostics import PanelReadRejected
+                mode = 'API Token Panel' if use_api_key else 'login'
+                raise PanelReadRejected(f'PasarGuard {mode} failed ({response.status_code}): rejected',
+                                        response.status_code, retry_after=response.headers.get('Retry-After'),
+                                        api_key=use_api_key)
             if response.status_code in (400, 401, 403, 422):
                 mode = 'API Token Panel' if use_api_key else 'login'
                 raise RuntimeError(f'PasarGuard {mode} failed ({response.status_code}): {detail}')
@@ -391,8 +407,20 @@ class PasarGuardService:
                                 write=max(1, float(settings.PASARGUARD_WRITE_TIMEOUT_SECONDS)), pool=8.0)
         base_timeout = httpx.Timeout(read=self.timeout, connect=max(1, float(settings.PASARGUARD_CONNECT_TIMEOUT_SECONDS)),
                                      write=max(1, float(settings.PASARGUARD_WRITE_TIMEOUT_SECONDS)), pool=8.0)
+        if self._background_usage_reads:
+            if method.upper() not in {'GET', 'HEAD'}:
+                raise RuntimeError('Background panel adapter is read-only')
+            self._background_probe_profile = None
         async with httpx.AsyncClient(timeout=base_timeout, follow_redirects=True, verify=True) as client:
             headers, api_base = await self._auth_headers(client, server)
+            if (self._background_usage_reads and method.upper() == 'GET' and path == '/api/admin'
+                    and self._background_probe_profile is not None):
+                # Authentication's exact GET /api/admin already read the same
+                # current profile. Avoid consuming a second static-key request.
+                data = self._background_probe_profile
+                self._background_probe_profile = None
+                return data
+            self._background_probe_profile = None
             headers = {**headers, 'Cache-Control': 'no-cache, no-store', 'Pragma': 'no-cache'}
             response = await self._network_request(
                 client, method,
@@ -402,6 +430,13 @@ class PasarGuardService:
                 headers=headers,
                 timeout=timeout,
             )
+            if response.status_code == 401 and self._background_usage_reads and 'X-Api-Key' in headers:
+                # Static keys cannot be refreshed. Upstream returns the same
+                # 401 when max_requests is exhausted, invalid, expired or revoked.
+                self._auth_cache.clear()
+                from app.services.panel_read_diagnostics import PanelReadRejected
+                raise PanelReadRejected('PasarGuard API Token Panel failed (401): rejected',
+                                        401, retry_after=response.headers.get('Retry-After'), api_key=True)
             if response.status_code == 401:
                 # A 401 is a definite rejection, unlike a timeout: refresh once.
                 self._auth_cache.clear()
@@ -436,6 +471,11 @@ class PasarGuardService:
                         and detail.strip().casefold().rstrip('.') in {
                             'user already exists', 'username already exists', 'username already in use'}):
                     raise PasarGuardUsernameConflict(message)
+                if self._background_usage_reads:
+                    from app.services.panel_read_diagnostics import PanelReadRejected
+                    raise PanelReadRejected(f'PasarGuard API {method} failed ({response.status_code}): rejected',
+                                            response.status_code, retry_after=response.headers.get('Retry-After'),
+                                            api_key='X-Api-Key' in headers)
                 raise RuntimeError(message)
             if not response.content:
                 return {}

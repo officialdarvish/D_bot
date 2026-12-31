@@ -22,9 +22,9 @@ async def add_panel(sessions):
 
 def scheduler():
     result = AsyncIOScheduler(timezone='UTC')
-    for name, minutes in [('pasarguard_panel_payg', 30),
-            ('reseller_payg_billing', 30), ('panel_volume_sync', 1),
-            ('reseller_payg_suspension', 1)]:
+    for name, minutes in [('pasarguard_panel_payg', 10),
+            ('reseller_payg_billing', 10), ('panel_volume_sync', 60),
+            ('reseller_payg_suspension', 10)]:
         result.add_job(AsyncMock(), 'interval', minutes=minutes, id=name,
             next_run_time=None)
     return result
@@ -153,10 +153,10 @@ def test_application_schedule_keeps_recharge_recovery_independent():
             if 'id' in values and isinstance(values['id'], ast.Constant):
                 calls[values['id'].value] = values
     for ident in ('pasarguard_panel_payg', 'reseller_payg_billing'):
-        assert ast.literal_eval(calls[ident]['minutes']) == 30
+        assert ast.literal_eval(calls[ident]['minutes']) == 10
         assert ast.literal_eval(calls[ident]['next_run_time']) is None
     assert ast.literal_eval(calls['panel_recharge_recovery']['minutes']) == 1
-    assert ast.literal_eval(calls['panel_volume_sync']['minutes']) == 1
+    assert ast.literal_eval(calls['panel_volume_sync']['minutes']) == 60
     assert ast.literal_eval(calls['payg_job_gate']['minutes']) == 1
 
 

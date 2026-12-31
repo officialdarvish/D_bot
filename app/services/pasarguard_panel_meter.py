@@ -31,7 +31,7 @@ class PanelMeterAPI:
     def __init__(self, provider: PasarGuardService | None = None):
         self.provider = provider or PasarGuardService()
 
-    async def list_own_users(self, server, order) -> list[dict]:
+    async def list_own_users(self, server, order, *, require_usage=True) -> list[dict]:
         """Only return users whose admin.id is *exactly* the purchased admin ID.
 
         Fail closed if paging/filter/ownership cannot be verified. Never pass an
@@ -54,7 +54,7 @@ class PanelMeterAPI:
                     raise RuntimeError('PasarGuard user listing returned a user outside the reseller ownership scope')
                 from app.services.usage_counters import counter
                 used = counter(row.get('used_traffic'))
-                if int(row.get('id') or 0) <= 0 or used is None:
+                if int(row.get('id') or 0) <= 0 or (require_usage and used is None):
                     raise RuntimeError('PasarGuard user usage data is incomplete or invalid')
                 rows.append({**row,'used_traffic':used})
             offset += len(page)
@@ -63,8 +63,14 @@ class PanelMeterAPI:
             if not page or offset > 200000:
                 raise RuntimeError('PasarGuard user pagination failed; no billing applied')
 
-    async def set_users(self, server, order, enable: bool, *, only_ids: set[int] | None = None) -> list[int]:
-        users = await self.list_own_users(server, order)
+    async def set_users(self, server, order, enable: bool, *, only_ids: set[int] | None = None, verified_users=None) -> list[int]:
+        # A safety stop may use a verified ownership/status page even when
+        # traffic data is unavailable. Never accept invented usage.
+        users = await self.list_own_users(server, order, require_usage=False) if verified_users is None else verified_users
+        admin_id=int(order.admin_id or 0)
+        if admin_id<=0 or any(not isinstance(row,dict) or not isinstance(row.get('admin'),dict)
+            or int(row['admin'].get('id') or 0)!=admin_id or int(row.get('id') or 0)<=0 for row in users):
+            raise RuntimeError('PasarGuard user listing returned a user outside the reseller ownership scope')
         if any(str(row.get('status', '')).lower() not in
                {'active', 'disabled', 'on_hold', 'limited', 'expired'} for row in users):
             raise RuntimeError('PasarGuard user status is missing or unknown')
@@ -83,6 +89,52 @@ class PanelMeterAPI:
             raise ValueError('Password policy requires 12+ chars, 2 lowercase, 2 uppercase, 2 digits and a symbol')
         # Uses Owner connection and fixed username from a verified purchased order.
         await self.provider._request(server, 'PUT', f'/api/admin/by-id/{int(order.admin_id)}', json={'password': password})
+
+    async def _suspend_owned(self, server, order, users):
+        """Persist stop intent before a remote write; use one scoped user listing."""
+        active_ids = {int(r['id']) for r in users if str(r.get('status','')).lower() == 'active'}
+        async with SessionLocal() as session:
+            account = await session.get(User, order.user_id, with_for_update=True)
+            m = (await session.execute(select(PasarGuardPanelMeter).where(
+                PasarGuardPanelMeter.order_id == order.id).with_for_update())).scalar_one_or_none()
+            current = await session.get(PasarGuardPanelOrder, order.id)
+            current_server = await session.get(Server, order.server_id)
+            from app.services.reseller_management import profile
+            from app.services.panel_billing_policy import panel_billing_mode
+            finance = await profile(session,f'panels:{order.user_id}',True)
+            if (not account or int(account.wallet_balance or 0)>0 or not m or not m.suspended or not current or
+                current.status not in {'approved','delivery_pending'} or
+                current.server_id != order.server_id or current.admin_id != order.admin_id or
+                not current_server or not current_server.is_active or
+                panel_billing_mode(current_server.meta,m.gb_price_irt,m.hourly_price_irt,finance)!='payg'):
+                return
+            m.auto_disabled_user_ids = sorted(set(m.auto_disabled_user_ids or []) | active_ids)
+            await session.commit()
+        try:
+            async with SessionLocal() as session:
+                account=await session.get(User,order.user_id,with_for_update=True)
+                m=(await session.execute(select(PasarGuardPanelMeter).where(
+                    PasarGuardPanelMeter.order_id==order.id).with_for_update())).scalar_one_or_none()
+                current=await session.get(PasarGuardPanelOrder,order.id)
+                current_server=await session.get(Server,order.server_id)
+                finance=await profile(session,f'panels:{order.user_id}',True)
+                if (not account or int(account.wallet_balance or 0)>0 or not m or not m.suspended or not current
+                    or current.status not in {'approved','delivery_pending'} or current.server_id!=order.server_id
+                    or current.admin_id!=order.admin_id or not current_server or not current_server.is_active
+                    or panel_billing_mode(current_server.meta,m.gb_price_irt,m.hourly_price_irt,finance)!='payg'):
+                    return
+                if active_ids:
+                    await self.set_users(server, order, False, only_ids=active_ids, verified_users=users)
+                m.last_error=None
+                await session.commit()
+        except Exception as exc:
+            log.exception('PAYG suspend failed order=%s',order.id)
+            async with SessionLocal() as session:
+                m=(await session.execute(select(PasarGuardPanelMeter).where(
+                    PasarGuardPanelMeter.order_id==order.id).with_for_update())).scalar_one_or_none()
+                if m:
+                    m.last_error=f'Unable to suspend panel users: {type(exc).__name__}'
+                    await session.commit()
 
     async def poll(self, order_id: int, *, bot=None, now: datetime | None = None) -> dict:
         now = now or datetime.utcnow()
@@ -109,16 +161,53 @@ class PanelMeterAPI:
             if not server or not server.is_active or server.server_type != 'pasarguard':
                 raise RuntimeError('PasarGuard panel is unavailable')
             user_id = order.user_id
-        users = await self.list_own_users(server, order)
+            current_profile=await profile(session,f'panels:{user_id}')
+            if panel_billing_mode(server.meta,meter.gb_price_irt,meter.hourly_price_irt,current_profile)!='payg':
+                return {}
+            account = await session.get(User,user_id)
+            if not account:return {}
+            known_empty = int(account.wallet_balance or 0)<=0
+        # Normal path has one strict fresh usage listing. For an already empty
+        # wallet a malformed counter must not prevent a safety stop; still
+        # require exact ownership and fresh user status before any mutation.
+        try:
+            users = await self.list_own_users(server, order)
+        except Exception:
+            if known_empty:
+                async with SessionLocal() as session:
+                    account=await session.get(User,user_id,with_for_update=True)
+                    m=(await session.execute(select(PasarGuardPanelMeter).where(
+                        PasarGuardPanelMeter.order_id==order_id).with_for_update())).scalar_one_or_none()
+                    current=await session.get(PasarGuardPanelOrder,order_id)
+                    current_server=await session.get(Server,order.server_id)
+                    finance=await profile(session,f'panels:{user_id}',True)
+                    can_stop=(account and int(account.wallet_balance or 0)<=0 and m and current
+                        and current.status in {'approved','delivery_pending'} and current.server_id==order.server_id
+                        and current.admin_id==order.admin_id and current_server and current_server.is_active
+                        and panel_billing_mode(current_server.meta,m.gb_price_irt,m.hourly_price_irt,finance)=='payg')
+                    if can_stop:
+                        if not m.suspended:
+                            m.billable_seconds += max(0,int((now-m.last_meter_at).total_seconds()))
+                        m.last_meter_at=max(now,m.last_meter_at)
+                        m.suspended=True
+                        await session.commit()
+                if can_stop:
+                    scoped = await self.list_own_users(server,order,require_usage=False)
+                    await self._suspend_owned(server,order,scoped)
+            raise
         async with SessionLocal() as session:
+            account = await session.get(User, user_id, with_for_update=True)
             locked = (await session.execute(select(PasarGuardPanelMeter).where(
                 PasarGuardPanelMeter.order_id == order_id).with_for_update())).scalar_one_or_none()
-            account = await session.get(User, user_id, with_for_update=True)
             if locked is None or account is None:
                 return {}
             p=await profile(session,f'panels:{user_id}',True)
             current_server=await session.get(Server,order.server_id)
-            if not current_server or not current_server.is_active or panel_billing_mode(current_server.meta,locked.gb_price_irt,locked.hourly_price_irt,p)!='payg':return {}
+            current_order=await session.get(PasarGuardPanelOrder,order_id)
+            if (not current_order or current_order.status not in {'approved','delivery_pending'}
+                or current_order.server_id!=order.server_id or current_order.admin_id!=order.admin_id
+                or current_order.user_id!=order.user_id or not current_server or not current_server.is_active
+                or panel_billing_mode(current_server.meta,locked.gb_price_irt,locked.hourly_price_irt,p)!='payg'):return {}
             if str(order_id) in p.get('payg_baselines',[]):
                 from app.services.reseller_management import save_profile
                 locked.usage_offsets={str(r['id']):int(r['used_traffic']) for r in users}
@@ -133,6 +222,15 @@ class PanelMeterAPI:
                 current = counter(row['used_traffic'])
                 previous = int(offsets.get(key, 0))
                 if current is None or current < previous:
+                    # Preserve traffic checkpoints. A known zero wallet still
+                    # requires cutoff, even when a counter cannot be billed.
+                    if int(account.wallet_balance or 0)<=0:
+                        if not locked.suspended:
+                            locked.billable_seconds += max(0,int((now-locked.last_meter_at).total_seconds()))
+                        locked.last_meter_at=max(now,locked.last_meter_at)
+                        locked.suspended=True
+                        await session.commit()
+                        await self._suspend_owned(server,order,users)
                     raise RuntimeError('Unconfirmed panel usage decrease; accounting unchanged')
                 increment += current - previous
                 offsets[key] = current
@@ -163,39 +261,15 @@ class PanelMeterAPI:
             if paid:
                 session.add(WalletTransaction(user_id=account.id, amount_irt=-paid,
                     tx_type='debit', description=f'PasarGuard PAYG panel #{order_id}: traffic + time'))
-            just_suspended = not locked.suspended and account.wallet_balance < 0 and (locked.gb_price_irt > 0 or locked.hourly_price_irt > 0)
+            just_suspended = not locked.suspended and account.wallet_balance <= 0 and (locked.gb_price_irt > 0 or locked.hourly_price_irt > 0)
             if just_suspended:
                 locked.suspended = True
             await session.commit()
             suspended = bool(locked.suspended)
             remaining = int(account.wallet_balance)
-        if suspended:
-            # Re-run on every poll: reseller may create new users while wallet is empty.
-            # Persist intent BEFORE the remote call, so partial upstream batch
-            # failures cannot strand already-disabled users on later resume.
-            try:
-                active_ids = {int(r['id']) for r in users if r.get('status') == 'active'}
-                if active_ids:
-                    async with SessionLocal() as session:
-                        m = (await session.execute(select(PasarGuardPanelMeter).where(
-                            PasarGuardPanelMeter.order_id == order_id).with_for_update())).scalar_one()
-                        m.auto_disabled_user_ids = sorted(set(m.auto_disabled_user_ids or []) | active_ids)
-                        await session.commit()
-                if active_ids:
-                    await self.set_users(server, order, False, only_ids=active_ids)
-                async with SessionLocal() as session:
-                    m = (await session.execute(select(PasarGuardPanelMeter).where(
-                        PasarGuardPanelMeter.order_id == order_id).with_for_update())).scalar_one()
-                    m.last_error = None
-                    await session.commit()
-            except Exception as exc:
-                log.exception('PAYG suspend failed order=%s', order_id)
-                async with SessionLocal() as session:
-                    m = (await session.execute(select(PasarGuardPanelMeter).where(
-                        PasarGuardPanelMeter.order_id == order_id))).scalar_one_or_none()
-                    if m:
-                        m.last_error = f'Unable to suspend panel users: {type(exc).__name__}'
-                        await session.commit()
+        if suspended and remaining<=0:
+            # Newly created users while credit is depleted must also be stopped.
+            await self._suspend_owned(server,order,users)
         if just_suspended and bot is not None:
             try:
                 async with SessionLocal() as session:
@@ -213,28 +287,33 @@ class PanelMeterAPI:
                 'traffic_bytes': sum(max(0, int(r['used_traffic'])) for r in users),
                 'user_count': len(users)}
 
-    async def resume(self, order_id: int) -> int:
+    async def resume(self, order_id: int, *, already_metered=False) -> int:
         # Meter once to avoid resuming an account with unpaid, newly incurred usage.
-        await self.poll(order_id)
+        if not already_metered:
+            result=await self.poll(order_id)
+            if not result or 'remaining' not in result:
+                raise ValueError('PAYG usage could not be verified.')
         async with SessionLocal() as session:
             order = await session.get(PasarGuardPanelOrder, order_id)
+            if not order or order.status not in {'approved','delivery_pending'}:
+                raise ValueError('Panel is unavailable.')
+            user = await session.get(User, order.user_id,with_for_update=True)
             meter = (await session.execute(select(PasarGuardPanelMeter).where(
-                PasarGuardPanelMeter.order_id == order_id))).scalar_one()
-            user = await session.get(User, order.user_id)
+                PasarGuardPanelMeter.order_id == order_id).with_for_update())).scalar_one()
             server = await session.get(Server, order.server_id)
-            if int(user.wallet_balance or 0) < 0:
+            if not user or int(user.wallet_balance or 0) <= 0:
                 raise ValueError('کیف پول خالی است؛ ابتدا شارژ کنید.')
             from app.services.reseller_management import profile
-            finance=await profile(session,f'panels:{user.id}')
+            finance=await profile(session,f'panels:{user.id}',True)
             from app.services.panel_billing_policy import panel_billing_mode
             if not server or not server.is_active or panel_billing_mode(server.meta,meter.gb_price_irt,meter.hourly_price_irt,finance)!='payg':
                 raise ValueError('پنل در حالت تغییر تعرفه یا حجمی است.')
             paused=set(finance.get('manual_pauses',[]))
             restore_ids = {rid for rid in (meter.auto_disabled_user_ids or []) if f'panel:{order_id}:{rid}' not in paused}
-        restored = await self.set_users(server, order, True, only_ids=restore_ids)
-        async with SessionLocal() as session:
-            meter = (await session.execute(select(PasarGuardPanelMeter).where(
-                PasarGuardPanelMeter.order_id == order_id).with_for_update())).scalar_one()
+            # A shared-wallet debit cannot slip between checking the positive
+            # credit and sending a scoped enable. On error the durable stop
+            # state/IDs remain intact and recovery can retry.
+            restored = await self.set_users(server, order, True, only_ids=restore_ids) if restore_ids else []
             meter.suspended = False
             meter.auto_disabled_user_ids = []
             meter.last_meter_at = datetime.utcnow()
@@ -268,8 +347,8 @@ async def _sync_panel_ids(ids, bot=None, *, mode='payg') -> None:
         async with semaphore:
             try:
                 result=await api.poll(int(oid), bot=bot)
-                if mode=='payg' and result.get('suspended') and result.get('remaining',-1)>=0:
-                    await api.resume(int(oid))
+                if mode=='payg' and result.get('suspended') and result.get('remaining',-1)>0:
+                    await api.resume(int(oid),already_metered=True)
             except Exception as exc:
                 log.exception('PasarGuard %s metering failed order=%s', mode.upper(), oid)
                 try:

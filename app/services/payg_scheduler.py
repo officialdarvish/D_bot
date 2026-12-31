@@ -43,12 +43,51 @@ async def reseller_ids(s):
     profiles=await _profiles(s,{f'reseller_finance:account:{rid}' for rid in assigned})
     return [rid for rid in assigned if assigned[rid]&eligible and not profiles.get(f'reseller_finance:account:{rid}',{}).get('transition')]
 
+async def maintenance_reseller_ids(s, reseller_id=None):
+    """Only accounts with remote suspension/resume work; never query a panel."""
+    query = select(ClientService.reseller_id).join(Server,Server.id==ClientService.server_id) \
+        .join(ResellerAccount,ResellerAccount.id==ClientService.reseller_id) \
+        .outerjoin(ResellerUsageMeter,ResellerUsageMeter.service_id==ClientService.id) \
+        .where(Server.is_active.is_(True),
+            Server.server_type.in_(['xui','pasarguard','nx','rebecca']),
+            ~ClientService.client_username.like('deleted\\_%',escape='\\'),
+            or_(and_(ClientService.disabled_reason=='mode_switch_manual',ClientService.is_active.is_(True)),
+                ResellerUsageMeter.suspended.is_(True),ResellerUsageMeter.suspension_pending.is_(True),
+                and_(ClientService.is_active.is_(True),ResellerAccount.billing_mode=='payg',
+                    or_(ResellerAccount.wallet_balance_irt<=0,ResellerAccount.is_active.is_(False),
+                        ResellerAccount.expires_at<=datetime.utcnow())))).distinct()
+    if reseller_id is not None:
+        query=query.where(ClientService.reseller_id==reseller_id)
+    ids=set((await s.execute(query)).scalars())
+    # An existing PAYG client on an active but no-longer eligible server is
+    # a cutoff risk, never a reason to run usage polling on that server.
+    eligible=await active_payg_server_ids(s)
+    invalid=select(ClientService.reseller_id).join(Server,Server.id==ClientService.server_id).join(
+        ResellerAccount,ResellerAccount.id==ClientService.reseller_id).where(
+        Server.is_active.is_(True),Server.server_type.in_(['xui','pasarguard','nx','rebecca']),
+        ResellerAccount.billing_mode=='payg',ClientService.is_active.is_(True),
+        ~ClientService.client_username.like('deleted\\_%',escape='\\'),
+        ~Server.id.in_(eligible)).distinct()
+    if reseller_id is not None:invalid=invalid.where(ClientService.reseller_id==reseller_id)
+    ids.update((await s.execute(invalid)).scalars())
+    profiles=await _profiles(s,{f'reseller_finance:account:{rid}' for rid in ids})
+    return [rid for rid in ids if not profiles.get(f'reseller_finance:account:{rid}',{}).get('transition')]
+
 async def maintenance_needed(s):
-    return bool(await s.scalar(select(ClientService.id).join(Server,Server.id==ClientService.server_id)
-        .join(ResellerAccount,ResellerAccount.id==ClientService.reseller_id)
-        .outerjoin(ResellerUsageMeter,ResellerUsageMeter.service_id==ClientService.id)
-        .where(Server.is_active.is_(True),or_(ClientService.disabled_reason=='mode_switch_manual',ResellerUsageMeter.suspended.is_(True),ResellerUsageMeter.suspension_pending.is_(True),
-            and_(ClientService.is_active.is_(True),ResellerAccount.billing_mode=='payg',or_(ResellerAccount.wallet_balance_irt<=0,ResellerAccount.is_active.is_(False),ResellerAccount.expires_at<=datetime.utcnow())))).limit(1)))
+    return bool(await maintenance_reseller_ids(s))
+
+async def active_payg_server_ids(s):
+    """Return only active and PAYG-priced providers; no remote reads."""
+    from app.services.reseller_billing import policy
+    from types import SimpleNamespace
+    rows=(await s.execute(select(Server.id,Server.meta).where(Server.is_active.is_(True),
+        Server.server_type.in_(['xui','pasarguard','nx','rebecca'])))).all()
+    result=[]
+    for sid, meta in rows:
+        modes, rate=policy(SimpleNamespace(meta=meta))
+        if 'payg' in modes and rate>0:
+            result.append(sid)
+    return result
 
 async def reconcile_payg_jobs(scheduler):
     async with SessionLocal() as s:

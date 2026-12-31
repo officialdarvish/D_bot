@@ -214,7 +214,11 @@ def classify(text):
         (r for r, *keys in REASONS if any(k in low for k in keys)),
         "علت قطعی مشخص نیست. جزئیات فنی در فایل ثبت شده است.",
     )
-    if code == 5305 and "failure=api" in head:
+    if code == 5305 and "credential_hint=key_rejected_possible_exhaustion" in head:
+        reason = "پنل کلید API را نپذیرفت. اعتبار، انقضا، لغوشدن و سقف تعداد درخواست‌های کلید را در پنل بررسی کنید؛ علت قطعی از پاسخ 401 قابل تشخیص نیست. اطلاعات قبلی سرویس حفظ شده است."
+    elif code == 5305 and "credential_hint=rate_limited" in head:
+        reason = "پنل با HTTP 429 محدودیت درخواست اعلام کرد؛ خواندن خودکار با وقفه انجام می‌شود و اطلاعات قبلی سرویس حفظ شده است."
+    elif code == 5305 and "failure=api" in head:
         reason = "پنل پاسخ خطای API داد؛ کد HTTP و محل خطا در فایل ثبت شده است."
     elif code == 5305 and "failure=transport" in head:
         reason = "ارتباط خواندن اطلاعات پنل برقرار نماند."

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import logging
+import weakref
 from datetime import datetime, timedelta
 
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
@@ -17,7 +19,7 @@ from app.database.models import (
 from app.services.panel_snapshot import verified_panel_snapshot
 from app.services.reseller_service import drop_inactive_reservation
 from app.services.service_grace import (
-    SERVICE_RENEWAL_GRACE,
+    SERVICE_RENEWAL_GRACE, AUTO_PURGE_DISABLED_REASONS,
     is_auto_purge_service,
     local_terminal_reason,
     mark_service_active,
@@ -31,6 +33,20 @@ MB = 1024 ** 2
 DISABLED_PURGE_AFTER = SERVICE_RENEWAL_GRACE
 DISABLED_NOTIFY_INTERVAL = timedelta(hours=24)
 DISABLED_NOTIFY_WINDOW = DISABLED_PURGE_AFTER
+
+# A date reminder can be sent between remote scans, but only from a recent
+# authoritative positive sample with matching owner/identity/date. Not used
+# for deletion, suspension, or any accounting operation.
+EXPIRY_SAMPLE_MAX_AGE = timedelta(minutes=35)
+_expiry_samples = {}
+_alert_locks = weakref.WeakKeyDictionary()
+
+def _alert_lock():
+    return _alert_locks.setdefault(asyncio.get_running_loop(), asyncio.Lock())
+
+def _expiry_identity(svc):
+    return (svc.user_id, svc.server_id, svc.xui_email, svc.client_username, svc.xui_uuid, svc.expires_at)
+
 
 
 def gb(b):
@@ -108,7 +124,7 @@ async def _notify_disabled_service(bot, session, svc: ClientService, now: dateti
         f'{owner_line}\n'
         'برای جلوگیری از حذف کامل، سرویس را تمدید کنید.\n'
         'در صورتی که تمایل به تمدید سرویس خود ندارید، لطفاً از قسمت «کانفیگ‌های من» آن را حذف کنید.\n'
-        f'در صورت تمدید نشدن، حدود {hours_left} ساعت دیگر از ربات و پنل حذف می‌شود.'
+        f'در صورت تمدید نشدن، پس از حدود {hours_left} ساعت، در اولین پاک‌سازی دوره‌ای از ربات و پنل حذف می‌شود.'
     )
     try:
         await bot.send_message(user.telegram_id, text, reply_markup=_renew_keyboard(svc))
@@ -155,9 +171,7 @@ async def _backfill_disabled_tracking(session, now: datetime) -> list[ClientServ
 
 
 async def _mark_newly_disabled_services(session, now: datetime) -> list[ClientService]:
-    # Mark services disabled when local DB confirms expiry or volume exhaustion.
-    # MikroTik usage is refreshed by sync_mikrotik_usage every 5 minutes; X-UI rows
-    # are updated whenever users/admins open service details or renew.
+    # The local record identifies candidates only; remote verification is mandatory.
     candidates = (await session.execute(
         select(ClientService)
         .where(ClientService.hidden_from_owner.is_(False))
@@ -215,12 +229,12 @@ async def _process_disabled_services(bot, session, now: datetime) -> None:
 
         if is_test_service:
             # Test accounts must never receive disabled/expiry reminders.
-            # The dedicated cleanup worker removes them after six hours and
+            # The dedicated cleanup worker removes them at a due scan after six hours and
             # persists panel retries independently from this notification job.
             continue
 
         if age >= DISABLED_PURGE_AFTER:
-            # A dedicated cleanup queue removes the local row at the deadline
+            # A dedicated cleanup queue removes the local row at/after the deadline
             # and retries panel deletion even when the panel is temporarily
             # unreachable. Do not send more reminders after the grace period.
             continue
@@ -261,31 +275,85 @@ async def _send_regular_pre_expiry_alerts(bot, session, now: datetime) -> None:
             if svc.total_bytes and remain <= 100 * MB and not getattr(svc, 'notify_100mb_sent', False):
                 await bot.send_message(user.telegram_id, f'⚠️ حجم اشتراک شما با یوزرنیم {svc.client_username} 100 مگابایت یا کمتر مانده است. برای ادامه استفاده سرویس را تمدید کنید.', reply_markup=kb)
                 setattr(svc, 'notify_100mb_sent', True)
-            if svc.expires_at:
-                delta = svc.expires_at - now
-                checks = [
-                    ('notify_24h_sent', timedelta(hours=24), 'کمتر از 24 ساعت'),
-                    ('notify_2h_sent', timedelta(hours=2), 'کمتر از 2 ساعت'),
-                    ('notify_20m_sent', timedelta(minutes=20), 'کمتر از 20 دقیقه'),
-                ]
-                for attr, limit, label in checks:
-                    if delta <= limit and delta.total_seconds() > 0 and not getattr(svc, attr, False):
-                        await bot.send_message(user.telegram_id, f'⏰ از زمان سرویس {svc.client_username} {label} باقی مانده است.', reply_markup=kb)
-                        setattr(svc, attr, True)
+            await _send_date_alerts(bot, svc, user, now, kb)
         except Exception as exc:
             logger.warning('Regular service alert failed service_id=%s: %s', svc.id, exc)
 
 
+async def _send_date_alerts(bot, svc, user, now, kb, *, cached=False):
+    if not svc.expires_at:
+        return
+    delta = svc.expires_at - now
+    checks = [
+        ('notify_24h_sent', timedelta(hours=24), 'کمتر از 24 ساعت'),
+        ('notify_2h_sent', timedelta(hours=2), 'کمتر از 2 ساعت'),
+        ('notify_20m_sent', timedelta(minutes=20), 'کمتر از 20 دقیقه'),
+    ]
+    for attr, limit, label in checks:
+        if timedelta(0) < delta <= limit and not getattr(svc, attr, False):
+            prefix = 'طبق آخرین تاریخ تأییدشده، ' if cached else ''
+            await bot.send_message(user.telegram_id, f'⏰ {prefix}از زمان سرویس {svc.client_username} {label} باقی مانده است.', reply_markup=kb)
+            setattr(svc, attr, True)
+
+
+async def scan_cached_expiry_alerts(bot):
+    """Database-only reminders between API scans; never verify or mutate remote state."""
+    for service_id in list(_expiry_samples):
+        # Do not let a long remote scan block all time-sensitive reminders.
+        # Serialize just one service at a time to avoid double-sending flags.
+        async with _alert_lock():
+            record = _expiry_samples.get(service_id)
+            if record is None:
+                continue
+            sample_time, identity = record
+            now = datetime.utcnow()
+            if now - sample_time > EXPIRY_SAMPLE_MAX_AGE:
+                _expiry_samples.pop(service_id, None)
+                continue
+            expiry = identity[-1]
+            if not expiry or not timedelta(0) < expiry - now <= timedelta(hours=24):
+                continue
+            async with SessionLocal() as session:
+                try:
+                    svc = await session.get(ClientService, service_id)
+                    if (not svc or not svc.is_active or svc.hidden_from_owner or _is_tombstone(svc)
+                            or _expiry_identity(svc) != identity):
+                        _expiry_samples.pop(service_id, None)
+                        continue
+                    if await _is_test_service(session, svc):
+                        continue
+                    user = await session.get(User, svc.user_id)
+                    if user:
+                        await _send_date_alerts(bot, svc, user, now, _renew_keyboard(svc), cached=True)
+                        await session.commit()
+                except Exception:
+                    await session.rollback()
+                    logger.exception('Cached date reminder failed service_id=%s', service_id)
+
+
 async def scan_service_alerts(bot):
+    await _scan_service_alerts(bot)
+
+
+async def _scan_service_alerts(bot):
     now = datetime.utcnow()
     async with SessionLocal() as session:
         ids = list((await session.execute(select(ClientService.id)
             .where(ClientService.hidden_from_owner.is_(False))
+            # Known terminated services have an independent eight-hour cleanup
+            # scan. Detect new endings here, but do not repeatedly query ended
+            # accounts during the regular half-hour status scan.
+            .where(or_(ClientService.is_active.is_(True), ClientService.disabled_at.is_(None),
+                       ClientService.disabled_reason.is_(None),
+                       ~ClientService.disabled_reason.in_(AUTO_PURGE_DISABLED_REASONS)))
             .where(or_(ClientService.client_username.is_(None), ~ClientService.client_username.like('deleted_%')))
             .order_by(ClientService.reseller_id.asc(), ClientService.id.asc()))).scalars().all())
     panel_cache, failed_servers = {}, set()
+    for previous in set(_expiry_samples) - set(ids):
+        _expiry_samples.pop(previous, None)
     for service_id in ids:
-        async with SessionLocal() as session:
+        async with _alert_lock(), SessionLocal() as session:
+            now = datetime.utcnow()
             session.info.update(alert_scan=True, alert_service_id=service_id,
                                 alert_xui_panels=panel_cache, snapshot_failed_servers=failed_servers)
             try:
@@ -293,8 +361,20 @@ async def scan_service_alerts(bot):
                 await _mark_newly_disabled_services(session, now)
                 await _backfill_disabled_tracking(session, now)
                 await _process_disabled_services(bot, session, now)
+                # Record only a successfully committed, verified active sample;
+                # a failed scan must not keep an older sample eligible.
+                sample = None
+                if session.info.get('verified_panel_snapshots', {}).get(service_id) is True:
+                    svc = await session.get(ClientService, service_id)
+                    if svc and svc.is_active and svc.expires_at and not svc.hidden_from_owner:
+                        sample = (session.info.get('snapshot_observed_at') or now, _expiry_identity(svc))
                 await session.commit()
+                if sample:
+                    _expiry_samples[service_id] = sample
+                else:
+                    _expiry_samples.pop(service_id, None)
             except Exception as exc:
+                _expiry_samples.pop(service_id, None)
                 await session.rollback()
                 # Telegram sends are not replayed in a DB retry loop. A failed
                 # service is reconsidered on the next scheduled alert scan.

@@ -122,12 +122,17 @@ def test_already_disabled_due_service_rechecks_panel_before_queue(client,monkeyp
 
 def test_xui_batch_covers_all_services_without_first_80_starvation(client,monkeypatch):
  _,sessions=client
- def row(name):return {'client':{'email':name,'expiryTime':0,'enable':True,'totalGB':10*snap.GB},'traffic':{'up':0,'down':9*snap.GB},'usage_known':True}
+ # Bulk observations are only authoritative for active, well away from expiry
+ # or quota exhaustion, unchanged public service revisions.
+ def row(name):return {'client':{'email':name,'expiryTime':0,'enable':True,'totalGB':30*snap.GB},'traffic':{'up':0,'down':13*snap.GB},'usage_known':True}
  bulk=AsyncMock(return_value=[row('mine'),row('other')]);target=AsyncMock(side_effect=AssertionError('Unnecessary per-client read'))
  monkeypatch.setattr(snap.XuiService,'list_client_snapshots',bulk)
  monkeypatch.setattr(snap.XuiService,'find_client_any',target)
  async def run():
   async with sessions() as s:
+   for ident in (1,2):
+    svc=await s.get(ClientService,ident);svc.total_bytes=30*snap.GB;svc.used_bytes=12*snap.GB;svc.expires_at=None
+   await s.commit()
    s.info['alert_scan']=True
    for ident in (1,2):assert await snap.verified_panel_snapshot(s,await s.get(ClientService,ident)) is True
    assert bulk.await_count==1 and target.await_count==0

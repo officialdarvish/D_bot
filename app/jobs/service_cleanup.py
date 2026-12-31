@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from sqlalchemy import and_, delete, func, or_, select, update
@@ -10,6 +10,7 @@ from app.database.models import (
     ClientService,
     Order,
     Server,
+    Setting,
     ServiceDeletionTask,
     ServiceConversion, ResellerAccount, ResellerServiceActivity,
     TestAccountUsage,
@@ -31,6 +32,7 @@ from app.services.service_deletion_audit import (
     notify_admins_service_deletion,
 )
 from app.services.service_grace import (
+    AUTO_PURGE_DISABLED_REASONS,
     SERVICE_RENEWAL_GRACE,
     grace_deadline,
     is_auto_purge_service,
@@ -47,8 +49,37 @@ logger = logging.getLogger(__name__)
 TEST_ACCOUNT_PURGE_AFTER = timedelta(hours=6)
 TASK_BATCH_SIZE = 50
 SERVICE_SCAN_BATCH_SIZE = 500
+CLEANUP_SCAN_INTERVAL = timedelta(hours=8)
+CLEANUP_NEXT_DUE_KEY = 'service_cleanup_next_due_utc'
 
 _PENDING_TASK_STATUSES = ('pending', 'retry')
+_AUTOMATIC_REASONS = frozenset(AUTO_PURGE_DISABLED_REASONS)
+_EXPLICIT_REASONS = frozenset(('user_delete', 'reseller_delete', 'converted'))
+
+
+def _automatic_deadline(svc, now, is_test):
+    if is_test:
+        return svc.expires_at + TEST_ACCOUNT_PURGE_AFTER if svc.expires_at else None
+    return grace_deadline(svc, now)
+
+
+def _automatic_task(task):
+    # All documented explicit intents use these three reasons. Unknown/old
+    # tasks are held to automatic deadline checks, not treated as consent to
+    # bypass the grace period.
+    return task.reason not in _EXPLICIT_REASONS
+
+
+def _automatic_task_filter():
+    return or_(ServiceDeletionTask.reason.is_(None),
+               ~ServiceDeletionTask.reason.in_(_EXPLICIT_REASONS))
+
+
+async def _has_pending_explicit_deletion(session, service_id):
+    return bool(await session.scalar(select(ServiceDeletionTask.id).where(
+        ServiceDeletionTask.source_service_id == service_id,
+        ServiceDeletionTask.status.in_(_PENDING_TASK_STATUSES),
+        ServiceDeletionTask.reason.in_(_EXPLICIT_REASONS)).limit(1)))
 
 
 def _no_open_conversion():
@@ -119,6 +150,17 @@ async def enqueue_service_deletion(
             deleted_at=now,
         )
 
+    if resolved_reason in _AUTOMATIC_REASONS:
+        # Keep the verified deadline with the durable task. A later retry
+        # must not silently shorten the grace period of a restored service.
+        is_test = bool(is_test or deletion_snapshot.get('is_test_service'))
+        deadline = _automatic_deadline(svc, now, is_test)
+        if not is_auto_purge_service(svc, now) or svc.is_active or not deadline or deadline > now:
+            raise ValueError('Automatic cleanup is not yet due.')
+        deletion_snapshot = {**deletion_snapshot, 'automatic_deadline_at': deadline.isoformat(),
+                             'traffic_baseline_bytes': int(svc.traffic_baseline_bytes or 0),
+                             'is_test_service': is_test}
+
     task = (await session.execute(
         select(ServiceDeletionTask)
         .where(ServiceDeletionTask.source_service_id == source_service_id)
@@ -126,6 +168,9 @@ async def enqueue_service_deletion(
     )).scalar_one_or_none()
 
     original_username = svc.client_username or svc.xui_email or f'#{source_service_id}'
+    if (task is not None and task.status in _PENDING_TASK_STATUSES and
+            task.reason in _EXPLICIT_REASONS and resolved_reason in _AUTOMATIC_REASONS):
+        raise ValueError('Existing explicit deletion intent must be reconciled, not replaced.')
     if task is None:
         task = ServiceDeletionTask(
             source_service_id=source_service_id,
@@ -638,16 +683,117 @@ async def reconcile_reseller_deletion(session, reseller_id, task_id, final_used,
     return {'ok':True,'already_settled':False,'refunded_bytes':refund}
 
 
-async def process_service_deletion_queue(bot=None, *, limit: int = TASK_BATCH_SIZE, task_id=None, sessions=None) -> int:
+def _parse_queued_time(value):
+    from app.services.panel_snapshot import parse_panel_expiry
+    try:
+        return parse_panel_expiry(value)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+
+
+async def _guard_queued_deletion(session, task, candidate, now):
+    """Stop destructive retries for a restored or remotely renewed service.
+
+    A task that still has a visible local record is inconsistent with the
+    durable deletion intent. The normal verified scan can re-queue a due
+    service, but never let a stale worker delete a live/possibly reused row.
+    For automatic tasks also recheck the original grace and fresh upstream
+    expiry/consumption. Explicit user actions keep their immediate attempt.
+    """
+    if candidate is not None and not is_tombstone(candidate):
+        raise ValueError('A live local service record exists; deletion is held for verified reconciliation.')
+    if not _automatic_task(task):
+        return
+
+    identifiers = task.identifiers or {}
+    snapshot = identifiers.get('deletion_snapshot') or {}
+    is_test = bool(identifiers.get('is_test_service') or snapshot.get('is_test_service'))
+    # Legacy queue entries contain these timestamps in the audit snapshot.
+    # A missing deadline cannot be invented from the queued time.
+    start = _parse_queued_time(snapshot.get('expires_at' if is_test else 'disabled_at'))
+    deadline = _parse_queued_time(snapshot.get('automatic_deadline_at'))
+    if start:
+        derived = start + (TEST_ACCOUNT_PURGE_AFTER if is_test else SERVICE_RENEWAL_GRACE)
+        deadline = max(deadline, derived) if deadline else derived
+    if not deadline or now < deadline:
+        raise ValueError('Automatic cleanup grace deadline is not verified.')
+
+    server = await session.get(Server, task.server_id) if task.server_id else None
+    name = identifiers.get('xui_email') or identifiers.get('client_username') or task.username
+    if not server or not name or (task.server_type and server.server_type != task.server_type):
+        raise ValueError('The original deletion panel is not verified.')
+    found = await read_reseller_deletion_state(server, name, identifiers.get('xui_uuid'))
+    if found is None:
+        # Still call the provider's idempotent deletion path to verify child
+        # nodes; a Sanaei master being absent is not confirmation of all nodes.
+        return
+
+    kind = server.server_type
+    from app.services.usage_counters import xui_counters, account_counters
+    from app.services.panel_snapshot import parse_panel_expiry
+    remote = (found.get('client') or {}) if kind == 'xui' else found
+    keys = ('expiryTime','expiry_time') if kind == 'xui' else ('expire','expires_at','expire_at','expiry','expiration','valid_until')
+    for key in keys:
+        if key in remote:
+            expiry = parse_panel_expiry(remote[key], milliseconds=kind == 'xui')
+            break
+    else:
+        expiry = None
+    window = TEST_ACCOUNT_PURGE_AFTER if is_test else SERVICE_RENEWAL_GRACE
+    # A newly expired account receives its own entire grace window, even
+    # when an older queue task from before a renewal still exists.
+    if expiry is not None and expiry + window <= now:
+        return
+    if not is_test and task.reason == 'volume':
+        if kind == 'xui':
+            used,total = xui_counters(found)
+        elif kind in {'pasarguard','nx','rebecca'}:
+            used,total = account_counters(found)
+        else:
+            used = MikroTikService.logical_used_bytes(found, 0)
+            total = MikroTikService.logical_total_bytes(found, 0)
+        # Compare logical counters with the immutable cycle recorded at queue
+        # time; raw cumulative providers may have a renewal offset.
+        baseline = snapshot.get('traffic_baseline_bytes')
+        if baseline is None:
+            baseline = getattr(candidate, 'traffic_baseline_bytes', 0) or 0
+        if type(baseline) is not int or baseline < 0:
+            raise ValueError('Recorded deletion traffic baseline is invalid.')
+        if used is not None and total is not None and baseline:
+            from app.services.usage_counters import effective_used, logical_quota
+            used, offset = effective_used(used, baseline)
+            total = logical_quota(total, offset)
+        old_expiry = _parse_queued_time(snapshot.get('expires_at'))
+        # A later expiry proves a renewal; unknown or lower counter samples
+        # cannot establish that the previously exhausted cycle is unchanged.
+        old_used = snapshot.get('used_bytes')
+        old_total = snapshot.get('total_bytes')
+        if (used is not None and total is not None and total > 0 and used >= total
+                and old_expiry == expiry and type(old_used) is int and type(old_total) is int
+                and used >= old_used and total == old_total):
+            return
+    raise ValueError('Upstream terminal state or original grace is no longer verified; deletion held.')
+
+
+async def process_service_deletion_queue(bot=None, *, limit: int | None = TASK_BATCH_SIZE, task_id=None, sessions=None, due_before=None) -> int:
     """Retry cleanup; never refund stale samples or interpret routing errors as absence."""
     processed = 0
     sessions = sessions or SessionLocal
-    for _ in range(max(int(limit or 0), 0)):
+    cutoff = due_before or datetime.utcnow()
+    remaining = None if limit is None else max(int(limit), 0)
+    cursor = None
+    while remaining is None or remaining > 0:
+        if remaining is not None:
+            remaining -= 1
         async with sessions() as session:
             now = datetime.utcnow()
             query = select(ServiceDeletionTask).where(
                 ServiceDeletionTask.status.in_(_PENDING_TASK_STATUSES),
-                ServiceDeletionTask.next_attempt_at <= now)
+                ServiceDeletionTask.next_attempt_at <= cutoff)
+            if cursor is not None:
+                scheduled_at, last_id = cursor
+                query = query.where(or_(ServiceDeletionTask.next_attempt_at > scheduled_at,
+                    and_(ServiceDeletionTask.next_attempt_at == scheduled_at, ServiceDeletionTask.id > last_id)))
             if task_id is not None:
                 query = query.where(ServiceDeletionTask.id == task_id)
             task = (await session.execute(query.order_by(ServiceDeletionTask.next_attempt_at.asc(),
@@ -655,15 +801,18 @@ async def process_service_deletion_queue(bot=None, *, limit: int = TASK_BATCH_SI
             if task is None:
                 break
             tid = task.id
+            cursor = (task.next_attempt_at, tid)
             candidate = await session.get(ClientService, task.source_service_id)
             if candidate and candidate.reseller_id:
                 await lock_reseller_accounting(session, candidate.reseller_id)
             task = (await session.execute(select(ServiceDeletionTask).where(
                 ServiceDeletionTask.id == tid, ServiceDeletionTask.status.in_(_PENDING_TASK_STATUSES),
-                ServiceDeletionTask.next_attempt_at <= now).with_for_update(skip_locked=True)
+                ServiceDeletionTask.next_attempt_at <= cutoff).with_for_update(skip_locked=True)
                 .execution_options(populate_existing=True))).scalar_one_or_none()
             if task is None:
                 continue
+            # Re-read any restored service after the accounting/task locks.
+            candidate = await session.get(ClientService, task.source_service_id, populate_existing=True)
             task.attempt_count = int(task.attempt_count or 0) + 1
             task.last_attempt_at = now
             ids = dict(task.identifiers or {})
@@ -673,7 +822,12 @@ async def process_service_deletion_queue(bot=None, *, limit: int = TASK_BATCH_SI
             verified_usage = False
             already_absent = False
             error = None
-            if pending_refund:
+            try:
+                await _guard_queued_deletion(session, task, candidate, now)
+            except Exception as exc:
+                error = 'Deletion safety check failed: ' + type(exc).__name__ + (
+                    ': ' + str(exc) if isinstance(exc, ValueError) else '')
+            if pending_refund and error is None:
                 if not svc or not svc.reseller_id:
                     error = 'Reseller deletion lacks its accounting record.'
                 else:
@@ -854,7 +1008,7 @@ async def _prune_stale_deletion_tasks(session, now: datetime) -> int:
     )).all()
     stale_ids: list[int] = []
     for task, svc in rows:
-        if svc is None or is_tombstone(svc):
+        if not _automatic_task(task) or svc is None or is_tombstone(svc):
             continue
 
         stale = bool(svc.is_active) or not is_auto_purge_service(svc, now)
@@ -909,7 +1063,7 @@ async def _enqueue_due_services(session, now: datetime, *, limit: int | None = S
             continue
         if await verified_panel_snapshot(session, svc) is None or svc.is_active:
             continue
-        if not is_auto_purge_service(svc, now):
+        if not is_auto_purge_service(svc, now) or await _has_pending_explicit_deletion(session, svc.id):
             continue
 
         is_test = int(svc.id) in test_ids
@@ -1136,6 +1290,7 @@ async def reconcile_expired_service_list(*, scan_limit: int | None = None) -> di
                                 await session.execute(delete(ServiceDeletionTask).where(
                                     ServiceDeletionTask.source_service_id == int(svc.id),
                                     ServiceDeletionTask.status.in_(_PENDING_TASK_STATUSES),
+                                    _automatic_task_filter(),
                                 ))
                             else:
                                 stats['still_inactive'] += 1
@@ -1236,6 +1391,7 @@ async def reconcile_expired_service_list(*, scan_limit: int | None = None) -> di
                             await session.execute(delete(ServiceDeletionTask).where(
                                 ServiceDeletionTask.source_service_id == int(svc.id),
                                 ServiceDeletionTask.status.in_(_PENDING_TASK_STATUSES),
+                                _automatic_task_filter(),
                             ))
                             stats['reactivated'] += 1
                             stats['updated'] += 1
@@ -1289,6 +1445,48 @@ async def reconcile_expired_service_list(*, scan_limit: int | None = None) -> di
     return stats
 
 
+def _cleanup_reminder_identity(svc):
+    """Revision of the authoritative sample needed for a disabled reminder."""
+    return (svc.id, svc.user_id, svc.reseller_id, svc.server_id, svc.xui_email,
+            svc.client_username, svc.xui_uuid, svc.expires_at, svc.disabled_at,
+            svc.disabled_reason, svc.total_bytes, svc.used_bytes,
+            svc.is_active, svc.hidden_from_owner)
+
+
+def _cleanup_reminder_due(svc, now):
+    from app.jobs.service_alerts import DISABLED_NOTIFY_INTERVAL
+    if not svc or svc.is_active or svc.hidden_from_owner or is_tombstone(svc):
+        return False
+    deadline = grace_deadline(svc, now)
+    if not deadline or deadline <= now or not svc.disabled_at or svc.disabled_at > now:
+        return False
+    last = svc.disabled_last_notified_at
+    return last is None or now - last >= DISABLED_NOTIFY_INTERVAL
+
+
+async def _deliver_cleanup_reminder(bot, service_id, identity):
+    # This is deliberately separate from run_snapshot_transaction: a Telegram
+    # send must never be replayed automatically on a DB deadlock. No panel
+    # read here; use only the exact committed state from the eight-hour scan.
+    if bot is None or identity is None:
+        return
+    from app.jobs.service_alerts import _alert_lock, _is_test_service, _notify_disabled_service
+    async with _alert_lock(), SessionLocal() as session:
+        try:
+            svc = await session.get(ClientService, service_id, with_for_update=True)
+            now = datetime.utcnow()
+            if (not svc or _cleanup_reminder_identity(svc) != identity
+                    or not _cleanup_reminder_due(svc, now)
+                    or await _is_test_service(session, svc)
+                    or await _has_pending_explicit_deletion(session, service_id)):
+                return
+            await _notify_disabled_service(bot, session, svc, now)
+            await session.commit()
+        except Exception:
+            await session.rollback()
+            logger.exception('Cleanup renewal reminder deferred service_id=%s', service_id)
+
+
 async def _cleanup_service_snapshot(session, service_id, now):
     svc = await session.get(ClientService, service_id)
     if not svc or is_tombstone(svc) or svc.hidden_from_owner:
@@ -1304,7 +1502,7 @@ async def _cleanup_service_snapshot(session, service_id, now):
     reason = local_terminal_reason(svc, now) or svc.disabled_reason
     if reason in ('expired', 'volume', 'missing_on_panel', 'panel'):
         mark_service_disabled(svc, now, reason=reason)
-    if not is_auto_purge_service(svc, now):
+    if not is_auto_purge_service(svc, now) or await _has_pending_explicit_deletion(session, svc.id):
         return 0
     is_test = service_id in await _test_service_ids(session, [service_id])
     if is_test:
@@ -1314,35 +1512,121 @@ async def _cleanup_service_snapshot(session, service_id, now):
         deadline = grace_deadline(svc, now)
         due = bool(deadline and deadline <= now)
     if not due:
+        if not is_test and _cleanup_reminder_due(svc, now):
+            session.info['cleanup_reminder_candidate'] = _cleanup_reminder_identity(svc)
         return 0
     await enqueue_service_deletion(session, svc, now=now, reason=reason, is_test=is_test)
     return 1
 
 
+def _utc_naive(value):
+    return value.astimezone(timezone.utc).replace(tzinfo=None) if value.tzinfo else value
+
+
+async def _cleanup_schedule_state(sessions=None, *, now=None, claim=False):
+    """Persist the next automatic scan deadline and claim it once atomically.
+
+    First use seeds an 8h deadline without a boot scan. A restart preserves
+    the existing anchor, including when a previous process crashed during a
+    scan. The database row holds only scheduling metadata, no panel details.
+    """
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
+    from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+    sessions = sessions or SessionLocal
+    now = _utc_naive(now or datetime.now(timezone.utc))
+    initial_due = now + CLEANUP_SCAN_INTERVAL
+    async with sessions() as session:
+        insert = sqlite_insert if session.get_bind().dialect.name == 'sqlite' else pg_insert
+        await session.execute(insert(Setting).values(
+            key=CLEANUP_NEXT_DUE_KEY, value=initial_due.isoformat()
+        ).on_conflict_do_nothing(index_elements=['key']))
+        raw = await session.scalar(select(Setting.value).where(
+            Setting.key == CLEANUP_NEXT_DUE_KEY).with_for_update())
+        due = _parse_queued_time(raw)
+        if due is None:
+            # Corrupt metadata must not trigger an immediate boot scan.
+            due = initial_due
+        claimed = bool(claim and due <= now)
+        next_due = initial_due if claimed else due
+        persisted = next_due.isoformat()
+        if raw != persisted:
+            result = await session.execute(update(Setting).where(
+                Setting.key == CLEANUP_NEXT_DUE_KEY, Setting.value == raw
+            ).values(value=persisted))
+            if result.rowcount != 1:
+                # A concurrent process won the claim or initialized the row.
+                # Read the committed deadline; never assume ownership.
+                claimed = False
+                current = await session.scalar(select(Setting.value).where(
+                    Setting.key == CLEANUP_NEXT_DUE_KEY))
+                next_due = _parse_queued_time(current) or initial_due
+        await session.commit()
+    return claimed, next_due.replace(tzinfo=timezone.utc)
+
+
+async def cleanup_schedule_next_run(sessions=None, *, now=None):
+    """Get first/restart APScheduler time without starting any panel reads."""
+    current = _utc_naive(now or datetime.now(timezone.utc)).replace(tzinfo=timezone.utc)
+    _, due = await _cleanup_schedule_state(sessions, now=current)
+    return max(current, due)
+
+
+async def scheduled_cleanup_expired_services(bot=None, scheduler=None):
+    """Gate the automatic scan across bot restarts/multiple worker instances."""
+    claimed, next_due = await _cleanup_schedule_state(claim=True)
+    if scheduler is not None:
+        # Anchor the actual next wake to the saved UTC deadline; interval
+        # scheduling alone can drift and accidentally run too early or skip
+        # a whole cycle when a previous wake was late by milliseconds.
+        scheduler.modify_job('service_cleanup', next_run_time=next_due)
+    if claimed:
+        await cleanup_expired_services(bot)
+
+
 async def cleanup_expired_services(bot=None) -> None:
-    """Verify/commit each service separately; retry only rolled-back DB work."""
+    """Process each candidate and due queue item once in this scheduled scan.
+
+    Called by the 8-hour scheduler. No new automatic timer or startup scan
+    is introduced here. Explicit user deletion still tries its own task
+    immediately. Retried DB transactions never repeat remote deletes.
+    """
     now = datetime.utcnow()
     async with SessionLocal() as session:
-        ids = list((await session.execute(select(ClientService.id)
-            .where(ClientService.hidden_from_owner.is_(False), _no_open_conversion())
-            .where(or_(ClientService.client_username.is_(None), ~ClientService.client_username.like('deleted_%')))
-            .where(or_(and_(ClientService.is_active.is_(False),
-                           or_(ClientService.disabled_at.is_(None), ClientService.disabled_reason.in_(['expired','volume','missing_on_panel','panel']))),
-                       and_(ClientService.expires_at.is_not(None), ClientService.expires_at <= now),
-                       and_(ClientService.total_bytes > 0, ClientService.used_bytes >= ClientService.total_bytes)))
-            .order_by(ClientService.disabled_at.asc().nulls_last(), ClientService.reseller_id.asc(), ClientService.id.asc())
-            .limit(SERVICE_SCAN_BATCH_SIZE))).scalars().all())
+        ceiling = await session.scalar(select(func.max(ClientService.id)))
+    cursor = 0
     queued = 0
-    for service_id in ids:
-        async def operation(session):
-            return await _cleanup_service_snapshot(session, service_id, now)
-        try:
-            queued += await run_snapshot_transaction(SessionLocal, operation, label=f'cleanup:{service_id}')
-        except Exception:
-            logger.exception('Expired service cleanup failed service_id=%s', service_id)
+    while ceiling is not None:
+        async with SessionLocal() as session:
+            ids = list((await session.execute(select(ClientService.id)
+                .where(ClientService.id > cursor, ClientService.id <= ceiling)
+                .where(ClientService.hidden_from_owner.is_(False), _no_open_conversion())
+                .where(or_(ClientService.client_username.is_(None), ~ClientService.client_username.like('deleted_%')))
+                .where(or_(and_(ClientService.is_active.is_(False),
+                               or_(ClientService.disabled_at.is_(None), ClientService.disabled_reason.in_(['expired','volume','missing_on_panel','panel']))),
+                           and_(ClientService.expires_at.is_not(None), ClientService.expires_at <= now),
+                           and_(ClientService.total_bytes > 0, ClientService.used_bytes >= ClientService.total_bytes)))
+                .order_by(ClientService.id.asc())
+                .limit(SERVICE_SCAN_BATCH_SIZE))).scalars().all())
+        if not ids:
+            break
+        cursor = ids[-1]
+        for service_id in ids:
+            async def operation(session):
+                count = await _cleanup_service_snapshot(session, service_id, now)
+                return count, session.info.get('cleanup_reminder_candidate')
+            try:
+                count, reminder = await run_snapshot_transaction(
+                    SessionLocal, operation, label=f'cleanup:{service_id}')
+                queued += count
+                if reminder is not None:
+                    await _deliver_cleanup_reminder(bot, service_id, reminder)
+            except Exception:
+                logger.exception('Expired service cleanup failed service_id=%s', service_id)
 
-    # External side effects run after committed transactions, never on retries.
-    processed = await process_service_deletion_queue(bot)
+    # Every due task gets at most one attempt against this fixed cutoff, even
+    # if this scan takes longer than an individual retry backoff. Newly queued
+    # manual requests have their own immediate path, not a periodic 5m retry.
+    processed = await process_service_deletion_queue(bot, limit=None, due_before=now)
     await notify_service_deletion_task_admin(bot)
     if queued or processed:
         logger.info('Service cleanup queued=%s processed_tasks=%s grace=%s', queued, processed, SERVICE_RENEWAL_GRACE)
