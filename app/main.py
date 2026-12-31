@@ -30,6 +30,7 @@ from app.bot.keyboards.common import get_user_button
 from app.bot.custom_texts import CustomizableBot
 from app.bot.ui_navigation import UnifiedUiMiddleware, configure_ui_storage
 from app.xui.client import XUIClient
+from app.services.telegram_polling import run_guarded_polling
 from app.services.telegram_connection import (
     get_connection_config, prepare_runtime_connection, build_telegram_session,
     connection_revision_watcher,
@@ -354,7 +355,6 @@ async def main():
     bot = CustomizableBot(token=settings.BOT_TOKEN, session=telegram_session)
     install_error_backup(bot)
     from app.bot.miniapp import sync_menu_safely
-    await sync_menu_safely(bot)
     dp = Dispatcher(storage=RedisStorage(redis=redis))
     if settings.RECEIPTS_ENABLED:
         from app.receipts.issuer_discovery import RouteInbox
@@ -474,29 +474,40 @@ async def main():
 
     scheduler.add_job(signal_ready, 'interval', seconds=20, id='bot_ready', max_instances=1,
                       next_run_time=datetime.now(scheduler.timezone))
-    scheduler.start()
     secondary_stop = asyncio.Event()
-    secondary_task = asyncio.create_task(backup_bot_supervisor(secondary_stop))
-    connection_watch_task = asyncio.create_task(
-        connection_revision_watcher(dp, str(connection_config.get('revision') or ''))
-    )
+    secondary_task = None
+    connection_watch_task = None
+
+    async def start_owned_runtime():
+        nonlocal secondary_task, connection_watch_task
+        # Do not let a duplicate receiver start jobs, change the Telegram menu
+        # or delete a webhook before it has obtained the per-bot lease.
+        await sync_menu_safely(bot)
+        scheduler.start()
+        secondary_task = asyncio.create_task(backup_bot_supervisor(secondary_stop, redis))
+        connection_watch_task = asyncio.create_task(
+            connection_revision_watcher(dp, str(connection_config.get('revision') or ''))
+        )
+
     try:
-        await bot.delete_webhook(drop_pending_updates=False)
-        await dp.start_polling(bot)
+        await run_guarded_polling(dp, bot, redis, on_owned=start_owned_runtime)
     finally:
-        connection_watch_task.cancel()
-        try:
-            await connection_watch_task
-        except asyncio.CancelledError:
-            pass
-        except Exception:
-            pass
+        if connection_watch_task is not None:
+            connection_watch_task.cancel()
+            try:
+                await connection_watch_task
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                pass
         secondary_stop.set()
-        try:
-            await asyncio.wait_for(secondary_task, timeout=10)
-        except Exception:
-            secondary_task.cancel()
-        scheduler.shutdown(wait=False)
+        if secondary_task is not None:
+            try:
+                await asyncio.wait_for(secondary_task, timeout=10)
+            except Exception:
+                secondary_task.cancel()
+        if scheduler.running:
+            scheduler.shutdown(wait=False)
         await bot.session.close()
         await runtime_connection.close()
         try:
