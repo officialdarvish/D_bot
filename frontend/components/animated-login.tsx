@@ -1,7 +1,7 @@
 'use client';
 
 import {BrandImage, usePanelTheme} from './panel-theme';
-import { useEffect, useRef, useState, type FormEvent, type PointerEvent } from 'react';
+import { useMemo, useEffect, useRef, useState, type FormEvent, type PointerEvent } from 'react';
 import { ArrowLeft, Bot, Eye, EyeOff, LockKeyhole, UserRound } from 'lucide-react';
 import { LanguageSwitch } from '@/lib/ui-language';
 
@@ -15,6 +15,49 @@ type AnimatedLoginProps = {
   title?: string;
   subtitle?: string;
 };
+
+const STAR_COUNT = 22;
+
+function ClassicBackdrop() {
+  const stars = useMemo(
+    () =>
+      Array.from({ length: STAR_COUNT }, (_, i) => ({
+        id: i,
+        left: `${(i * 37 + 11) % 97}%`,
+        top: `${(i * 53 + 7) % 92}%`,
+        delay: `${((i * 0.37) % 4).toFixed(2)}s`,
+        duration: `${(3.5 + ((i * 0.29) % 3)).toFixed(2)}s`,
+        size: `${1 + (i % 3)}px`,
+      })),
+    [],
+  );
+
+  return (
+    <div className="dbot-bg" aria-hidden="true">
+      <div className="dbot-aurora dbot-aurora--a" />
+      <div className="dbot-aurora dbot-aurora--b" />
+      <div className="dbot-aurora dbot-aurora--c" />
+      <div className="dbot-wave dbot-wave--1" />
+      <div className="dbot-wave dbot-wave--2" />
+      <div className="dbot-wave dbot-wave--3" />
+      <div className="dbot-horizon" />
+      {stars.map((star) => (
+        <span
+          className="dbot-star"
+          key={star.id}
+          style={{
+            left: star.left,
+            top: star.top,
+            width: star.size,
+            height: star.size,
+            animationDelay: star.delay,
+            animationDuration: star.duration,
+          }}
+        />
+      ))}
+    </div>
+  );
+}
 
 function Network(){
  const ref=useRef<SVGSVGElement>(null);
@@ -47,6 +90,8 @@ export default function AnimatedLogin({
   subtitle = 'Professional bot management in a simple and secure workspace',
 }: AnimatedLoginProps) {
   const theme = usePanelTheme();
+  const classic=theme.id==='classic';
+  const modern=theme.id==='modern';
   const pageRef = useRef<HTMLElement | null>(null);
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -79,11 +124,12 @@ export default function AnimatedLogin({
     <main
       ref={pageRef}
       className={theme.modern?'dbot-login-page db-login':'dbot-login-page'}
-      onPointerMove={handlePointerMove}
-      onPointerLeave={handlePointerLeave}
+      onPointerMove={classic?handlePointerMove:undefined}
+      onPointerLeave={classic?handlePointerLeave:undefined}
     >
 
 
+      {classic && <ClassicBackdrop/>}
       <header className="dbot-topbar">
         <div className="dbot-brand" aria-label="D Bot Panel">
           {theme.modern ? <BrandImage/> : <span className="dbot-brand-mark">D</span>}
@@ -99,7 +145,7 @@ export default function AnimatedLogin({
       </header>
 
       <aside className="dbot-side-copy" aria-hidden="true">
-        <Network/>
+        {modern ? <BrandImage/> : !classic && <Network/>}
         <strong>Smart management</strong>
         <span>More peace of mind</span>
         <i />

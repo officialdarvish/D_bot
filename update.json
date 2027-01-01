@@ -1,11 +1,11 @@
 {
   "schema": 1,
   "version": "1.5.1",
-  "build": 5,
+  "build": 6,
   "channel": "main",
   "distribution": "build",
   "notes": {
-    "fa": "هماهنگی تم ذخیره‌شده در پنل، ورود و تب‌های باز، اصلاح رنگ‌های ثابت و نمایش همیشگی دکمه ذخیره تم.",
-    "en": "Sync saved appearance across panel and login tabs, fix legacy colors and keep theme actions visible."
+    "fa": "بازگشت ظاهر ورود اختصاصی کلاسیک و مدرن و هماهنگی فرم ورود با شش تم دیگر، در موبایل و دسکتاپ.",
+    "en": "Restore Classic and Modern sign-in layouts and match the login form to all six palettes on mobile and desktop."
   }
 }

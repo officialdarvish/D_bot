@@ -88,11 +88,11 @@ html[data-appearance][data-dbot-theme] :is(.shell,.modal-backdrop,.dbot-login-pa
 .network.paused *{animation-play-state:paused!important}
 @keyframes db-network-spin{to{transform:rotate(360deg)}}
 @keyframes breathe{to{opacity:.08;transform:scale(1.18)}}
-html[data-appearance] .dbot-login-page .dbot-side-copy{display:flex;flex-direction:column;align-items:center}
+html[data-palette] .dbot-login-page .dbot-side-copy{display:flex;flex-direction:column;align-items:center}
 @media(max-width:1024px){
  html[data-appearance][data-dbot-theme] .dbot-login-page{display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;min-height:100dvh;height:auto;padding:14px}
  html[data-appearance] .dbot-login-page :is(.dbot-side-copy,.dbot-login-card,.dbot-topbar,.dbot-footer){position:relative;inset:auto;transform:none;max-width:100%;margin:0 auto}
- html[data-appearance] .dbot-login-page :is(.dbot-side-copy>:not(svg),.dbot-bot-icon){display:none!important}
+ html[data-palette] .dbot-login-page :is(.dbot-side-copy>:not(svg),.dbot-bot-icon){display:none!important}
  .network{width:clamp(86px,17vh,148px)}
 }
 @media(prefers-reduced-motion:reduce){
@@ -112,13 +112,6 @@ html[data-appearance] .modal-card select{color-scheme:inherit}
  }
  html[data-appearance] .modal-card select option{padding:10px;white-space:normal}
  html[data-appearance] .modal-card select option:is(:hover,:focus,:checked){background:var(--selected)}
-}
-@media(min-width:1025px){
- html[data-appearance=classic] .dbot-side-copy{top:50%;transform:translateY(-50%);max-width:42vw}
-}
-@media(min-width:1025px){
- html[data-appearance=classic] .dbot-login-page{min-height:max(100svh,720px)}
- html[data-appearance=classic] .dbot-login-card{left:27%;max-width:43vw;animation:none}
 }
 @media(max-width:768px){
  html[data-appearance] .modal-card :is(.modal-head,.form-actions){
@@ -166,4 +159,45 @@ html[data-appearance][data-palette] :is(.db-modern,.modal-card,.db-login) {
  @media(hover:hover){
   & tbody tr:hover td,& .cj-menu button:hover,& .db-settings-menu button:hover{background:var(--hover)!important}
  }
+}
+
+/* Keep all login variants on one form so live changes preserve typed values. */
+html[data-appearance=classic] .dbot-login-page {min-height:max(100svh,720px)}
+html[data-appearance=classic] .dbot-side-copy {max-width:17vw}
+html[data-appearance=modern] .db-login .db-brand-image {border-radius:50%}
+html[data-palette] .db-login {
+ & .dbot-message {color:var(--red)!important;background:var(--panel2);border-color:currentColor}
+ & .dbot-message.info {color:var(--primary)!important}
+ & .dbot-status-dot {background:var(--green);box-shadow:none}
+ & .dbot-field input {background:transparent!important;box-shadow:none;color:var(--text)!important}
+ & .dbot-field input::placeholder {color:var(--muted)!important}
+ & .dbot-eye:hover {background:var(--chosen)}
+ & .dbot-submit:disabled {opacity:.65}
+ & .dbot-submit:focus-visible {outline-color:var(--primary)!important}
+ & .dbot-footer {color:var(--muted)}
+}
+@media(max-width:1024px){
+ html[data-appearance=classic] .dbot-login-page {min-height:100svh}
+ html[data-appearance]:not([data-palette]) .dbot-side-copy {display:none}
+ html[data-appearance] .dbot-login-page .dbot-eye {width:44px;height:44px;inset-inline-end:4px;inset-inline-start:auto}
+ html[data-appearance] .dbot-login-card .dbot-field input {font-size:16px;padding-inline:48px}
+}
+@media(max-height:560px) and (max-width:1024px){
+ html[data-palette] .db-login .network {width:72px}
+}
+html[data-appearance=classic] .dbot-login-page .dbot-login-card {transition:border-color .2s}
+html[data-appearance] .dbot-login-page .dbot-topbar {width:100%;gap:10px}
+@media(min-width:1025px){
+ html[data-appearance=classic] .dbot-login-page .dbot-topbar {width:auto}
+}
+html[data-appearance][data-dbot-theme] .dbot-login-page .dbot-field {
+ &:focus-within {outline:2px solid var(--focus);outline-offset:2px}
+ & input:focus-visible {outline:none!important}
+}
+html[data-appearance] .dbot-login-page .dbot-message {margin:0 0 14px;padding:9px 12px;line-height:1.6;border-radius:8px}
+html[data-palette] .db-login .language-switch button:not(.active) {color:var(--text)!important}
+html[data-palette] .db-login .language-switch .active span {color:var(--ink)!important}
+@media(max-width:380px){
+ html[data-appearance=classic] .dbot-brand>span:last-child {font-size:13px}
+ html[data-appearance=classic] .dbot-login-page .dbot-login-card {width:100%}
 }
