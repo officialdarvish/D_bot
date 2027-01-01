@@ -6,7 +6,7 @@ import {useSettingsLanguage} from '@/lib/settings-language';
 import {TutorialSettings} from '@/components/tutorial-settings';
 import {DeliveryTemplates} from '@/components/delivery-templates';
 import {MiniAppCustomization} from '@/components/miniapp-customization';
-import {AdminDialog} from '@/components/admin-dialog';
+import {confirmAction,AdminDialog} from '@/components/admin-dialog';
 import {BotTemplatePreview} from '@/components/bot-template-preview';
 import {customJourney,journeys,type CustomItem} from '@/lib/custom-journeys';
 const SECTION_LABELS: Record<string, string> = {
@@ -64,24 +64,24 @@ export function CustomSection({reloadKey,setAuthRequired,show,emblem}:{emblem?:R
  const sections=Array.from(new Set(messages.slice(0,visible).map(item=>item.section)));
  const dirty=!!selected&&(draft!==selected.current||(selected.enabled!=null&&enabled!==(selected.enabled!==false)));
  function choose(item:CustomItem){if(nestedDirty){show(s('Save your changes in this section first.','ابتدا تغییرات این بخش را ذخیره کن.'),false);return;}setSelected(item);setDraft(item.current);setEnabled(item.enabled!==false)}
- function close(){if(busy)return;if(dirty&&!window.confirm(s('Discard unsaved changes?','تغییرات ذخیره‌نشده کنار گذاشته شود؟')))return;setSelected(null)}
- function selectFlow(value:string){if(value===flow)return;if(nestedDirty&&!window.confirm(s('Discard unsaved changes in this section?','تغییرات ذخیره‌نشده این بخش کنار گذاشته شود؟')))return;setNestedDirty(false);setFlow(value);setQuery('');setVisible(30)}
+ async function close(){if(busy)return;if(dirty&&!await confirmAction(s('Discard unsaved changes?','تغییرات ذخیره‌نشده کنار گذاشته شود؟')))return;setSelected(null)}
+ async function selectFlow(value:string){if(value===flow)return;if(nestedDirty&&!await confirmAction(s('Discard unsaved changes in this section?','تغییرات ذخیره‌نشده این بخش کنار گذاشته شود؟')))return;setNestedDirty(false);setFlow(value);setQuery('');setVisible(30)}
  async function save(){
   if(!selected||busy)return;setBusy(true);
   try{await submitForm('/api/admin/custom-texts',{key:selected.key,value:draft,...(selected.enabled!=null?{enabled:enabled?'1':'0'}:{})});await load();setSelected(null);setRevision(v=>v+1);show(s('Text saved and applied to the bot.','متن ذخیره و در ربات اعمال شد.'),true)}catch(e){fail(e)}finally{setBusy(false)}
  }
- async function reset(){if(!selected||busy||!window.confirm(s('Restore this text to its default?','این متن به پیش‌فرض برگردد؟')))return;setBusy(true);try{await submitForm('/api/admin/custom-texts/reset',{key:selected.key});await load();setSelected(null);setRevision(v=>v+1);show(s('Default text restored.','متن پیش‌فرض بازگردانی شد.'),true)}catch(e){fail(e)}finally{setBusy(false)}}
+ async function reset(){if(!selected||busy||!await confirmAction(s('Restore this text to its default?','این متن به پیش‌فرض برگردد؟')))return;setBusy(true);try{await submitForm('/api/admin/custom-texts/reset',{key:selected.key});await load();setSelected(null);setRevision(v=>v+1);show(s('Default text restored.','متن پیش‌فرض بازگردانی شد.'),true)}catch(e){fail(e)}finally{setBusy(false)}}
  async function template(action:'create'|'apply'|'delete'){
   if(busy)return;
   if(nestedDirty&&action!=='apply'){const message=s('Save your changes in this section first.','ابتدا تغییرات این بخش را ذخیره کن.');show(message,false);return;}
-  if(action==='apply'&&!window.confirm(s('Apply this template to all bot messages and buttons? Current texts and any unsaved changes will be replaced.','این قالب روی همه متن‌ها و دکمه‌های ربات اعمال شود؟ متن‌های فعلی و تغییرات ذخیره‌نشده جایگزین می‌شوند.')))return;
-  if(action==='delete'&&!window.confirm(s('Delete this saved template? Applied bot texts will stay as they are.','این قالب ذخیره‌شده حذف شود؟ متن‌های اعمال‌شده ربات باقی می‌مانند.')))return;
+  if(action==='apply'&&!await confirmAction(s('Apply this template to all bot messages and buttons? Current texts and any unsaved changes will be replaced.','این قالب روی همه متن‌ها و دکمه‌های ربات اعمال شود؟ متن‌های فعلی و تغییرات ذخیره‌نشده جایگزین می‌شوند.')))return;
+  if(action==='delete'&&!await confirmAction(s('Delete this saved template? Applied bot texts will stay as they are.','این قالب ذخیره‌شده حذف شود؟ متن‌های اعمال‌شده ربات باقی می‌مانند.')))return;
   setBusy(true);try{await submitForm('/admin/api/v2/custom-profiles'+(action==='create'?'':'/'+action),action==='create'?{name}:{profile_id:profileId});await load();setNestedDirty(false);if(action==='create'){setName('');setCreating(false)}if(action==='delete')setProfileId('');setRevision(v=>v+1);show(action==='apply'?s('Template applied to the bot.','قالب در ربات اعمال شد.'):action==='delete'?s('Saved template deleted.','قالب ذخیره‌شده حذف شد.'):s('Template saved.','قالب ثبت شد.'),true)}catch(e){fail(e)}finally{setBusy(false)}
  }
  function insert(before:string,after=''){if(!selected)return;const start=editor.current?.selectionStart??draft.length,end=editor.current?.selectionEnd??start;setDraft(draft.slice(0,start)+before+draft.slice(start,end)+after+draft.slice(end));requestAnimationFrame(()=>{editor.current?.focus();editor.current?.setSelectionRange(start+before.length,end+before.length)})}
- function chooseSurface(next: typeof surface){
+ async function chooseSurface(next: typeof surface){
   if(next===surface)return;
-  if(busy||(nestedDirty&&!window.confirm(s('Discard unsaved changes in this section?','تغییرات ذخیره‌نشدهٔ این بخش کنار گذاشته شوند؟'))))return;
+  if(busy||(nestedDirty&&!await confirmAction(s('Discard unsaved changes in this section?','تغییرات ذخیره‌نشدهٔ این بخش کنار گذاشته شوند؟'))))return;
   setNestedDirty(false);setSurface(next);
  }
  const surfaceMenu=<nav className="cj-miniapp-tabs" aria-label={s('Customize','سفارشی‌سازی')}>

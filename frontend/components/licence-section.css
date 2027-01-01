@@ -15,7 +15,7 @@
   padding-bottom: 16px;
   border-bottom: 1px solid var(--line);
 }
-.licence-panel .licence-heading h2 svg { color: #a7baff; }
+.licence-panel .licence-heading h2 svg { color: var(--focus); }
 .licence-panel .licence-row {
   display: grid;
   grid-template-columns: minmax(0,1fr) repeat(2,clamp(168px,21cqi,210px));
@@ -44,8 +44,8 @@
 }
 .licence-panel :is(.licence-footer,.licence-result) > :first-child { grid-column: span 2; }
 .licence-panel p { margin: 0; line-height: 1.75; overflow-wrap: anywhere; font-size: 14px; }
-.licence-panel .licence-warning { color: #fcd694; }
-.licence-panel .licence-notice { color: #86efcf; }
+.licence-panel .licence-warning { color: var(--yellow); }
+.licence-panel .licence-notice { color: var(--green); }
 @container licence (max-width: 660px) {
   .licence-panel .licence-row { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; align-items: stretch; }
   .licence-panel .licence-row > :first-child,

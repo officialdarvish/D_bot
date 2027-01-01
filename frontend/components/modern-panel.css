@@ -312,9 +312,6 @@ html[data-dbot-theme="modern"] .modal-card .form-actions {background:#0a1c34;bor
   .db-modern:is(.section-service-types,.section-plans,.section-openvpn-profiles,.section-discounts) .entity-card .kv :is(b,span) {font-size:13px;text-align:start}
   .db-modern:is(.section-service-types,.section-plans,.section-openvpn-profiles,.section-discounts) .entity-card .card-actions {margin:0;padding:0;border:0;justify-content:flex-end}
 }
-.db-modern.section-payments .entity-card:not(.bridge-payment-card) {background:radial-gradient(ellipse at 9% 2%,#398aff45,transparent 58%),linear-gradient(120deg,#153f69,#0a1c38)}
-.db-modern.section-payments .entity-card:nth-child(3n+2) {background:linear-gradient(115deg,#2c3473,#171d44);border-color:#525cab}
-.db-modern.section-payments .entity-card:nth-child(3n+3) {background:linear-gradient(115deg,#073d5e,#07233e);border-color:#277689}
 .db-modern .pg-panel-sale-page {display:grid;gap:var(--gap);grid-template-columns:minmax(0,1fr)}
 .db-modern .pg-panel-sale-page>.panel h2 {margin-bottom:16px;--art:72px}
 .db-modern .pg-panel-sale-page[data-view="0"] .reseller-sales-center,

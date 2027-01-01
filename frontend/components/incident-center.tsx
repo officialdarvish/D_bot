@@ -1,4 +1,5 @@
 'use client';
+import {confirmAction} from '@/components/admin-dialog';
 import {useEffect, useState} from 'react';
 import {Activity, CheckCircle2, Download, RefreshCw, Save, Search} from 'lucide-react';
 import {fetchJson, submitForm} from '@/lib/api';
@@ -12,7 +13,7 @@ type Row={ref:string;code:number;level:number;title:string;ids:string;created:st
 type Policy={days:number;level:number;hour:number};
 type Result={items:Row[];total:number;open:Record<number,number>;closed:number;local_pending:number;timezone:string;policy:Policy};
 const base='/admin/api/v2/incidents';
-const tones=['#4fba95','#ed6476','#e69543','#d2b342'];
+const tones=['var(--green)','var(--red)','var(--yellow)','var(--focus)'];
 
 export function IncidentCenter(props:Props){
  const {reloadKey,show,setAuthRequired}=props;
@@ -70,7 +71,7 @@ export function IncidentCenter(props:Props){
       <div className="card-actions">
        <a className="btn" href={publicWebPath(base+'/'+row.ref+'/file')} download><Download size={15}/>{s('File','فایل')}</a>
        {row.due&&row.same_route&&<button className="btn" disabled={busy||Date.now()-Date.parse(row.created)<30000} onClick={()=>void act(row.ref+'/retry')}><RefreshCw size={15}/>{s('Retry file','تلاش مجدد ارسال فایل')}</button>}
-       {!row.resolved&&<button className="btn" disabled={busy} onClick={()=>{if(confirm(s('Close the incident? This does not change the order or repeat any operation.','رفع خطا ثبت شود؟ وضعیت سفارش عوض نمی‌شود و عملیات تکرار نخواهد شد.')))void act(row.ref+'/resolve')}}><CheckCircle2 size={15}/>{s('Resolve','ثبت رفع خطا')}</button>}
+       {!row.resolved&&<button className="btn" disabled={busy} onClick={async()=>{if(await confirmAction(s('Close the incident? This does not change the order or repeat any operation.','رفع خطا ثبت شود؟ وضعیت سفارش عوض نمی‌شود و عملیات تکرار نخواهد شد.')))void act(row.ref+'/resolve')}}><CheckCircle2 size={15}/>{s('Resolve','ثبت رفع خطا')}</button>}
       </div>
     </article>)}
     <div className="card-actions">

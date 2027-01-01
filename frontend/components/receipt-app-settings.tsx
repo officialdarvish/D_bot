@@ -2,7 +2,7 @@
 
 import {useEffect, useState, type FormEvent} from 'react';
 import {Copy, KeyRound, X} from 'lucide-react';
-import {AdminDialog} from '@/components/admin-dialog';
+import {confirmAction,AdminDialog} from '@/components/admin-dialog';
 import {ReviewerField, reviewerId, reviewerLink} from './receipt-link';
 import {fetchJson, submitForm} from '@/lib/api';
 import {useUiLanguage} from '@/lib/ui-language';
@@ -201,7 +201,7 @@ export function ReceiptAppSettings({onClose, onAuthRequired}: {onClose:() => voi
   }
 
   async function removeSource(row:BankSource) {
-    if(!window.confirm(fa?'این منبع از فهرست مجاز حذف شود؟':'Remove this source?'))return;
+    if(!await confirmAction(fa?'این منبع از فهرست مجاز حذف شود؟':'Remove this source?'))return;
     setBusy(true);setError('');
     try {
       await submitForm(apiPath+'/remove-source',{device:row.device,source_id:row.source_id});

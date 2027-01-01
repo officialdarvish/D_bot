@@ -9,7 +9,7 @@ export function ResourceIcon({ title }: { title: string }) {
     <svg viewBox="0 0 64 64" fill="none" focusable="false">
       <defs>
         <linearGradient id={`${id}-shell`} x1="12" y1="8" x2="52" y2="58" gradientUnits="userSpaceOnUse"><stop stopColor="currentColor" stopOpacity=".3"/><stop offset="1" stopColor="currentColor" stopOpacity=".04"/></linearGradient>
-        <linearGradient id={`${id}-light`} x1="16" y1="12" x2="48" y2="52" gradientUnits="userSpaceOnUse"><stop stopColor="#eff8ff"/><stop offset="1" stopColor="currentColor"/></linearGradient>
+        <linearGradient id={`${id}-light`} x1="16" y1="12" x2="48" y2="52" gradientUnits="userSpaceOnUse"><stop stopColor="var(--text)"/><stop offset="1" stopColor="currentColor"/></linearGradient>
       </defs>
       <g stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
         {kind === 'cpu' && <>

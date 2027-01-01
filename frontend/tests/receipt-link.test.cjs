@@ -31,6 +31,7 @@ function component(name, api) {
   };
   function load(id) {
     if (id === './licence-section.css') return {};
+    if (id === './status') return component('status', api);
     if (id === './receipt-link') return component('receipt-link', api);
     return deps[id] || require(id);
   }

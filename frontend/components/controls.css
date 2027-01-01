@@ -1,0 +1,127 @@
+/* Admin primitives. Inherit the selected palette, including the two legacy layouts. */
+html[data-appearance] {
+ --overlay:rgba(8,10,15,.45);
+ --field:var(--panel2);
+ --hover:color-mix(in srgb,var(--panel) 87%,var(--primary));
+ --rule:var(--line);
+ --focus:var(--primary);
+ --surface:var(--panel);
+ --selected:var(--chosen,var(--hover));
+ --action:var(--primary);
+ --on-action:var(--ink,white);
+ --table-head:var(--panel2);
+ --table-body:var(--surface);
+}
+html[data-appearance=light]{--overlay:rgba(24,36,56,.29)}
+html[data-appearance=classic]{--focus:var(--cyan);--surface:var(--bg2)}
+html[data-appearance=modern]{--surface:#102544;--field:#0b1d35;--action:#83d6ff;--focus:var(--action);--on-action:var(--bg)}
+html[data-appearance] .modal-backdrop[role=dialog]{
+ background:var(--overlay)!important;backdrop-filter:blur(4px)!important;-webkit-backdrop-filter:blur(4px)!important;
+ border:0;border-radius:0;z-index:1100;overflow:auto;overscroll-behavior:contain;animation:veil-in .16s ease-out;
+}
+html[data-appearance] body>.modal-backdrop[role=dialog]{z-index:1200}
+html[data-appearance] .modal-backdrop .modal-card{
+ background:var(--surface)!important;border:1px solid var(--rule)!important;border-radius:14px!important;
+ max-width:100%;min-width:0;max-height:calc(100dvh - 36px);overflow:auto;color:var(--text);overscroll-behavior:contain
+}
+html[data-appearance] .modal-card.decision{width:min(440px,90vw);display:grid;gap:16px;padding:20px;overflow-wrap:anywhere}
+.decision :is(h2,p,.panel-head,.card-actions){margin:0}
+.decision h2{display:flex;align-items:center;gap:8px}
+.decision p{line-height:1.7;color:var(--muted)}
+.decision [role=alert],.decision h2 svg{color:var(--red)}
+.decision bdi{font-weight:700;color:var(--focus)}
+@keyframes veil-in{from{opacity:0}}
+html[data-appearance][data-dbot-theme] :is(.shell,.modal-backdrop,.dbot-login-page){
+ & :is(input:not([type=checkbox],[type=radio],[type=range],[type=color],[type=file],[type=hidden]),textarea,select):not(.searchbox *, .dbot-field *){
+  background-color:var(--field)!important;color:var(--text)!important;border:1px solid var(--rule)!important;border-radius:8px;min-width:0;max-width:100%;font-family:inherit;
+ }
+ & option{background:var(--surface);color:var(--text)}
+ & :is(input,textarea,select){accent-color:var(--focus)}
+ & :is(input,textarea,select)[aria-invalid=true]{border-color:var(--red)!important}
+ & :is(input,textarea)[readonly]{color:var(--muted)}
+ & :is(button,input,textarea,select,a,[tabindex]):focus-visible{outline:2px solid var(--focus)!important;outline-offset:2px}
+ & :disabled{opacity:.56;cursor:not-allowed}
+ & button[aria-busy=true]{cursor:progress}
+ & :is(.db-section-tabs,.centre-tabs,.cj-flow-buttons,.filterbar){display:flex;gap:8px;flex-wrap:wrap;align-items:center;max-width:100%}
+ & :is(.btn,.db-section-tabs button,.centre-tabs button,.cj-flow-buttons button){
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:36px;max-width:100%;padding:7px 12px;
+  line-height:1.5;font-family:inherit;font-size:13px;font-weight:600;
+  background:var(--field)!important;border:1px solid var(--rule)!important;border-radius:8px!important;
+  color:var(--text);transition:background-color .16s,border-color .16s;box-shadow:none!important;white-space:normal;overflow-wrap:anywhere;
+  & svg{width:16px;height:16px;flex:none}
+  &:is(.outline,.ghost){background:transparent!important}
+  &.ghost{border-color:transparent!important}
+  &.icon{padding:8px}
+  &:is(.primary,[aria-pressed=true],[aria-selected=true],.active){background:var(--action)!important;color:var(--on-action)!important}
+  &.danger{color:var(--red)!important}
+  &.success{color:var(--green)!important}
+  &:enabled:active{border-color:var(--focus)!important}
+  @media(hover:hover){&:enabled:hover{border-color:var(--focus)!important;transform:none!important;filter:brightness(1.08)}}
+  @media(max-width:768px){min-height:44px;min-width:44px}
+ }
+ & .badge:is(.green,.yellow,.red,.purple,.orange){
+  --tone:var(--focus);color:var(--tone)!important;background:color-mix(in srgb,var(--tone) 11%,var(--surface))!important;
+  border:1px solid color-mix(in srgb,var(--tone) 28%,var(--surface))!important;border-radius:100px;padding:4px 9px;font-weight:600;font-size:12px;
+  &.green{--tone:var(--green)} &.red{--tone:var(--red)} &:is(.yellow,.orange){--tone:var(--yellow)}
+ }
+ & .payment-account{
+  min-width:0;border-radius:12px;padding:0 0 14px;border:1px solid var(--rule);background:var(--surface);
+  transition:background-color .16s,border-color .16s;
+  &>.badge{margin-inline:16px}
+  & .card.entity-card{background:transparent!important;border:0!important;box-shadow:none!important;height:auto;transform:none!important}
+  & .kv b{font-variant-numeric:tabular-nums;unicode-bidi:plaintext}
+  &[data-active=false] .kv{color:var(--muted)}
+  &:focus-within,&[aria-selected=true]{background:var(--selected);border-color:var(--focus)}
+  @media(hover:hover){&:hover{background:var(--hover);border-color:var(--focus)}}
+ }
+ & .recent{
+  & :is(table,tbody,tr,td){background:var(--table-body)!important}
+  & :is(td,th){padding:13px 16px!important;border:0!important;border-bottom:1px solid var(--rule)!important;text-align:start;font-size:13px;color:var(--text)!important;font-variant-numeric:tabular-nums;white-space:nowrap}
+  & th{background:var(--table-head)!important;color:var(--muted)!important;font-weight:600}
+  & td:first-child bdi{color:var(--focus);font-weight:600}
+  @media(hover:hover){& tr:hover td{background:var(--hover)!important}}
+ }
+}
+.network{display:block;width:min(34vw,45vh,420px);color:var(--focus);margin:auto}
+.network :is(.pulse,.orbit){transform-origin:center;animation:db-network-spin 40s linear infinite}
+.network .pulse{animation:breathe 3s ease-in-out infinite alternate}
+.network.paused *{animation-play-state:paused!important}
+@keyframes db-network-spin{to{transform:rotate(360deg)}}
+@keyframes breathe{to{opacity:.08;transform:scale(1.18)}}
+html[data-appearance] .dbot-login-page .dbot-side-copy{display:flex;flex-direction:column;align-items:center}
+@media(max-width:1024px){
+ html[data-appearance][data-dbot-theme] .dbot-login-page{display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;min-height:100dvh;height:auto;padding:14px}
+ html[data-appearance] .dbot-login-page :is(.dbot-side-copy,.dbot-login-card,.dbot-topbar,.dbot-footer){position:relative;inset:auto;transform:none;max-width:100%;margin:0 auto}
+ html[data-appearance] .dbot-login-page :is(.dbot-side-copy>:not(svg),.dbot-bot-icon){display:none!important}
+ .network{width:clamp(86px,17vh,148px)}
+}
+@media(prefers-reduced-motion:reduce){
+ html[data-appearance] :is(.network *,.modal-backdrop,.payment-account,.btn){animation:none!important;transition:none!important}
+}
+html[data-appearance] .modal-card .form-actions{background:var(--surface)!important;border-color:var(--rule)}
+html[data-palette] .db-modern .entity-card .kv span{color:var(--muted)}
+html[data-palette] .db-modern .entity-card .kv b{color:var(--text)}
+html[data-appearance] .modal-card :is(.checkbox-grid,.multi-picker){background:var(--field);border-color:var(--rule)}
+html[data-appearance] .modal-card select{color-scheme:inherit}
+@supports (appearance:base-select){
+ html[data-appearance] .modal-card select:not([multiple],[size]),
+ html[data-appearance] .modal-card select:not([multiple],[size])::picker(select){appearance:base-select}
+ html[data-appearance] .modal-card select::picker(select){
+  background:var(--surface);border:1px solid var(--rule);color:var(--text);border-radius:8px;
+  max-height:min(40dvh,320px);overscroll-behavior:contain;
+ }
+ html[data-appearance] .modal-card select option{padding:10px;white-space:normal}
+ html[data-appearance] .modal-card select option:is(:hover,:focus,:checked){background:var(--selected)}
+}
+@media(min-width:1025px){
+ html[data-appearance=classic] .dbot-side-copy{top:50%;transform:translateY(-50%);max-width:42vw}
+}
+@media(min-width:1025px){
+ html[data-appearance=classic] .dbot-login-page{min-height:max(100svh,720px)}
+ html[data-appearance=classic] .dbot-login-card{left:27%;max-width:43vw;animation:none}
+}
+@media(max-width:768px){
+ html[data-appearance] .modal-card :is(.modal-head,.form-actions){
+  margin-inline:-14px;background:var(--surface)!important;border-color:var(--rule);
+ }
+}

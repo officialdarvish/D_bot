@@ -359,14 +359,14 @@ for(const language of ['en','fa'])test(`Custom protects unsaved test templates w
  const rows=[{key:'home',default:'Welcome',current:'Welcome',kind:'message',legacy_key:'welcome_text',section:'Entry',source:'app/database/defaults.py',customized:false},...['test_account','buy'].map(name=>({key:name,default:name,current:name,kind:'button',legacy_key:`button_${name}_text`,section:'Buttons',source:'app/bot/keyboards/common.py',customized:false,enabled:true}))];
  const config={ok:true,active:'legacy',templates:[],presets:[{id:'simple',name:'Simple',text:'Trial {username}'},{id:'legacy',name:'Default',text:'Old {username}'}],fields:['username']};
  global.fetch=async(url)=>String(url).includes('delivery-templates')?response(config):String(url).endsWith('custom-profiles')?response({ok:true,items:[]}):response({ok:true,items:rows,total:rows.length,modified:0});
- let prompts=0,discard=false;window.confirm=()=>{prompts++;return discard};
- await render(React.createElement(CustomSection,{reloadKey:0,show:()=>{},setAuthRequired:()=>{}}),language);
+ const {ConfirmationHost}=require('../components/admin-dialog.tsx');
+ await render(React.createElement(React.Fragment,null,React.createElement(ConfirmationHost),React.createElement(CustomSection,{reloadKey:0,show:()=>{},setAuthRequired:()=>{}})),language);
  const menu=label=>[...document.querySelectorAll('.cj-menu button')].find(b=>b.textContent===label);
  await act(async()=>menu('test_account').click());
  await click(language==='fa'?'افزودن قالب متنی':'Add text template');
  await act(async()=>document.querySelector('.cj-flow-buttons button').click());assert.equal(document.querySelector('[role=dialog]'),null);
- await act(async()=>menu('buy').click());assert.equal(prompts,1);assert.ok(document.querySelector('.delivery-templates'));assert.ok(document.querySelector('.cj-flow h2').textContent.includes(language==='fa'?'اکانت تست':'Test account'));
- discard=true;await act(async()=>menu('buy').click());assert.equal(prompts,2);assert.equal(document.querySelector('.delivery-templates'),null);assert.ok(document.querySelector('.cj-flow h2').textContent.includes(language==='fa'?'خرید':'Purchase'));
+ await act(async()=>menu('buy').click());await click(language==='fa'?'انصراف':'Cancel');assert.ok(document.querySelector('.delivery-templates'));assert.ok(document.querySelector('.cj-flow h2').textContent.includes(language==='fa'?'اکانت تست':'Test account'));
+ await act(async()=>menu('buy').click());await click(language==='fa'?'تأیید':'Confirm');assert.equal(document.querySelector('.delivery-templates'),null);assert.ok(document.querySelector('.cj-flow h2').textContent.includes(language==='fa'?'خرید':'Purchase'));
 });
 
 test('Custom Mini App edits persist, preview literally and reset to the default', async () => {

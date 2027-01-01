@@ -12,6 +12,7 @@ import './modern-panel.css';
 import {submitForm} from '@/lib/api';
 import {Check} from 'lucide-react';
 import './palette.css';
+import './controls.css';
 
 import catalog from '@/lib/panel-themes.json';
 import artwork from './modern-art.webp';

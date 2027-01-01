@@ -22,7 +22,8 @@ import { BotHomeSettings } from '@/components/bot-home-settings';
 import {Appearance, BrandImage, Crystal, ModernPanel, SectionTabs, ThemePage, usePanelTheme, type Artwork} from './panel-theme';
 import {ChevronsLeft, ChevronsRight, LineChart} from 'lucide-react';
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { AdminDialog } from '@/components/admin-dialog';
+import {Status} from './status';
+import {confirmAction,AdminDialog,ConfirmationHost,InfoButton } from '@/components/admin-dialog';
 import {useUiLanguage} from '@/lib/ui-language';
 import { motion } from 'framer-motion';
 import {
@@ -283,14 +284,6 @@ const sectionTitles: Record<SectionKey, { title: string; subtitle: string }> = {
   settings: { title: 'Settings', subtitle: 'Website access, installation tools and reset controls.' }
 };
 
-function statusClass(status?: string) {
-  const s = String(status || '').toLowerCase();
-  if (['failed', 'rejected', 'deleted', 'inactive', 'blocked', 'unpaid'].some((x) => s.includes(x))) return 'red';
-  if (['pending', 'waiting'].some((x) => s.includes(x))) return 'yellow';
-  if (['paid', 'approved', 'completed', 'active', 'success'].some((x) => s.includes(x))) return 'green';
-  return 'purple';
-}
-
 function planPriceDisplay(plan: PlanItem) {
   if (String(plan.pricing_currency || 'IRT').toUpperCase() === 'USD') {
     const raw = Number(plan.price_usd || 0);
@@ -479,7 +472,7 @@ export function AdminDashboard({ initialSection }: { initialSection: SectionKey 
     }
   }
 
-  async function runAction(path: string, message = 'Action completed') {
+  async function runAction(path: string, message = 'Action completed',code?:string) {
     const discountDelete = /^\/admin\/discounts\/\d+\/delete$/.test(path);
     const fa = document.documentElement.lang === 'fa';
     const target = new URL(path, window.location.origin);
@@ -499,7 +492,7 @@ export function AdminDashboard({ initialSection }: { initialSection: SectionKey 
       : target.pathname.endsWith('/delete')
         ? (fa ? subject + ' حذف شود؟' : 'Delete ' + subject + '?')
         : (fa ? 'وضعیت ' + subject + ' تغییر کند؟' : 'Change status of ' + subject + '?');
-    if (!window.confirm(confirmation)) return;
+    await confirmAction(confirmation,{code,execute:async()=>{
     try {
       const result = discountDelete ? await submitForm(path, {}) : await getAction(path);
       show(discountDelete ? result?.message || message : message, true);
@@ -508,7 +501,9 @@ export function AdminDashboard({ initialSection }: { initialSection: SectionKey 
       const msg = err instanceof Error ? err.message : String(err);
       if (msg === 'AUTH_REQUIRED') setAuthRequired(true);
       show(msg === 'AUTH_REQUIRED' ? 'Please login again' : msg, false);
+      if(msg!=="AUTH_REQUIRED")throw err;
     }
+    }});
   }
 
   if (authRequired) {
@@ -526,7 +521,7 @@ export function AdminDashboard({ initialSection }: { initialSection: SectionKey 
   }
 
   return (
-    <Appearance.Provider value={theme.id}><ModernPanel.Provider value={modern}>
+    <Appearance.Provider value={theme.id}><ModernPanel.Provider value={modern}><ConfirmationHost/>
     <SectionArtwork.Provider value={sectionArt[section]}>
     <div className={`shell section-${section} ${modern?'db-modern':''} ${modern&&rail?'db-rail':''}`}>
       <div className="admin-ambient" aria-hidden="true">
@@ -792,7 +787,7 @@ function DashboardSection({ reloadKey, setAuthRequired, show, onPoll }: any) {
             <div><h2 className="row-left">{modern&&<LineChart size={20}/>}Revenue Overview</h2></div>
             <div className="actions">
               {modern&&<button type="button" className="btn" aria-expanded={exportOpen} onClick={()=>setExportOpen(v=>!v)}><Download size={16}/>{language==='fa'?'خروجی':'Export'}</button>}
-              <button className="btn" type="button" disabled={resetting} onClick={async () => { if (!window.confirm(t('Start a new permanent 30-day display period? Previous sales remain in Export.'))) return; setResetting(true); try { await submitForm('/admin/api/v2/dashboard/revenue-reset', {}); setRefreshCycle((v) => v + 1); show?.('A new 30-day period has started. Previous sales remain in Export.', true); } catch (error) { show?.(String(error), false); } finally { setResetting(false); } }}><RefreshCw size={15} /> {resetting ? 'Resetting...' : 'Reset Display'}</button>
+              <button className="btn" type="button" disabled={resetting} onClick={async () => { if (!await confirmAction(t('Start a new permanent 30-day display period? Previous sales remain in Export.'))) return; setResetting(true); try { await submitForm('/admin/api/v2/dashboard/revenue-reset', {}); setRefreshCycle((v) => v + 1); show?.('A new 30-day period has started. Previous sales remain in Export.', true); } catch (error) { show?.(String(error), false); } finally { setResetting(false); } }}><RefreshCw size={15} /> {resetting ? 'Resetting...' : 'Reset Display'}</button>
             </div>
           </div>
           <div className="db-contents" hidden={modern&&!exportOpen}><RevenueExport cycleStart={data.revenue_cycle?.start} language={language} /></div>
@@ -869,8 +864,8 @@ function SystemStatus({ resources, setAuthRequired, onPoll }: { onPoll:(value:st
 
 function RecentOrders({ orders }: { orders: OrderItem[] }) {
   const fa=useUiLanguage().language==='fa';
-  if(!orders.length)return <section className="card"><h2>Recent Orders</h2><p className="muted">{fa?'سفارشی در این بازه ثبت نشده است.':'No orders in this period.'}</p></section>;
-  return <section className="card table-card"><div className="panel-head"><h2 className="row-left"><PanelIcon name="orders"/>Recent Orders</h2></div><div className="table-scroll" tabIndex={0} role="region" aria-label="Scrollable table"><table><thead><tr><th>Order ID</th><th>User</th><th>Plan</th><th>Amount</th><th>Payment</th><th>Status</th><th>Date</th></tr></thead><tbody>{orders.map((o) => <tr key={o.id}><td className="text-violet-300">#ORD-{o.id}</td><td><div className="row-left"><span className="tiny-avatar">{firstLetter(o.user?.full_name || o.user?.username)}</span>{o.user?.full_name || o.user?.username || o.user?.telegram_id || '-'}</div></td><td>{orderPlanTitle(o)}</td><td>{toman(o.amount_irt)}</td><td>{paymentLabel(o.payment_method)}</td><td><span className={`badge ${statusClass(o.status)}`}>{o.status}</span></td><td>{shortDate(o.created_at)}</td></tr>)}</tbody></table></div></section>;
+  if(!orders.length)return <section className="card"><h2>{fa?"آخرین سفارش‌ها":"Recent Orders"}</h2><p className="muted">{fa?'سفارشی در این بازه ثبت نشده است.':'No orders in this period.'}</p></section>;
+  return <section className="card table-card recent"><div className="panel-head"><h2 className="row-left"><PanelIcon name="orders"/>{fa?"آخرین سفارش‌ها":"Recent Orders"}</h2></div><div className="table-scroll" tabIndex={0} role="region" aria-label={fa?"آخرین سفارش‌ها":"Recent Orders"}><table><thead><tr><th>Order ID</th><th>User</th><th>Plan</th><th>Amount</th><th>Payment</th><th>Status</th><th>Date</th></tr></thead><tbody>{orders.map((o) => <tr key={o.id}><td><bdi dir="ltr">#ORD-{o.id}</bdi></td><td><div className="row-left"><span className="tiny-avatar">{firstLetter(o.user?.full_name || o.user?.username)}</span>{o.user?.full_name || o.user?.username || o.user?.telegram_id || '-'}</div></td><td>{orderPlanTitle(o)}</td><td><bdi>{toman(o.amount_irt)}</bdi></td><td>{paymentLabel(o.payment_method)}</td><td><Status text={o.status}/></td><td>{shortDate(o.created_at)}</td></tr>)}</tbody></table></div></section>;
 }
 
 function Metrics({items}:{items:[Artwork,string,number][]}) {
@@ -957,7 +952,7 @@ function ServersSection({ query, reloadKey, setAuthRequired, openModal, runActio
   async function changeServer(s:ServerItem,kind:'duplicate'|'delete'){
     if(changing)return;
     const name=s.display_name||s.name;
-    if(kind==='delete'&&!window.confirm(fa?'«'+name+'» غیرفعال و از فهرست حذف شود؟ سرویس‌ها، رسیدها و سوابق مالی حفظ می‌شوند.':'Deactivate and remove '+name+' from the list? Services, receipts and financial history will be retained.'))return;
+    if(kind==='delete'&&!await confirmAction(fa?'«'+name+'» غیرفعال و از فهرست حذف شود؟ سرویس‌ها، رسیدها و سوابق مالی حفظ می‌شوند.':'Deactivate and remove '+name+' from the list? Services, receipts and financial history will be retained.'))return;
     setChanging(true);
     try{
       await getAction('/admin/servers/'+s.id+'/'+kind);
@@ -991,7 +986,7 @@ function ServersSection({ query, reloadKey, setAuthRequired, openModal, runActio
   useEffect(() => { if (api.data?.items) setItems(api.data.items); }, [api.data]);
   const rows = filterItems(items, query, ['name', 'display_name', 'panel_url', 'username', 'router_name']);
   async function refreshOne(id: number) {
-    if (!window.confirm('Test connection and update server status?')) return;
+    if (!await confirmAction('Test connection and update server status?')) return;
     setRefreshingId(id);
     try {
       const result: any = await getAction(`/admin/servers/${id}/refresh`);
@@ -1212,7 +1207,7 @@ function ConvertSettings({ reloadKey, setAuthRequired, show }: any) {
   return <section className="plan-order-panel" style={{ marginBottom: 20 }}>
     <div className="panel-head"><h2>Convert — Category Pricing</h2>{!modern&&<button type="button" className="btn" onClick={() => setExpanded((open) => !open)}>{expanded ? 'Hide Convert' : 'Configure Convert'}</button>}</div>
     {(modern || expanded) && <div style={{ padding: 16 }}>
-      <p className="muted">Enter the monetary value of 1 GB in each category (Toman). Select the destination and source servers allowed for conversions. The bot converts remaining traffic by value and preserves the original expiry. Price 0 disables that category.</p>
+      <InfoButton title="Conversion settings"><p className="muted">Enter the monetary value of 1 GB in each category (Toman). Select the destination and source servers allowed for conversions. The bot converts remaining traffic by value and preserves the original expiry. Price 0 disables that category.</p></InfoButton>
       {api.loading ? <p className="muted">Loading convert settings...</p> : api.error ? <p>{api.error}</p> : (api.data?.categories || []).map((cat) => <div key={cat.id} className="drag-card convert-rule-card" style={{ marginBottom: 12, display: 'block' }}>
         <div style={{ fontWeight: 650, marginBottom: 10 }}>{cat.name}</div>
         <label style={{ display: 'block', marginBottom: 8 }}>Price per 1 GB (Toman)
@@ -1341,6 +1336,13 @@ function PlansSection({ query, reloadKey, setAuthRequired, openModal, runAction,
   </>;
 }
 
+function PaymentCard({payment,children}:{payment:PaymentItem;children:React.ReactNode}){
+ const fa=useUiLanguage().language==='fa';
+ return <article tabIndex={0} className="payment-account" data-active={payment.is_active} aria-label={payment.owner_name}>
+ {children}<Status tone={payment.is_active?'green':'red'} text={payment.is_active?(fa?'فعال':'Active'):(fa?'غیرفعال':'Inactive')}/>
+ </article>
+}
+
 function PaymentsSection({ query, reloadKey, setAuthRequired, openModal, runAction }: any) {
   const modern=useContext(ModernPanel);
   const fa=useUiLanguage().language==='fa';
@@ -1355,12 +1357,11 @@ function PaymentsSection({ query, reloadKey, setAuthRequired, openModal, runActi
   return <>
     {modern && <SectionTabs label={fa?'حساب‌ها':'Accounts'} selected={view} onSelect={setView}
       items={fa?['همهٔ حساب‌ها','فروش عمومی','نمایندگان','پنل نمایندگی']:['All accounts','Public','Resellers','Reseller panels']}/>}
-    <PaymentMethods addCard={() => openModal(paymentForm(paymentServers))} accountCount={rows.length} query={query} reloadKey={reloadKey} setAuthRequired={setAuthRequired}>{rows.map((p) => <EntityCard key={p.id} title={p.owner_name} icon={<CreditCard />} badge={p.server_type === 'panel_reseller' ? 'Reseller panel' : p.server_type === 'reseller' ? 'Reseller' : 'Public'} badgeClass={p.is_active ? 'green' : 'red'} kvs={[["Card / Account", p.card_number], ['Server Type', p.server_type], ['Server ID', p.server_id || '-'], ['Receipt reviewer', p.reviewer_telegram_id || 'Main admins']]} actions={<><button className="btn" onClick={() => openModal(paymentForm(paymentServers, p))}>Edit</button><button className="btn danger" onClick={() => runAction(`/admin/payments/${p.id}/delete`, 'Payment account deleted')}>Delete</button></>} />)}</PaymentMethods>
+    <PaymentMethods addCard={() => openModal(paymentForm(paymentServers))} accountCount={rows.length} query={query} reloadKey={reloadKey} setAuthRequired={setAuthRequired}>{rows.map((p) => <PaymentCard key={p.id} payment={p}><EntityCard title={p.owner_name} icon={<CreditCard />} badge={p.server_type === 'panel_reseller' ? 'Reseller panel' : p.server_type === 'reseller' ? 'Reseller' : 'Public'} badgeClass="purple" kvs={[["Card / Account", p.card_number], ['Server Type', p.server_type], ['Server ID', p.server_id || '-'], ['Receipt reviewer', p.reviewer_telegram_id || 'Main admins']]} actions={<><button className="btn" onClick={() => openModal(paymentForm(paymentServers, p))}>Edit</button><button className="btn danger" onClick={() => runAction(`/admin/payments/${p.id}/delete`, 'Payment account deleted')}>Delete</button></>} /></PaymentCard>)}</PaymentMethods>
   </>;
 }
 
 function DiscountsSection({ query, reloadKey, setAuthRequired, openModal, runAction }: any) {
-  const modern=useContext(ModernPanel);
   const [history, setHistory] = useState<DiscountItem>();
   const [showArchived, setShowArchived] = useState(false);
   const fa = useUiLanguage().language === 'fa';
@@ -1377,15 +1378,12 @@ function DiscountsSection({ query, reloadKey, setAuthRequired, openModal, runAct
   const form = (discount?: DiscountItem) => discountForm(srvOpts, categoryOpts, planOpts, timezone, fa, discount);
   const labels = {active: 'Active', inactive: 'Inactive', expired: 'Expired', archived: 'Archived'};
   return <>
-    {modern && <Metrics items={[
-      ['discount',fa?'تعداد کدها':'Codes',rows.length],
-      ['orders',fa?'تعداد استفاده':'Redemptions',rows.reduce((n,d)=>n+d.used_count,0)],
-      ['graph',fa?'درصدی':'Percentage',rows.filter(d=>d.discount_type==='percent').length],
-      ['wallet',fa?'مبلغ ثابت':'Fixed amount',rows.filter(d=>d.discount_type!=='percent').length],
-    ]}/>}
     {history && <DiscountHistory discount={history} onClose={() => setHistory(undefined)} onAuthRequired={setAuthRequired}/>}
-    <p className="muted">Leave a scope empty for no restriction. When categories and plans are selected, both must match.</p>
     <div className="filterbar">
+      <InfoButton title={fa?'محدوده کد تخفیف':'Discount scope'}>
+       <p>{fa?'برای اعمال بدون محدودیت، محدوده را خالی بگذارید.':'Leave a scope empty for no restriction.'}</p>
+       <p>{fa?'اگر دسته‌بندی و تعرفه را انتخاب کنید، هر دو باید مطابقت داشته باشند.':'When categories and plans are selected, both must match.'}</p>
+      </InfoButton>
       <button className="btn primary" onClick={() => openModal(form())}><Plus size={16} /> Add Discount</button>
       <button className="btn" aria-pressed={showArchived} onClick={() => setShowArchived(v => !v)}>{showArchived ? 'Current discount codes' : 'Archived discount codes'}</button>
       <span className="badge">{rows.length} codes</span>
@@ -1408,7 +1406,7 @@ function DiscountsSection({ query, reloadKey, setAuthRequired, openModal, runAct
           <button className="btn" onClick={() => setHistory(d)}>Usage History</button>
           {d.status !== 'archived' && <>
             <button className="btn" onClick={() => openModal(form(d))}>Edit</button>
-            <button className="btn danger" onClick={() => runAction('/admin/discounts/' + d.id + '/delete', 'Discount deleted')}>Delete</button>
+            <button className="btn danger" onClick={() => runAction('/admin/discounts/' + d.id + '/delete', 'Discount deleted',d.code)}>Delete</button>
           </>}
         </>} />)}
     </div>
@@ -1471,7 +1469,7 @@ function ResellerServicesLetter({ reseller, reloadKey, setAuthRequired, onClose 
     {loading ? <p className="muted">Loading reseller configs...</p> : error ? <EmptyState message={error} /> : <>
       <ResellerDeletionReview rid={reseller.id} items={data?.deletion_review_tasks||[]} onAuthRequired={()=>setAuthRequired(true)} onChanged={async()=>{setData(await fetchJson<ResellerServicesApi>(path));}}/>
       <div className="reseller-activity-head">
-        <div><h3>Activity & renewal history</h3><p className="muted">Purchases, configurations and renewals at a glance. Open a card for details.</p></div>
+        <div><h3>Activity & renewal history</h3><InfoButton title="Activity & renewal history"><p className="muted">Purchases, configurations and renewals at a glance. Open a card for details.</p></InfoButton></div>
         <span className="badge">{activities.length} operations</span>
       </div>
       <div className="reseller-activity-list">
@@ -1730,7 +1728,7 @@ function ConnectionSection({ reloadKey, setAuthRequired, show }: any) {
             <div><small>Xray runtime</small><strong>{data.v2ray?.xray_available ? 'Available' : 'Not installed in image'}</strong></div>
           </div>
           {data.v2ray?.uri_configured ? <p className="connection-secret-note"><ShieldCheck size={16} /> Saved V2 link is configured and encrypted. {data.v2ray.uri_preview ? `Preview: ${data.v2ray.uri_preview}` : ''}</p> : null}
-          <p className="muted">Common TCP/RAW, WebSocket, gRPC, XHTTP/HTTPUpgrade transports plus TLS and REALITY share-link parameters are handled by the local Xray gateway.</p>
+          <InfoButton title="Connection"><p className="muted">Common TCP/RAW, WebSocket, gRPC, XHTTP/HTTPUpgrade transports plus TLS and REALITY share-link parameters are handled by the local Xray gateway.</p></InfoButton>
         </div>}
 
         {mode === 'mikrotik' && <div className="connection-graphical-form">
@@ -1870,8 +1868,8 @@ function SettingsSection({ reloadKey, setAuthRequired, openModal, show, features
           <p className="muted">{s('Removes plans, users, services, servers, settings, reports, backup configuration and customizations. External panel users are not modified.','پلن‌ها، کاربران، سرویس‌ها، سرورها، تنظیمات، گزارش‌ها، تنظیمات پشتیبان‌گیری و شخصی‌سازی‌ها حذف می‌شوند. کاربران پنل‌های خارجی تغییر نمی‌کنند.')}</p>
         </div>
         <button className="btn danger factory-reset-btn" type="button" onClick={async () => {
-        if (!window.confirm(s('Factory reset permanently erases all local bot data and settings. Continue?','بازنشانی کارخانه همه داده‌ها و تنظیمات محلی ربات را برای همیشه پاک می‌کند. ادامه می‌دهید؟'))) return;
-        const typed = window.prompt(s('Type FACTORY RESET to confirm:','برای تأیید، عبارت FACTORY RESET را وارد کنید:'));
+        if (!await confirmAction(s('Factory reset permanently erases all local bot data and settings. Continue?','بازنشانی کارخانه همه داده‌ها و تنظیمات محلی ربات را برای همیشه پاک می‌کند. ادامه می‌دهید؟'))) return;
+        let typed:string=''; await confirmAction(s('Type FACTORY RESET to confirm:','برای تأیید، عبارت FACTORY RESET را وارد کنید:'),{phrase:'FACTORY RESET',capture:v=>{typed=v}});
         if (typed !== 'FACTORY RESET') { show?.(s('Reset cancelled. The confirmation text did not match.','بازنشانی لغو شد؛ عبارت تأیید مطابقت نداشت.'), false); return; }
         try {
           const result: any = await submitForm('/admin/settings/factory-reset', { confirm: 'FACTORY RESET' });
@@ -1981,7 +1979,7 @@ function BackupSection({ reloadKey, setAuthRequired, show }: any) {
     if (passwordRequired && !restorePassword) { show('Enter the original AES password first', false); return; }
     if (keyRequired && !recoveryKey.trim() && !keyBundle) { show('Enter the original recovery key first', false); return; }
     if (legacySecretRequired && !legacySecret.trim()) { show('Enter the old source FERNET_KEY or old bot token first', false); return; }
-    if (!window.confirm('Restore and fully synchronize this backup? Current database data on this installation will be replaced.')) return;
+    if (!await confirmAction('Restore and fully synchronize this backup? Current database data on this installation will be replaced.')) return;
     setBusy('restore');
     try {
       const fd = new FormData();
@@ -2113,7 +2111,7 @@ function TestAccountSection({ reloadKey, setAuthRequired, show }: any) {
   }
 
   async function resetUsage() {
-    if (!window.confirm(t('Reset completed trial allowances? Pending requests and unresolved attempts will be kept.','سهمیه‌های پایان‌یافته بازنشانی شوند؟ درخواست‌های در حال ساخت یا بررسی حفظ می‌شوند.'))) return;
+    if (!await confirmAction(t('Reset completed trial allowances? Pending requests and unresolved attempts will be kept.','سهمیه‌های پایان‌یافته بازنشانی شوند؟ درخواست‌های در حال ساخت یا بررسی حفظ می‌شوند.'))) return;
     try {
       await getAction('/admin/test-account/reset-usages');
       const fresh = await fetchJson<TestAccountApi>('/admin/api/v2/test-account');
@@ -2126,7 +2124,7 @@ function TestAccountSection({ reloadKey, setAuthRequired, show }: any) {
     const tg = deleteTelegramId.trim();
     if (!tg) { show(t('Enter User Telegram ID first','شناسهٔ تلگرام کاربر را وارد کنید.'), false); return; }
     if (!/^\d+$/.test(tg)) { show(t('User Telegram ID must be numeric','شناسهٔ کاربر باید عددی باشد.'), false); return; }
-    if (!window.confirm(t(`Reset the trial allowance for Telegram ID ${tg}?`,`سهمیهٔ تست شناسهٔ ${tg} بازنشانی شود؟`))) return;
+    if (!await confirmAction(t(`Reset the trial allowance for Telegram ID ${tg}?`,`سهمیهٔ تست شناسهٔ ${tg} بازنشانی شود؟`))) return;
     try {
       await getAction(`/admin/test-account/delete-usage?telegram_id=${encodeURIComponent(tg)}`);
       const fresh = await fetchJson<TestAccountApi>('/admin/api/v2/test-account');
@@ -2225,7 +2223,7 @@ function ServiceTypesSection({ query, reloadKey, setAuthRequired, openModal, run
 function EntityCard({ title, icon, badge, badgeClass = 'purple', badgeColor, kvs, actions, headingLevel = 2 }: { title: string; icon: React.ReactNode; badge?: string; badgeClass?: string; badgeColor?: string; kvs: [string, any][]; actions?: React.ReactNode; headingLevel?: 2 | 3 }) {
   const art = useContext(SectionArtwork);
   const Heading = headingLevel === 3 ? 'h3' : 'h2';
-  return <motion.section className="card entity-card" initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }}><div className="panel-head"><Heading className="row-left"><PanelIcon name={art}><span className="tiny-avatar">{icon}</span></PanelIcon><span data-no-i18n="true" dir="auto">{title}</span></Heading>{badge && <span className={`badge ${badgeClass}`} style={badgeColor ? { color: badgeColor, background: `${badgeColor}18`, borderColor: `${badgeColor}55` } : undefined}>{badge}</span>}</div><div className="kvs">{kvs.map(([k, v]) => <div className="kv" key={k}><span>{k}</span><b>{String(v ?? '-')}</b></div>)}</div>{actions && <div className="card-actions">{actions}</div>}</motion.section>;
+  return <motion.section className="card entity-card" initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }}><div className="panel-head"><Heading className="row-left"><PanelIcon name={art}><span className="tiny-avatar">{icon}</span></PanelIcon><span data-no-i18n="true" dir="auto">{title}</span></Heading>{badge && <Status text={badge} tone={badgeClass} custom={badgeColor}/>}</div><div className="kvs">{kvs.map(([k, v]) => <div className="kv" key={k}><span>{k}</span><b>{String(v ?? '-')}</b></div>)}</div>{actions && <div className="card-actions">{actions}</div>}</motion.section>;
 }
 
 function DataTable({ title, columns, rows }: { title: string; columns: string[]; rows: React.ReactNode[][] }) {

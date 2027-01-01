@@ -1,4 +1,5 @@
 'use client';
+import {confirmAction} from '@/components/admin-dialog';
 import {useEffect,useRef,useState} from 'react';
 import {Check,Copy,Eye,FileText,Plus,QrCode,Save,Trash2} from 'lucide-react';
 import {useSettingsLanguage} from '@/lib/settings-language';
@@ -29,7 +30,7 @@ export function DeliveryTemplates({reloadKey,setAuthRequired,show,scope='service
  function insertText(before:string,after=''){if(!current||preset||busy)return;const input=editor.current,start=input?.selectionStart??current.text.length,end=input?.selectionEnd??start;edit('text',current.text.slice(0,start)+before+current.text.slice(start,end)+after+current.text.slice(end));requestAnimationFrame(()=>{input?.focus();input?.setSelectionRange(start+before.length,end+before.length)})}
  function insertVariable(field:string){insertText('{'+field+'}')}
 
- function remove(){if(!config||preset||!current||!window.confirm(s("Delete this template?","این قالب حذف شود؟")))return;change({...config,active:config.active===selected?'simple':config.active,templates:config.templates.filter(t=>t.id!==selected)});setSelected('simple')}
+ async function remove(){if(!config||preset||!current||!await confirmAction(s("Delete this template?","این قالب حذف شود؟")))return;change({...config,active:config.active===selected?'simple':config.active,templates:config.templates.filter(t=>t.id!==selected)});setSelected('simple')}
  return <section className="panel delivery-templates" dir={language==='fa'?'rtl':'ltr'} data-no-i18n="true" aria-label={trial?s("Test account delivery templates","قالب‌های ارسال اکانت تست"):s("Service Delivery Templates","قالب‌های آماده تحویل سرویس")}>
   <div className="panel-head"><div><h2><FileText size={20}/> {trial?s("Test account delivery templates","قالب‌های ارسال اکانت تست"):s("Service Delivery Templates","قالب‌های آماده تحویل سرویس")}</h2><p className="muted">{trial?s("Create and choose the message sent with test accounts. Purchased-service templates are managed separately.","متن ارسال اکانت تست را بسازید و انتخاب کنید. قالب سرویس‌های خریداری‌شده جداگانه مدیریت می‌شود."):s("Delivery messages for customers and resellers, with a QR code and a restart button.","پیام تحویل سرویس برای کاربران و نماینده‌ها؛ همراه بارکد و دکمه شروع مجدد ربات.")}</p></div><span className="badge purple">{dirty?s("Unsaved changes","تغییرات ذخیره نشده"):s("Delivery template","قالب تحویل")}</span></div>
   {error&&<p className="delivery-template-error" role="alert">{failure(error)}</p>}

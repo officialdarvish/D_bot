@@ -1,7 +1,7 @@
 [data-palette] {
   --bg:#111318;--chrome:#0C0E12;--panel:#1B1E25;--primary:#91B2F7;
   --text:#EEF1F7;--muted:#929CAB;--ink:#111318;
-  --green:#70D3A8;--yellow:#E6A36C;--red:#F08080;
+  --green:#70D3A8;--yellow:#E6BD76;--red:#F08080;
   --panel2:color-mix(in srgb,var(--panel),var(--text) 7%);
   --line:color-mix(in srgb,var(--panel),var(--text) 14%);
   --chosen:color-mix(in srgb,var(--panel),var(--primary) 17%);
@@ -25,7 +25,7 @@ html[data-palette] {
   & :is(.db-sidebar,.db-sidebar-nav) {scrollbar-color:var(--line) transparent}
   & :is(.db-modern,.db-login,.modal-card) :is(h1,h2,h3,h4,label,th,td,.db-brand-copy,.dbot-side-copy strong,.dbot-brand,.profile-copy b) {color:var(--text)}
   & :is(.db-modern,.db-login,.modal-card) :is(small,.muted,.dbot-side-copy,.db-sidebar-github,.db-sidebar-language-row,.installation-count,.dbot-footer) {color:var(--muted)}
-  & :is(.card,.panel,.panel-card,.db-metrics>div,.modal-card,.dbot-login-card,.connection-mode-card,.plan-order-panel,[role=dialog],.dropdown-menu,.toast) {
+  & :is(.card,.panel,.panel-card,.db-metrics>div,.modal-card,.dbot-login-card,.connection-mode-card,.plan-order-panel,.dropdown-menu,.toast) {
     background:var(--panel)!important;color:var(--text);border:1px solid var(--line);border-radius:12px;box-shadow:none!important;backdrop-filter:none
   }
   & :is(.db-modern,.db-login,.modal-card) :is(.btn,.db-refresh,.db-rail-toggle,.menu-btn,.db-sidebar-close,.dbot-field,.db-section-tabs button,.profile,.searchbox,.language-switch,select,textarea,input:not([type=checkbox],[type=radio],[type=range]),option,thead,th,.pagination button) {

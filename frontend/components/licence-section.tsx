@@ -1,5 +1,7 @@
 'use client';
 
+import {Status} from './status';
+import {confirmAction} from '@/components/admin-dialog';
 import {useEffect, useRef, useState, type FormEvent} from 'react';
 import {Copy, LayoutGrid, Layers, Smartphone, Receipt, Users, Bot, ExternalLink, Link2, RefreshCw, RotateCcw, ShieldCheck, SlidersHorizontal} from 'lucide-react';
 import {ReviewerField, reviewerId, reviewerLink} from './receipt-link';
@@ -57,7 +59,7 @@ export function LicenceSection({reloadKey,setAuthRequired,emblem}:{emblem?:React
 
   async function device(reset:boolean) {
     if(inFlight.current||!reviewer||!panelReady||(!reset&&(!active||paired)))return;
-    if(reset&&!window.confirm((config?.reviewer_names?.[reviewer]||'')+' #'+reviewer+' • '+t('Revoke this reviewer’s phone, linked bank sources and unused links?', 'دسترسی گوشی، منابع بانکی متصل به آن و لینک‌های مصرف‌نشدهٔ این مدیر لغو شود؟')))return;
+    if(reset&&!await confirmAction((config?.reviewer_names?.[reviewer]||'')+' #'+reviewer+' • '+t('Revoke this reviewer’s phone, linked bank sources and unused links?', 'دسترسی گوشی، منابع بانکی متصل به آن و لینک‌های مصرف‌نشدهٔ این مدیر لغو شود؟')))return;
     inFlight.current=true;setBusy(true);setError('');clearLink();setNotice('');
     try {
       if(reset){
@@ -193,7 +195,7 @@ export function LicenceSection({reloadKey,setAuthRequired,emblem}:{emblem?:React
     <section className="card licence-panel" aria-busy={busy}>
       <div className="licence-heading">
         <h2>D Licence</h2>
-        <span className={`badge ${active?'green':state&&state!=='unused'?'red':''}`} role="status">{status}</span>
+        <Status live text={status} tone={active?'green':state&&state!=='unused'?'red':'yellow'}/>
       </div>
       {!active ? <><p>{t("Activate your licence to unlock premium features.","برای دسترسی به امکانات ویژه، لایسنس را فعال کنید.")}</p><form className="licence-row" onSubmit={activate}>
         <label className="form-field">{t('Licence key','کد لایسنس')}

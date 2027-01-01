@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useMemo, useState } from 'react';
 import { Eye, MessageSquareText, Pencil, RotateCcw, Save, Search, Settings2, X } from 'lucide-react';
-import { AdminDialog } from '@/components/admin-dialog';
+import {confirmAction,AdminDialog } from '@/components/admin-dialog';
 import { MiniAppSettings, type MiniAppSettingsProps } from '@/components/miniapp-settings';
 import { fetchJson, submitForm } from '@/lib/api';
 import { miniAppCopyCatalog, type CopyKey, type CopyOverrides } from '@/lib/miniapp-copy';
@@ -76,8 +76,8 @@ function MiniAppCopyEditor({ reloadKey, setAuthRequired, show, onDirtyChange, op
     return label ? s(label[1], label[2]) : '';
   };
   const fieldKind = (value: string) => value === 'button' ? s('Button', 'دکمه') : s('Text', 'متن');
-  function close() {
-    if (busy || (dirty && !window.confirm(s('Discard unsaved changes?', 'تغییرات ذخیره‌نشده کنار گذاشته شوند؟')))) return;
+  async function close() {
+    if (busy || (dirty && !await confirmAction(s('Discard unsaved changes?', 'تغییرات ذخیره‌نشده کنار گذاشته شوند؟')))) return;
     setSelected(null);
   }
 
@@ -161,8 +161,8 @@ export function MiniAppCustomization({ initialTab = 'copy', onDirtyChange, openS
   const [tab, setTab] = useState(initialTab);
   const [dirty, setDirty] = useState(false);
   useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
-  function pick(next: typeof tab) {
-    if (tab === next || (dirty && !window.confirm(s('Discard unsaved changes?', 'تغییرات ذخیره‌نشده کنار گذاشته شوند؟')))) return;
+  async function pick(next: typeof tab) {
+    if (tab === next || (dirty && !await confirmAction(s('Discard unsaved changes?', 'تغییرات ذخیره‌نشده کنار گذاشته شوند؟')))) return;
     setDirty(false);
     setTab(next);
   }
