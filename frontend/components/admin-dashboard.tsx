@@ -556,12 +556,12 @@ export function AdminDashboard({ initialSection }: { initialSection: SectionKey 
             const open=expanded===label;
             const name=fa?({Sales:'فروش',Users:'کاربران',System:'سیستم',Settings:'تنظیمات'} as Record<string,string>)[label]:label;
             return <div className={chrome('nav-section')} key={label}>
-              {!direct&&<button type="button" title={name} aria-label={name} aria-expanded={open}
+              {!direct&&<button type="button" title={name} aria-label={name} aria-expanded={open} aria-controls={open?'nav-'+label:undefined}
                 className={chrome('nav-link')+(parent===label?' active':'')} onClick={()=>expand(open?undefined:label)}>
                 <GroupIcon/><span className={chrome('nav-title')}>{name}</span>
                 <GroupArrow className="group-arrow"/>
               </button>}
-              {(direct||open)&&<div className={direct?'':'nav-children'}>{visible.map(item=>{
+              {(direct||open)&&<div id={direct?undefined:'nav-'+label} className={direct?'':'nav-children'}>{visible.map(item=>{
                 const Icon=item.icon;
                 const title=item.key==='settings'?(fa?'تنظیمات عمومی':'General Settings'):item.key==='theme'&&fa?'تم':item.title;
                 return <a key={item.key} className={chrome('nav-link')+(section===item.key?' active':'')}
@@ -2139,8 +2139,8 @@ function TestAccountSection({ reloadKey, setAuthRequired, show }: any) {
       <PanelIcon name="trial"><div className="test-orb"><ShieldCheck size={34} /></div></PanelIcon>
       <div data-no-i18n="true">
         <h2>{t('One account per user','یک حساب برای هر کاربر')}</h2>
-        <p className="muted">{t('One shared allowance in the bot and Mini App. Categories use the volume and validity set here.',
-          'سهمیهٔ ربات و مینی‌اپ مشترک است. حجم و اعتبار برای همهٔ دسته‌ها یکسان است.')}</p>
+        <InfoButton title={t("Trial settings","تنظیمات تست")}><p className="muted">{t('One shared allowance in the bot and Mini App. Categories use the volume and validity set here.',
+          'سهمیهٔ ربات و مینی‌اپ مشترک است. حجم و اعتبار برای همهٔ دسته‌ها یکسان است.')}</p></InfoButton>
         <div className="kvs">
           <div className="kv"><span>{t('Selected categories','دسته‌های انتخابی')}</span><b>{count}</b></div>
           <div className="kv"><span>{t('Usage records','سوابق دریافت')}</span><b>{data.usage_count}</b></div>

@@ -6,7 +6,7 @@ import {useSettingsLanguage} from '@/lib/settings-language';
 import {TutorialSettings} from '@/components/tutorial-settings';
 import {DeliveryTemplates} from '@/components/delivery-templates';
 import {MiniAppCustomization} from '@/components/miniapp-customization';
-import {confirmAction,AdminDialog} from '@/components/admin-dialog';
+import {confirmAction,AdminDialog,InfoButton} from '@/components/admin-dialog';
 import {BotTemplatePreview} from '@/components/bot-template-preview';
 import {customJourney,journeys,type CustomItem} from '@/lib/custom-journeys';
 const SECTION_LABELS: Record<string, string> = {
@@ -97,7 +97,7 @@ export function CustomSection({reloadKey,setAuthRequired,show,emblem}:{emblem?:R
   {surfaceMenu}
   <section className="panel cj-heading">
    {emblem??<span className="cj-bot-icon"><Bot size={25}/></span>}
-   <div><h2>{s('Design your bot','رباتت را طراحی کن')}</h2><p>{s('Choose a menu button, edit its messages, then save your own style.','دکمه منو را انتخاب کن، پیام‌هایش را تغییر بده و قالب خودت را بساز.')}</p></div>
+   <div><h2>{s('Design your bot','رباتت را طراحی کن')}</h2></div><InfoButton title={s('Bot templates','قالب‌های ربات')}><p>{s('Choose a menu button, edit its messages, then save your own style.','دکمه منو را انتخاب کن، پیام‌هایش را تغییر بده و قالب خودت را بساز.')}</p><p className="cj-note">{s('Save each edit first. “Save as template” captures your saved texts, including delivery templates.','اول هر ویرایش را ذخیره کن؛ «ذخیره به‌عنوان قالب» متن‌های ثبت‌شده و قالب‌های تحویل را نگه می‌دارد.')}</p></InfoButton>
   </section>
   {error&&<p role="alert" className="settings-error">{error}</p>}
   <section className="panel cj-templates">
@@ -108,7 +108,6 @@ export function CustomSection({reloadKey,setAuthRequired,show,emblem}:{emblem?:R
     <button className="btn primary" disabled={busy||profiles.length>=8} onClick={()=>setCreating(v=>!v)}><Plus size={16}/>{s('Save as template','ذخیره به‌عنوان قالب')}</button>
     {profileId&&profileId!=='default'&&<button className="icon-btn cj-delete-template" disabled={busy} aria-label={s('Delete saved template','حذف قالب ذخیره‌شده')} onClick={()=>void template('delete')}><Trash2 size={17}/></button>}
    </div>
-   <p className="cj-note">{s('Save each edit first. “Save as template” captures your saved texts, including delivery templates.','اول هر ویرایش را ذخیره کن؛ «ذخیره به‌عنوان قالب» متن‌های ثبت‌شده و قالب‌های تحویل را نگه می‌دارد.')}</p>
    {creating&&<form className="cj-new-template" onSubmit={e=>{e.preventDefault();void template('create')}}>
     <label className="form-field"><span>{s('Template name','نام قالب')}</span><input value={name} maxLength={80} required disabled={busy} onChange={e=>setName(e.target.value)} placeholder={s('For example: My shop','مثلاً: قالب فروشگاه من')}/></label>
     <button className="btn primary" disabled={busy||!name.trim()}><Save size={16}/>{s('Save current style','ذخیره قالب فعلی')}</button>

@@ -1,11 +1,11 @@
 {
   "schema": 1,
   "version": "1.5.1",
-  "build": 6,
+  "build": 7,
   "channel": "main",
   "distribution": "build",
   "notes": {
-    "fa": "بازگشت ظاهر ورود اختصاصی کلاسیک و مدرن و هماهنگی فرم ورود با شش تم دیگر، در موبایل و دسکتاپ.",
-    "en": "Restore Classic and Modern sign-in layouts and match the login form to all six palettes on mobile and desktop."
+    "fa": "هماهنگی رنگ‌های پنل در هشت تم، بهبود کارت‌های پرداخت، تاریخچه تخفیف، راهنما و پیمایش با صفحه‌کلید.",
+    "en": "Align eight panel themes and improve payment cards, discount history, help and keyboard navigation."
   }
 }

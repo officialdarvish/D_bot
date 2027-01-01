@@ -176,15 +176,15 @@ html[data-dbot-theme="modern"] :is(.db-modern,.modal-backdrop) .btn:disabled {op
 .db-modern .entity-card .card-actions .btn {padding:5px 10px;min-height:33px;font-size:12px}
 .db-modern :is(.entity-card,.db-settings-menu .card):is(:hover,:focus-within) {border-color:#3a73a6}
 .db-modern .table-scroll, html[data-dbot-theme="modern"] .modal-card .table-scroll {
-  border-radius:11px;border:1px solid var(--line);overflow:auto;background:#081a31;max-width:100%;scrollbar-color:#24517a transparent;
+  border-radius:11px;border:1px solid var(--line);overflow:auto;background:var(--surface);max-width:100%;scrollbar-color:var(--line) transparent;
 }
 html[data-dbot-theme="modern"] :is(.db-modern,.modal-card) table {border:0;border-spacing:0;border-collapse:collapse;width:100%;font-size:13px}
 html[data-dbot-theme="modern"] :is(.db-modern,.modal-card) :is(td,th) {
-  padding:11px 15px;text-align:start;border:0;border-bottom:1px solid #214160;line-height:1.55;color:#e3efff;
+  padding:11px 15px;text-align:start;border:0;border-bottom:1px solid var(--line);line-height:1.55;color:var(--text);
 }
-html[data-dbot-theme="modern"] :is(.db-modern,.modal-card) th {background:#112e50;color:#c0d8f6;font-weight:600}
+html[data-dbot-theme="modern"] :is(.db-modern,.modal-card) th {background:var(--table-head);color:var(--text);font-weight:600}
 html[data-dbot-theme="modern"] :is(.db-modern,.modal-card) tr:last-child td {border-bottom:0}
-.db-modern tbody tr:hover {background:#0d2b4d}
+.db-modern tbody tr:hover {background:var(--hover)}
 .db-modern .tiny-avatar {background:linear-gradient(140deg,#214d7d,#123054);border:1px solid #38608c;color:#e0eeff;width:31px;height:31px}
 html[data-dbot-theme="modern"] :is(.db-modern,.modal-backdrop) :is(input:not([type=hidden],[type=radio],[type=checkbox],[type=range],[type=file],[type=color]),textarea,select):not(.db-theme-picker select,.searchbox input) {
   border:1px solid #2a4a70;background-color:#05142a;color:#ecf5ff;min-height:41px;border-radius:9px;
@@ -198,8 +198,8 @@ html[data-dbot-theme="modern"] .modal-backdrop {background:#010a18c9;backdrop-fi
 html[data-dbot-theme="modern"] .modal-card {max-height:91dvh;overflow:auto;scrollbar-color:#30537d #07172b;border-color:#345d8b}
 html[data-dbot-theme="modern"] .modal-head {display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--line);padding-bottom:12px;--art:52px}
 html[data-dbot-theme="modern"] .modal-head h2 {flex:1}
-html[data-dbot-theme="modern"] .modal-card .form-actions {background:#0a1c34;border-color:var(--line)}
-.db-modern :is(.empty,.settings-empty) {padding:32px 20px;text-align:center;background:#081d34;color:#b8cfea;border:1px dashed #315c84;border-radius:14px;grid-column:1/-1}
+html[data-dbot-theme="modern"] .modal-card .form-actions {background:var(--surface);border-color:var(--line)}
+.db-modern :is(.empty,.settings-empty) {padding:32px 20px;text-align:center;background:var(--surface);color:var(--muted);border:1px dashed var(--line);border-radius:14px;grid-column:1/-1}
 .db-modern .skeleton {background:linear-gradient(110deg,#0d2542 25%,#18385c 45%,#0d2542 65%);background-size:230% 100%}
 .db-modern :is(.settings-error,.toast.bad,.licence-warning) {color:#ffb5be;background:#311d30;border:1px solid #74374c;border-radius:11px;padding:11px 15px}
 .db-modern :is(.toast.good,.licence-notice) {color:#82efd1;background:#0b333b;border-color:#24665d}
@@ -331,8 +331,8 @@ html[data-dbot-theme="modern"] .modal-card .form-actions {background:#0a1c34;bor
 .db-modern .licence-panel {max-width:1220px;margin:auto;width:100%;padding:clamp(18px,2.2vw,38px)}
 .db-modern .licence-row {padding-block:18px;border-color:var(--line)}
 .db-modern .custom-journeys {--art:75px;max-width:none;gap:var(--gap)}
-.db-modern .custom-journeys .cj-keyboard button {border-color:#2b567e;background:#0b2746;color:#edf6ff;border-radius:10px}
-.db-modern .custom-journeys .cj-keyboard button[aria-pressed=true] {border-color:#36c1ff;background:#1556b4}
+.db-modern .custom-journeys .cj-keyboard button {border-color:var(--line);background:var(--field);color:var(--text);border-radius:10px}
+.db-modern .custom-journeys .cj-keyboard button[aria-pressed=true] {border-color:var(--focus);background:var(--selected)}
 @media(min-width:1220px) {
   .db-modern .custom-journeys:has(>.cj-menu) {display:grid;grid-template-columns:minmax(0,2fr) minmax(290px,1fr);align-items:start}
   .db-modern .custom-journeys:has(>.cj-menu)>* {grid-column:1}

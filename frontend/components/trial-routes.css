@@ -7,23 +7,23 @@
 .tr-heading>svg,.tr-inbounds small svg {color:var(--cyan)}
 .tr-heading .badge,.tr-row button {margin-inline-start:auto}
 .tr-types .btn small {opacity:.85;direction:ltr}
-.tr-dot {width:7px;height:7px;border-radius:50%;background:#a0aec0}
-.tr-dot.on {background:#6df0bc}
-.tr-note {padding:10px 14px;border:1px solid #d5a45a66;background:#c5832710;border-radius:10px;font-size:13px;color:#ffd299}
+.tr-dot {width:7px;height:7px;border-radius:50%;background:var(--muted)}
+.tr-dot.on {background:var(--green)}
+.tr-note {padding:10px 14px;border:1px solid var(--yellow);background:var(--warning-bg);border-radius:10px;font-size:13px;color:var(--yellow)}
 .tr-editor label {cursor:pointer;font-size:14px;min-height:32px;overflow-wrap:anywhere}
-.tr-editor input[type=checkbox] {width:17px;height:17px;min-height:0;margin:0;padding:0;accent-color:#199de7;cursor:pointer}
+.tr-editor input[type=checkbox] {width:17px;height:17px;min-height:0;margin:0;padding:0;accent-color:var(--focus);cursor:pointer}
 .tr-editor label:has(input:disabled) {opacity:.6;cursor:not-allowed}
 .tr-enable {font-weight:600}
-.tr-cat {background:#030b182b;border-radius:12px;border:1px solid var(--line);min-width:0}
-.tr-cat.on {border-color:#29b0d166}
+.tr-cat {background:var(--field);border-radius:12px;border:1px solid var(--line);min-width:0}
+.tr-cat.on {border-color:var(--focus)}
 .tr-row {padding:12px 16px}
 .tr-row label {font-weight:650;font-size:15px}
 .tr-row button[aria-expanded=true] svg:last-child {transform:rotate(180deg)}
 .tr-server {padding:12px 18px;border-top:1px solid var(--line)}
 .tr-server small {color:var(--muted);font-size:12px}
 .tr-inbounds {margin:8px 0 0;padding-inline-start:27px}
-.tr-inbounds label {padding:4px 11px;background:#819ac00e;border:1px solid var(--line);border-radius:8px;font-size:13px}
-.tr-inbounds label.on {background:#167ac631;border-color:#2289c9;color:#b9eeff}
+.tr-inbounds label {padding:4px 11px;background:var(--field);border:1px solid var(--line);border-radius:8px;font-size:13px}
+.tr-inbounds label.on {background:var(--selected);border-color:var(--focus);color:var(--text)}
 .tr-save {justify-content:space-between;margin-bottom:12px}
 .test-account-grid .test-account-hero .kvs {grid-template-columns:repeat(2,minmax(0,1fr))}
 .test-account-grid .test-account-hero h2 {font-size:19px}

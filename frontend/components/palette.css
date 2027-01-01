@@ -1,6 +1,6 @@
 [data-palette] {
   --bg:#111318;--chrome:#0C0E12;--panel:#1B1E25;--primary:#91B2F7;
-  --text:#EEF1F7;--muted:#929CAB;--ink:#111318;
+  --text:#EEF1F7;--muted:#A3ACBA;--ink:#111318;
   --green:#70D3A8;--yellow:#E6BD76;--red:#F08080;
   --panel2:color-mix(in srgb,var(--panel),var(--text) 7%);
   --line:color-mix(in srgb,var(--panel),var(--text) 14%);
@@ -11,7 +11,7 @@
 [data-palette=dark] {--panel2:#252A33;--line:#2C313B;--chosen:#252E40}
 [data-palette=light] {
   --bg:#F2F5F9;--chrome:#FFFFFF;--panel:#FFFFFF;--primary:#3769B9;
-  --text:#192339;--muted:#546379;--ink:white;--green:#137453;--yellow:#945210;--red:#B62939;color-scheme:light;
+  --text:#192339;--muted:#49596D;--ink:white;--green:#0B6247;--yellow:#814607;--red:#A31D30;color-scheme:light;
 }
 [data-palette=amoled] {--bg:#050505;--chrome:#000000;--panel:#151515;--primary:#D5D8E0}
 [data-palette=midnight] {--bg:#0C1423;--chrome:#080F1C;--panel:#17253B;--primary:#7AAEFF}

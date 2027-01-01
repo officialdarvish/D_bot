@@ -8,7 +8,7 @@ export default function RevenueChart({data,ticks}:{data:{date:string;label:strin
                 <CartesianGrid stroke="var(--rule)" vertical={false} />
                 <XAxis dataKey="label" ticks={ticks} interval="preserveStartEnd" padding={{left:8,right:12}} minTickGap={18} tick={(props:any)=><text x={props.x} y={props.y+14} textAnchor={props.payload.value===ticks[ticks.length-1]?'end':props.payload.value===ticks[0]?'start':'middle'} fill="var(--muted)" fontSize={12}>{props.payload.value}</text>} axisLine={false} tickLine={false} />
                 <YAxis tick={{ fill: 'var(--muted)', fontSize: 12 }} axisLine={false} tickLine={false} tickFormatter={(v) => tomanChart(Number(v))} />
-                <Tooltip contentStyle={{ background: 'var(--surface)', border: '1px solid var(--rule)', borderRadius: 12 }} formatter={(value) => `${tomanChart(Number(value))} × 1,000 Toman`} />
+                <Tooltip labelStyle={{color:'var(--text)'}} itemStyle={{color:'var(--text)'}} cursor={{stroke:'var(--muted)'}} contentStyle={{ background: 'var(--surface)', border: '1px solid var(--rule)', borderRadius: 12 }} formatter={(value) => `${tomanChart(Number(value))} × 1,000 Toman`} />
                 <Area type="monotone" dataKey="sales" stroke="var(--focus)" strokeWidth={3} fill="url(#rev)" dot={false} activeDot={{ r: 7 }} />
               </AreaChart>
             </ResponsiveContainer>);

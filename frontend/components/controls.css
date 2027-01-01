@@ -1,7 +1,11 @@
 /* Admin primitives. Inherit the selected palette, including the two legacy layouts. */
 html[data-appearance] {
  --overlay:rgba(8,10,15,.45);
- --field:var(--panel2);
+ --field:color-mix(in srgb,var(--panel2) 88%,transparent);
+ --warning-bg:color-mix(in srgb,var(--yellow) 10%,var(--surface));
+ --alert-bg:color-mix(in srgb,var(--red) 9%,var(--surface));
+ --button-radius:8px;
+ --button-height:38px;
  --hover:color-mix(in srgb,var(--panel) 87%,var(--primary));
  --rule:var(--line);
  --focus:var(--primary);
@@ -38,25 +42,26 @@ html[data-appearance][data-dbot-theme] :is(.shell,.modal-backdrop,.dbot-login-pa
  & option{background:var(--surface);color:var(--text)}
  & :is(input,textarea,select){accent-color:var(--focus)}
  & :is(input,textarea,select)[aria-invalid=true]{border-color:var(--red)!important}
- & :is(input,textarea)[readonly]{color:var(--muted)}
+ & :is(input,textarea)[readonly]{border-style:dashed!important;cursor:default}
  & :is(button,input,textarea,select,a,[tabindex]):focus-visible{outline:2px solid var(--focus)!important;outline-offset:2px}
  & :disabled{opacity:.56;cursor:not-allowed}
  & button[aria-busy=true]{cursor:progress}
  & :is(.db-section-tabs,.centre-tabs,.cj-flow-buttons,.filterbar){display:flex;gap:8px;flex-wrap:wrap;align-items:center;max-width:100%}
- & :is(.btn,.db-section-tabs button,.centre-tabs button,.cj-flow-buttons button){
-  display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:36px;max-width:100%;padding:7px 12px;
+ & :is(.btn,.icon-btn,.db-section-tabs button,.centre-tabs button,.cj-flow-buttons button){
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:var(--button-height);max-width:100%;padding:7px 12px;
   line-height:1.5;font-family:inherit;font-size:13px;font-weight:600;
-  background:var(--field)!important;border:1px solid var(--rule)!important;border-radius:8px!important;
+  background:var(--field)!important;border:1px solid var(--rule)!important;border-radius:var(--button-radius)!important;
   color:var(--text);transition:background-color .16s,border-color .16s;box-shadow:none!important;white-space:normal;overflow-wrap:anywhere;
   & svg{width:16px;height:16px;flex:none}
   &:is(.outline,.ghost){background:transparent!important}
   &.ghost{border-color:transparent!important}
-  &.icon{padding:8px}
+  &:is(.icon,.icon-btn){padding:8px;min-width:var(--button-height)}
+  &.warning{color:var(--yellow)!important;background:var(--warning-bg)!important}
   &:is(.primary,[aria-pressed=true],[aria-selected=true],.active){background:var(--action)!important;color:var(--on-action)!important}
   &.danger{color:var(--red)!important}
   &.success{color:var(--green)!important}
   &:enabled:active{border-color:var(--focus)!important}
-  @media(hover:hover){&:enabled:hover{border-color:var(--focus)!important;transform:none!important;filter:brightness(1.08)}}
+  @media(hover:hover){&:enabled:hover{border-color:var(--focus)!important;transform:none!important;box-shadow:inset 0 0 0 1px var(--focus)}}
   @media(max-width:768px){min-height:44px;min-width:44px}
  }
  & .badge:is(.green,.yellow,.red,.purple,.orange){
@@ -153,7 +158,7 @@ html[data-appearance][data-palette] :is(.db-modern,.modal-card,.db-login) {
  & .skeleton{background:linear-gradient(110deg,var(--panel) 25%,var(--panel2) 45%,var(--panel) 65%);background-size:230% 100%}
  & .progress-row .progress-fill{background:var(--primary)}
  & .toast.good{color:var(--green)!important}
- & :is(.settings-error,.toast.bad,.licence-warning){background:var(--panel2)!important;color:var(--red)!important;border-color:var(--red)!important}
+ & :is(.settings-error,.toast.bad){background:var(--panel2)!important;color:var(--red)!important;border-color:var(--red)!important}
  & .db-sidebar-backdrop.visible{background:var(--overlay)}
  & .dbot-field:focus-within{border-color:var(--primary)!important}
  @media(hover:hover){
@@ -200,4 +205,44 @@ html[data-palette] .db-login .language-switch .active span {color:var(--ink)!imp
 @media(max-width:380px){
  html[data-appearance=classic] .dbot-brand>span:last-child {font-size:13px}
  html[data-appearance=classic] .dbot-login-page .dbot-login-card {width:100%}
+}
+
+/* Shared admin states, including dialogs portalled to the document body. */
+html[data-appearance] :is(.shell,.modal-backdrop) {
+ & :is(.form-field,.bridge-field-label){min-width:0;gap:7px;overflow-wrap:anywhere}
+ & :is(.form-grid,.card-actions,.discount-filters,.bridge-layout,.cj-section-head)>*{min-width:0}
+ & :is(.licence-warning,.warning-note){color:var(--yellow);background:var(--warning-bg)}
+ & :is(.bridge-feedback.is-error,.settings-error,.toast.bad){background:var(--alert-bg);color:var(--red)}
+ & .form-grid input[type="datetime-local"]{color-scheme:inherit}
+ & .discount-rows article{background:var(--surface)}
+ & .discount-rows .badge{justify-self:start}
+ & .payment-account .kv b{overflow-wrap:anywhere}
+ & .payment-account .entity-card .panel-head{flex-wrap:wrap;gap:8px}
+ & .payment-account .entity-card .panel-head h2{min-width:0;overflow-wrap:anywhere}
+ & :is(.cj-heading,.cj-section-head,.bridge-intro){flex-wrap:wrap}
+ & .cj-heading .btn{margin-inline-start:auto}
+ & :is(.ma-check-control,.ma-group-picker){background:var(--field);border-color:var(--line);color:var(--text)}
+ & .ma-check-control.is-checked{background:var(--selected);border-color:var(--focus)}
+ & .ma-check-control .ma-check-box{background:var(--surface);border-color:var(--muted)}
+ & .ma-check-control .ma-check-native:checked+.ma-check-box{background:var(--action);color:var(--on-action);border-color:var(--action)}
+ & .ma-check-control .ma-check-native:focus-visible+.ma-check-box{outline-color:var(--focus)}
+ & .recharts-default-tooltip{color:var(--text);max-width:min(320px,75vw);white-space:normal}
+ & .recharts-tooltip-wrapper{pointer-events:none}
+ & :is(.nav-link,.db-nav-link,.connection-mode-card,.icon-btn,.btn):hover{transform:none}
+ & .group-arrow{transition:transform .16s ease}
+ & .nav-children{animation:db-reveal .16s ease-out}
+ & :is(.db-nav-link,.nav-link)[aria-current=page]{box-shadow:inset 3px 0 var(--focus)}
+ &:dir(rtl) :is(.db-nav-link,.nav-link)[aria-current=page]{box-shadow:inset -3px 0 var(--focus)}
+}
+html[data-appearance] :is(.shell,.modal-backdrop,.dbot-login-page) input:autofill{
+ -webkit-text-fill-color:var(--text);caret-color:var(--text);
+ box-shadow:0 0 0 1000px var(--surface) inset;
+}
+@keyframes db-reveal{from{opacity:0}to{opacity:1}}
+@media(prefers-reduced-motion:reduce){
+ html[data-appearance] :is(.shell,.modal-backdrop,.dbot-login-page) :is(.nav-children,.group-arrow,.skeleton,.dbot-star,.dbot-wave,.dbot-aurora,.dbot-card-shine,.icon-btn){animation:none;transition:none}
+}
+@media(max-width:768px){
+ html[data-appearance]{--button-height:44px}
+ html[data-appearance] .modal-card .discount-rows article{grid-template-columns:minmax(0,1fr)}
 }

@@ -3,6 +3,7 @@
 import {useEffect, useState} from 'react';
 import {createPortal} from 'react-dom';
 import {Search, X} from 'lucide-react';
+import {Status} from './status';
 import {AdminDialog} from '@/components/admin-dialog';
 import {fetchJson} from '@/lib/api';
 import {toman} from '@/lib/format';
@@ -130,10 +131,8 @@ export function DiscountHistory({discount, onClose, onAuthRequired}: {
             <div><time dir="ltr" dateTime={row.used_at}>{row.used_at.slice(0, 19).replace('T', ' ')}</time>
               <small>{fa ? 'مصرف تأییدشده کاربر' : 'User approved uses'} · {row.user_uses}</small>
             </div>
-            <span className={'badge ' + (row.status === 'approved' ? 'green' :
-              ['rejected','cancelled','failed'].includes(row.status) ? 'red' : 'purple')}>
-              {states[row.status][lang]}
-            </span>
+            <Status text={states[row.status][lang]} tone={row.status==='approved'?'green':
+              ['rejected','cancelled','failed'].includes(row.status)?'red':'yellow'}/>
           </article>)}
         </div>
         {pages > 1 && <div className="pagination-card">
