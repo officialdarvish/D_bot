@@ -21,6 +21,7 @@ jobs:
     timeout-minutes: 30
     outputs:
       tag: ${{ steps.version.outputs.tag }}
+      distribution: ${{ steps.version.outputs.distribution }}
     env:
       BOT_TOKEN: '123456:fixture-token'
       DATABASE_URL: 'sqlite+aiosqlite:///:memory:'
@@ -46,6 +47,13 @@ jobs:
         run: |
           tag=$(python -m scripts.package_release --tag-only)
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          python - <<'PYTHON' >> "$GITHUB_OUTPUT"
+          import json
+          mode = json.load(open('update.json')).get('distribution', 'build')
+          if mode not in ('build', 'release'):
+              raise SystemExit('Unsupported distribution')
+          print('distribution=' + mode)
+          PYTHON
       - name: Install pinned runtime and test dependencies
         run: python -m pip install -r requirements-test.txt
       - name: Install locked frontend dependencies
@@ -113,10 +121,11 @@ jobs:
 
   publish:
     needs: validate
-    # Owner requested source-only delivery for this build, including manual retries.
+    # Publishing requires an explicit release manifest.
     if: >-
       github.repository == 'officialdarvish/D_bot' &&
       github.event_name != 'pull_request' && github.ref == 'refs/heads/main' &&
+      needs.validate.outputs.distribution == 'release' &&
       needs.validate.outputs.tag != 'v1.5.1-build.2' &&
       needs.validate.outputs.tag != 'v1.5.0-build.34' &&
       needs.validate.outputs.tag != 'v1.5.0-build.35' &&

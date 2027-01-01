@@ -499,13 +499,15 @@ get_project(){
       local selected release_tag target
       git -C "$APP_DIR" -c core.fileMode=false diff --quiet HEAD -- || fail "Tracked changes found. Review before updating."
       [ -f "$APP_DIR/scripts/dbot_release_gate.py" ] || fail "Interrupted installation has no official release verifier. Existing source retained. Resume using a verified release ZIP in a clean path."
-      selected="$(python3 "$APP_DIR/scripts/dbot_release_gate.py")" || fail "Official published release verification failed. Existing source retained."
+      selected="$(python3 "$APP_DIR/scripts/dbot_release_gate.py")" || fail "Validated update verification failed. Existing source retained."
       read -r release_tag target <<< "$selected"
-      [[ "$release_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-build\.[1-9][0-9]*$ && "$target" =~ ^[0-9a-f]{40}$ ]] || fail "Invalid release verification result."
-      git -C "$APP_DIR" fetch --no-tags https://github.com/officialdarvish/D_bot.git "refs/tags/$release_tag" || fail "Fetch failed. Existing source retained."
-      [ "$(git -C "$APP_DIR" rev-parse --verify 'FETCH_HEAD^{commit}')" = "$target" ] || fail "Published release tag changed; existing source retained."
+      [[ ( "$release_tag" == build || "$release_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-build\.[1-9][0-9]*$ ) && "$target" =~ ^[0-9a-f]{40}$ ]] || fail "Invalid release verification result."
+      local update_ref="refs/tags/$release_tag"
+      if [ "$release_tag" = build ]; then update_ref="$target"; fi
+      git -C "$APP_DIR" fetch --no-tags https://github.com/officialdarvish/D_bot.git "$update_ref" || fail "Fetch failed. Existing source retained."
+      [ "$(git -C "$APP_DIR" rev-parse --verify 'FETCH_HEAD^{commit}')" = "$target" ] || fail "Validated update changed; existing source retained."
       git -C "$APP_DIR" merge-base --is-ancestor HEAD "$target" || fail "Divergent history. Existing source retained."
-      git -C "$APP_DIR" -c core.fileMode=false checkout --detach "$target" || fail "Cannot select the published release."
+      git -C "$APP_DIR" -c core.fileMode=false checkout --detach "$target" || fail "Cannot select the validated update."
       [ -s "$APP_DIR/scripts/setup_web_ssl.sh" ] || fail "Published release source incomplete; refusing branch asset fallback."
     else
       # Git refuses an occupied destination without deleting existing data.

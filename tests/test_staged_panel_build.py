@@ -11,7 +11,7 @@ def test_staged_build_requires_explicit_pin_and_next_build(tmp_path, monkeypatch
     path = tmp_path / 'pending.json'
     monkeypatch.setattr(web_update, 'PENDING_BUILD', path)
     official = Mock(return_value={'commit': 'official'})
-    monkeypatch.setattr(web_update, 'load_release', official)
+    monkeypatch.setattr(web_update, 'load_update', official)
     local = {'version': '1.5.1', 'build': 1}
     assert web_update.panel_candidate(local) == official.return_value
     payload = {'commit': 'a'*40, 'manifest': dict(local, schema=1, channel='main', build=2)}

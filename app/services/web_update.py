@@ -2,7 +2,7 @@
 import asyncio,json,os,re,time,uuid,stat,tempfile
 from http.client import HTTPException
 from pathlib import Path
-from scripts.dbot_release_gate import load_release
+from scripts.dbot_release_gate import load_update
 ROOT=Path(__file__).resolve().parents[2]
 QUEUE=Path(os.environ.get('DBOT_UPDATE_DIR','/var/lib/dbot/update'))
 # Provisioned read-only by the host for a single administrator-approved build.
@@ -11,7 +11,7 @@ PENDING_BUILD = Path('/run/dbot-panel-build.json')
 
 def panel_candidate(local):
     if not PENDING_BUILD.is_file():
-        return load_release()
+        return load_update()
     candidate = json.loads(PENDING_BUILD.read_text(encoding='utf-8'))
     if not isinstance(candidate, dict) or not isinstance(candidate.get('manifest'), dict):
         raise ValueError('Invalid staged build')

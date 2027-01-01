@@ -22,7 +22,7 @@ PREVIOUS='b'*40
 @pytest.fixture(autouse=True)
 def mock_published_release(monkeypatch):
     from scripts import dbot_release_gate
-    monkeypatch.setattr(dbot_release_gate,'load_release',lambda:{'tag':'v1.4.0-build.3','commit':SHA,'manifest':{'version':'1.4.0','build':3}})
+    monkeypatch.setattr(dbot_release_gate,'load_update',lambda:{'tag':'v1.4.0-build.3','commit':SHA,'manifest':{'version':'1.4.0','build':3}})
     monkeypatch.setattr(dbot_release_gate,'verify_archive',lambda release:None)
 
 

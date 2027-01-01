@@ -1,4 +1,4 @@
-"""Read and verify the official, published D BOT release. No branch fallback."""
+"""Select a validated D BOT build or verify a published release."""
 import hashlib
 import json
 import re
@@ -122,6 +122,37 @@ def load_release():
     return {'tag': tag, 'commit': commit, 'manifest': model, 'archive': archive}
 
 
+BUILD_RUNS = API + '/actions/workflows/release.yml/runs?branch=main&event=push&status=success&per_page=1'
+
+
+def rank(model):
+    return tuple(map(int, model['version'].split('.'))) + (model['build'],)
+
+
+def load_update():
+    """Use only the official validation workflow. Never install a moving ref."""
+    rows = _json(BUILD_RUNS).get('workflow_runs')
+    if not isinstance(rows, list) or not rows or not isinstance(rows[0], dict):
+        raise ReleaseError('No validated build found')
+    run = rows[0]
+    sha = run.get('head_sha')
+    if (not isinstance(run.get('head_repository'), dict) or run.get('head_branch') != 'main' or run.get('event') != 'push'
+            or run.get('status') != 'completed' or run.get('conclusion') != 'success'
+            or run.get('path') != '.github/workflows/release.yml'
+            or run['head_repository'].get('full_name') != REPO
+            or not isinstance(sha, str) or not SHA.fullmatch(sha)):
+        raise ReleaseError('Invalid build provenance')
+    model = _json(f'https://raw.githubusercontent.com/{REPO}/{sha}/update.json')
+    mode = model.get('distribution', 'build')
+    if mode == 'release':
+        return load_release()
+    if mode != 'build':
+        raise ReleaseError('Unknown distribution')
+    label = f"v{model.get('version')}-build.{model.get('build')}"
+    release_manifest(model, label)
+    return {'commit': sha, 'manifest': model, 'kind': 'build'}
+
+
 def verify_archive(release):
     # The release workflow packages git archive HEAD; its ZIP comment is the
     # exact source commit. Verify bytes, digest and that binding before checkout.
@@ -158,11 +189,14 @@ def verify_archive(release):
 
 def main():
     try:
-        release = load_release()
-        verify_archive(release)
-        print(release['tag'], release['commit'])
+        release = load_update()
+        if release.get('kind') == 'build':
+            print('build', release['commit'])
+        else:
+            verify_archive(release)
+            print(release['tag'], release['commit'])
     except Exception:
-        print('Official published release verification failed; update stopped.', file=sys.stderr)
+        print('Validated update verification failed; update stopped.', file=sys.stderr)
         return 1
     return 0
 

@@ -1,10 +1,11 @@
 {
   "schema": 1,
   "version": "1.5.1",
-  "build": 2,
+  "build": 3,
   "channel": "main",
+  "distribution": "build",
   "notes": {
-    "fa": "بیلد بدون ریلیز برای نصب از پنل. تم‌های D Bot V1 و D Bot Modern برگشتند. نام تم جدید D Bot Dark است. انتخاب قبلی شما حفظ می‌شود.",
-    "en": "Panel build only. Restore D Bot V1 and D Bot Modern alongside D Bot Dark. Existing appearance settings are preserved."
+    "fa": "دریافت بیلدهای تأییدشده از پنل و دستور dbot update بدون نیاز به تگ یا ریلیز. شامل تم‌های D Bot V1، D Bot Dark و D Bot Modern.",
+    "en": "Install validated builds from the dashboard or dbot update without a GitHub release or tag. Includes D Bot V1, D Bot Dark and D Bot Modern."
   }
 }

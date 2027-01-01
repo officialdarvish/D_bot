@@ -1046,12 +1046,14 @@ LOCK
   umask 022
   [ -d .git ] || { echo 'Missing Git checkout. Update stopped.' >&2; return 1; }
   git -c core.fileMode=false diff --quiet HEAD -- || { echo 'Tracked local edits detected. Update stopped.' >&2; return 1; }
-  echo "Verifying latest published release from GitHub..."
+  echo "Verifying the latest validated build or release..."
   selected="$(python3 scripts/dbot_release_gate.py)" || return 1
   read -r release_tag target <<< "$selected"
-  [[ "$release_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-build\.[1-9][0-9]*$ && "$target" =~ ^[0-9a-f]{40}$ ]] || return 1
-  git fetch --no-tags https://github.com/officialdarvish/D_bot.git "refs/tags/$release_tag" || { echo 'Fetch failed. Existing source retained.' >&2; return 1; }
-  [ "$(git rev-parse --verify 'FETCH_HEAD^{commit}')" = "$target" ] || { echo 'Published release tag changed; update stopped.' >&2; return 1; }
+  [[ ( "$release_tag" == build || "$release_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-build\.[1-9][0-9]*$ ) && "$target" =~ ^[0-9a-f]{40}$ ]] || return 1
+  local update_ref="refs/tags/$release_tag"
+  if [ "$release_tag" = build ]; then update_ref="$target"; fi
+  git fetch --no-tags https://github.com/officialdarvish/D_bot.git "$update_ref" || { echo 'Fetch failed. Existing source retained.' >&2; return 1; }
+  [ "$(git rev-parse --verify 'FETCH_HEAD^{commit}')" = "$target" ] || { echo 'Validated update changed; update stopped.' >&2; return 1; }
   git merge-base --is-ancestor HEAD "$target" || { echo 'Divergent history. Review manually.' >&2; return 1; }
   git -c core.fileMode=false checkout --detach "$target" || return 1
   echo "Selected commit $target"

@@ -13,7 +13,7 @@ from app.services import web_update
 SHA='a'*40
 TAG='v1.5.0-build.50'
 NAME=f'D-Bot-{TAG}.zip'
-MANIFEST={'schema':1,'channel':'main','version':'1.5.0','build':50}
+MANIFEST={'distribution':'release','schema':1,'channel':'main','version':'1.5.0','build':50}
 
 
 @pytest.fixture
@@ -35,6 +35,9 @@ def release_fixture(monkeypatch):
     seen=[]
     def get_json(url):
         seen.append(url)
+        if url == gate.BUILD_RUNS:
+            return {'workflow_runs':[dict(head_sha=SHA,head_branch='main',event='push',status='completed',
+                conclusion='success',path='.github/workflows/release.yml',head_repository={'full_name':gate.REPO})]}
         return {gate.API+'/releases/latest':release,gate.API+'/commits/'+TAG:{'sha':SHA},
                 gate.API+'/actions/workflows/release.yml/runs?head_sha='+SHA+'&status=success&per_page=20':{'workflow_runs':[{'head_sha':SHA,'head_branch':'main','status':'completed','conclusion':'success','event':'push'}]},
                 f'https://raw.githubusercontent.com/{gate.REPO}/{SHA}/update.json':MANIFEST}[url]

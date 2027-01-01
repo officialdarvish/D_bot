@@ -3,9 +3,9 @@
 import fcntl,json,os,re,subprocess,sys,time,threading,stat,tempfile,hashlib
 from pathlib import Path
 try:
-    from dbot_release_gate import load_release, verify_archive, ReleaseError
+    from dbot_release_gate import load_update, verify_archive, ReleaseError, rank
 except ImportError:  # Source checkout / test runner
-    from scripts.dbot_release_gate import load_release, verify_archive, ReleaseError
+    from scripts.dbot_release_gate import load_update, verify_archive, ReleaseError, rank
 APP=None
 QUEUE=None
 JOB_LOG=None
@@ -172,7 +172,7 @@ def verify_staged_build(pin, job):
     run(['git','merge-base','--is-ancestor',head,job['commit']])
 
 
-def process_update():
+def process_update(manual_job=None):
     """Back up, build once and recover using retained images, never rebuilding."""
     global JOB_LOG
     request=QUEUE/'request.json'
@@ -181,27 +181,38 @@ def process_update():
         nonlocal phase
         phase=value;state(job,value,started_at=started,**extra)
     try:
-        incoming=read_json(request)
+        incoming=manual_job if manual_job is not None else read_json(request)
         if not isinstance(incoming,dict) or set(incoming)!={'id','commit','build','version'} or not re.fullmatch('[0-9a-f]{40}',str(incoming.get('commit',''))):raise ValueError('Invalid request')
         if not re.fullmatch('[0-9a-f-]{36}',str(incoming.get('id',''))) or type(incoming.get('build')) is not int or incoming['build']<1 or not re.fullmatch(r'\d+\.\d+\.\d+',str(incoming.get('version',''))):raise ValueError('Invalid update identity')
         job=incoming;sha=job['commit'];candidate=QUEUE/('update-'+job['id']+'.log')
         fd=os.open(candidate,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600);os.close(fd);JOB_LOG=candidate
         progress('checking')
+        release = {}
         pin = PRIVATE / 'panel-build.json'
-        if pin.exists():
+        if pin.exists() and manual_job is None:
             # Never accept a source or ref from the panel. The root-only pin
             # binds the local Git object and the exact installation it upgrades.
             verify_staged_build(pin, job)
         else:
-            release=load_release()
+            release=load_update()
             if release['commit']!=sha or release['manifest']['version']!=job['version'] or release['manifest']['build']!=job['build']:
                 raise ValueError('Official release changed; check again')
-            verify_archive(release)
-            run(['git','fetch','--no-tags','https://github.com/officialdarvish/D_bot.git','refs/tags/'+release['tag']])
+            if release.get('kind') == 'build':
+                if rank(release['manifest']) <= rank(json.loads((APP/'update.json').read_text())):
+                    raise ValueError('Build must be newer than the installed version')
+                ref = sha
+            else:
+                verify_archive(release)
+                ref = 'refs/tags/'+release['tag']
+            run(['git','fetch','--no-tags','https://github.com/officialdarvish/D_bot.git',ref])
             latest=run(['git','rev-parse','FETCH_HEAD^{commit}'],capture_output=True,text=True).stdout.strip()
             if latest!=sha:raise ValueError('Official release changed; check again')
         remote=json.loads(run(['git','show',sha+':update.json'],capture_output=True,text=True).stdout)
         if remote.get('schema')!=1 or remote.get('channel')!='main' or remote.get('build')!=job['build'] or remote.get('version')!=job['version']:raise ValueError('Manifest mismatch')
+        if release.get('kind') == 'build':
+            if remote != release['manifest']:
+                raise ValueError('Manifest mismatch')
+            run(['git','merge-base','--is-ancestor','HEAD',sha])
         previous=run(['git','rev-parse','HEAD'],capture_output=True,text=True).stdout.strip()
         if run(['git','-c','core.fileMode=false','status','--porcelain','--untracked-files=no'],capture_output=True,text=True).stdout.strip():raise ValueError('Tracked local edits exist; update manually')
         progress('preparing_recovery')
@@ -255,7 +266,7 @@ def process_update():
             detail='API or bot volume check failed / دسترسی ربات یا API به فضای ذخیره‌سازی تأیید نشد. گزارش به‌روزرسانی را بررسی کنید.'
         if str(exc) in known:reason=str(exc);detail=known[str(exc)]
         elif isinstance(exc,ReleaseError):
-            reason='official_release_unverified';detail='Official release could not be verified / اعتبار نسخه منتشرشده یا فایل انتشار تأیید نشد'
+            reason='official_release_unverified';detail='Update validation failed / اعتبار بیلد یا ریلیز تأیید نشد'
         code=getattr(exc,'returncode',None)
         if code is not None:detail+=' (exit '+str(code)+')'
         recovery_state='not_needed' if not switched else 'restored' if recovered else 'failed'
@@ -266,7 +277,8 @@ def process_update():
               recovery=recovery_state,log_file=JOB_LOG.name if JOB_LOG else None,
               error=detail+'; phase='+phase+'; '+recovery_text)
     finally:
-        JOB_LOG=None;request.unlink(missing_ok=True)
+        JOB_LOG=None
+        if manual_job is None:request.unlink(missing_ok=True)
     return refresh
 
 
@@ -311,6 +323,27 @@ def process_domain():
     finally:
         request.unlink(missing_ok=True)
 
+def install_build(app, expected):
+    """One-time migration for installations whose old worker only accepts tags."""
+    import uuid
+    if os.geteuid() != 0 or not re.fullmatch('[a-f0-9]{40}',expected):
+        raise SystemExit('Root and an exact build commit are required')
+    configure(app)
+    with os.fdopen(os.open(PRIVATE/'operation.lock',os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW,0o600),'r+') as operation:
+        fcntl.flock(operation,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        if any((QUEUE/name).exists() for name in ('request.json','domain-request.json')):
+            raise SystemExit('Another update is pending')
+        selected = load_update()
+        if selected.get('kind') != 'build' or selected['commit'] != expected:
+            raise SystemExit('Requested commit is not the latest validated build')
+        model=selected['manifest']
+        job=dict(id=str(uuid.uuid4()), commit=expected, version=model['version'], build=model['build'])
+        if not process_update(job):
+            raise SystemExit('Build failed. Check .web-update/status.json')
+    run(['systemctl','restart','dbot-web-update.service'],timeout=60)
+    print('Installed D BOT',model['version'],'Build',model['build'])
+
+
 def main():
     configure(sys.argv[1])
     lock=os.fdopen(os.open(QUEUE/'worker.lock',os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW,0o600),'r+')
@@ -334,4 +367,8 @@ def main():
         time.sleep(3)
 
 
-if __name__=='__main__':main()
+if __name__=='__main__':
+    if len(sys.argv)==4 and sys.argv[1]=='--install-build':
+        install_build(sys.argv[2], sys.argv[3])
+    else:
+        main()
