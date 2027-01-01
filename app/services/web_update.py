@@ -5,6 +5,24 @@ from pathlib import Path
 from scripts.dbot_release_gate import load_release
 ROOT=Path(__file__).resolve().parents[2]
 QUEUE=Path(os.environ.get('DBOT_UPDATE_DIR','/var/lib/dbot/update'))
+# Provisioned read-only by the host for a single administrator-approved build.
+PENDING_BUILD = Path('/run/dbot-panel-build.json')
+
+
+def panel_candidate(local):
+    if not PENDING_BUILD.is_file():
+        return load_release()
+    candidate = json.loads(PENDING_BUILD.read_text(encoding='utf-8'))
+    if not isinstance(candidate, dict) or not isinstance(candidate.get('manifest'), dict):
+        raise ValueError('Invalid staged build')
+    if not re.fullmatch('[a-f0-9]{40}', str(candidate.get('commit', ''))):
+        raise ValueError('Invalid staged commit')
+    remote = manifest(candidate['manifest'])
+    if (remote['version'], remote['build']) != (local['version'], local['build'] + 1):
+        raise ValueError('Staged build is not the next build')
+    return candidate
+
+
 _cache=None
 _lock=asyncio.Lock()
 def manifest(value):
@@ -36,7 +54,7 @@ async def check(force=False):
         if _cache and not force and time.monotonic()-_cache[0]<300:return {**_cache[1],'host_ready':host_ready(),'host':host_connection()}
         local=local_manifest();data={'ok':True,'installed':local,'available':False,'host_ready':host_ready(),'host':host_connection()}
         try:
-            release=await asyncio.to_thread(load_release)
+            release=await asyncio.to_thread(panel_candidate,local)
             sha=release['commit']
             remote=manifest(release['manifest'])
             def rank(m):return tuple(map(int,m['version'].split('.')))+(m['build'],)

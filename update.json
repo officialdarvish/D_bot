@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "version": "1.5.1",
-  "build": 1,
+  "build": 2,
   "channel": "main",
   "notes": {
-    "fa": "بازطراحی پنل مدیریت با منوی آکاردئونی، شش تم سراسری و مرکز لایسنس شامل نمای کلی، امکانات و DApp.",
-    "en": "Redesigned administration panel with accordion navigation, six server-saved themes and a Licence Center with Overview, Features and DApp."
+    "fa": "بیلد بدون ریلیز برای نصب از پنل. تم‌های D Bot V1 و D Bot Modern برگشتند. نام تم جدید D Bot Dark است. انتخاب قبلی شما حفظ می‌شود.",
+    "en": "Panel build only. Restore D Bot V1 and D Bot Modern alongside D Bot Dark. Existing appearance settings are preserved."
   }
 }

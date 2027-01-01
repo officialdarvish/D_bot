@@ -158,6 +158,20 @@ def snapshot_images(job):
     return path
 
 
+def verify_staged_build(pin, job):
+    info = pin.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+        raise ValueError('Unsafe staged build metadata')
+    data = read_json(pin)
+    head = run(['git','rev-parse','HEAD'],capture_output=True,text=True).stdout.strip()
+    if data.get('base') != head or data.get('commit') != job['commit']:
+        raise ValueError('Staged build or base changed')
+    local = json.loads((APP / 'update.json').read_text())
+    if (job['version'], job['build']) != (local['version'], local['build'] + 1):
+        raise ValueError('Invalid staged upgrade')
+    run(['git','merge-base','--is-ancestor',head,job['commit']])
+
+
 def process_update():
     """Back up, build once and recover using retained images, never rebuilding."""
     global JOB_LOG
@@ -173,13 +187,19 @@ def process_update():
         job=incoming;sha=job['commit'];candidate=QUEUE/('update-'+job['id']+'.log')
         fd=os.open(candidate,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600);os.close(fd);JOB_LOG=candidate
         progress('checking')
-        release=load_release()
-        if release['commit']!=sha or release['manifest']['version']!=job['version'] or release['manifest']['build']!=job['build']:
-            raise ValueError('Official release changed; check again')
-        verify_archive(release)
-        run(['git','fetch','--no-tags','https://github.com/officialdarvish/D_bot.git','refs/tags/'+release['tag']])
-        latest=run(['git','rev-parse','FETCH_HEAD^{commit}'],capture_output=True,text=True).stdout.strip()
-        if latest!=sha:raise ValueError('Official release changed; check again')
+        pin = PRIVATE / 'panel-build.json'
+        if pin.exists():
+            # Never accept a source or ref from the panel. The root-only pin
+            # binds the local Git object and the exact installation it upgrades.
+            verify_staged_build(pin, job)
+        else:
+            release=load_release()
+            if release['commit']!=sha or release['manifest']['version']!=job['version'] or release['manifest']['build']!=job['build']:
+                raise ValueError('Official release changed; check again')
+            verify_archive(release)
+            run(['git','fetch','--no-tags','https://github.com/officialdarvish/D_bot.git','refs/tags/'+release['tag']])
+            latest=run(['git','rev-parse','FETCH_HEAD^{commit}'],capture_output=True,text=True).stdout.strip()
+            if latest!=sha:raise ValueError('Official release changed; check again')
         remote=json.loads(run(['git','show',sha+':update.json'],capture_output=True,text=True).stdout)
         if remote.get('schema')!=1 or remote.get('channel')!='main' or remote.get('build')!=job['build'] or remote.get('version')!=job['version']:raise ValueError('Manifest mismatch')
         previous=run(['git','rev-parse','HEAD'],capture_output=True,text=True).stdout.strip()
@@ -201,6 +221,7 @@ def process_update():
         progress('refreshing_agent',backup=backup.name)
         installer=APP/'scripts/install-web-updater.sh'
         if installer.is_file():run(['bash',str(installer),'--defer-restart'],timeout=60);refresh=True
+        pin.unlink(missing_ok=True)
         state(job,'completed',started_at=started,finished_at=time.time(),backup=backup.name)
     except Exception as exc:
         import traceback;traceback.print_exc()
