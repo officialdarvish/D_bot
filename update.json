@@ -1,11 +1,11 @@
 {
   "schema": 1,
   "version": "1.5.1",
-  "build": 4,
+  "build": 5,
   "channel": "main",
   "distribution": "build",
   "notes": {
-    "fa": "انتخاب کلاسیک و مدرن از بخش تم‌های قبلی، بهبود صفحه ورود، سفارش‌های اخیر، کارت‌های پرداخت و فرم‌های تخفیف.",
-    "en": "Choose Classic and Modern under Previous themes. Refined login, recent orders, payment cards and discount dialogs."
+    "fa": "هماهنگی تم ذخیره‌شده در پنل، ورود و تب‌های باز، اصلاح رنگ‌های ثابت و نمایش همیشگی دکمه ذخیره تم.",
+    "en": "Sync saved appearance across panel and login tabs, fix legacy colors and keep theme actions visible."
   }
 }

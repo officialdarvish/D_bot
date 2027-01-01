@@ -30,6 +30,9 @@ def test_theme_access_save_and_initial_render(client, monkeypatch):
         for value in sorted(web.PANEL_THEMES):
             result = browser.post(endpoint, headers=headers, data={'theme': value})
             assert result.json() == {'ok': True, 'theme': value}
+            public = browser.get('/login/appearance')
+            assert public.json() == {'ok': True, 'theme': value}
+            assert public.headers['cache-control'] == 'no-store'
             response = browser.get('/login')
             assert f'data-appearance="{value}"' in response.text
             layout = web.PANEL_THEMES[value]['layout']

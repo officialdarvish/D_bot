@@ -2195,10 +2195,20 @@ PANEL_THEMES = json.loads(
 )
 
 
-async def themed_page(candidate: Path):
+async def current_panel_theme() -> str:
     theme = await db_setting('panel_appearance', 'dark')
-    if theme not in PANEL_THEMES:
-        theme = 'dark'
+    return theme if theme in PANEL_THEMES else 'dark'
+
+
+@router.get('/login/appearance', include_in_schema=False)
+async def public_panel_appearance():
+    # Only the same public identifier already embedded in the sign-in HTML.
+    return JSONResponse({'ok': True, 'theme': await current_panel_theme()},
+                        headers={'Cache-Control': 'no-store'})
+
+
+async def themed_page(candidate: Path):
+    theme = await current_panel_theme()
     html = candidate.read_text(encoding='utf-8')
     layout = PANEL_THEMES[theme]['layout']
     shell = 'classic' if layout == 'classic' else 'modern'

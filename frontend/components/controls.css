@@ -125,3 +125,45 @@ html[data-appearance] .modal-card select{color-scheme:inherit}
   margin-inline:-14px;background:var(--surface)!important;border-color:var(--rule);
  }
 }
+
+/* Preview tiles keep their own palettes. The surrounding UI follows the root. */
+.appearance .theme-save-bar {
+ position:sticky;bottom:8px;z-index:4;display:flex;flex-wrap:wrap;align-items:center;
+ justify-content:space-between;gap:10px;padding:12px 16px;
+ background:var(--surface);color:var(--text);border:1px solid var(--line);border-radius:12px;
+}
+.theme-save-bar p{margin:0;font-size:14px}
+@media(max-width:600px){
+ .theme-save-bar .palette-actions{width:100%;grid-template-columns:repeat(2,minmax(0,1fr))}
+ .theme-save-bar .btn{padding-inline:5px!important}
+}
+html[data-appearance][data-palette] :is(.db-modern,.modal-card,.db-login) {
+ & :is(.empty,.settings-empty,.db-section-tabs,.table-scroll,table,tbody,tr,td,.drag-card,.restore-drop,
+ .reseller-method,.cj-menu,.cj-message,.cj-flow,.settings-card,.settings-form,.connection-route,
+ .plan-order-panel,.db-service-preview,.version-current,.toast,.filterbar,.profile-menu,.dropdown-menu) {
+  background:var(--panel)!important;color:var(--text)!important;border-color:var(--line)!important;
+  scrollbar-color:var(--line) var(--panel)
+ }
+ & :is(.kbd,kbd,.badge:not(.green,.yellow,.purple,.red,.orange),.tiny-avatar,.db-service-preview>div span,
+ .cj-keyboard button,.cj-menu button,.settings-variables code,.checkbox-grid,.multi-picker,.icon-btn,.db-poll) {
+  background:var(--panel2)!important;color:var(--text)!important;border-color:var(--line)!important;box-shadow:none
+ }
+ & :is(.stat-value,.version-current strong,.form-field,.db-metrics dd,.kv b,.db-brand-copy b,.db-settings-menu strong,.profile-copy b,.dbot-field input) {
+  color:var(--text)!important
+ }
+ & :is(.muted,.settings-help,.empty,.settings-empty,.kv span,.system-resource-detail,.profile-copy small,.db-sidebar-footer,.db-sidebar-footer strong) {color:var(--muted)!important}
+ & :is(.stat-card,.entity-card,.card-actions,.panel-head,.modal-head,.nav-children,.progress-row){border-color:var(--line)!important}
+ & :is(.db-top-left h1 svg,.db-settings-menu button svg,.connection-route-line,.settings-card-head>svg,.licence-heading svg){color:var(--primary)}
+ & :is(.cj-keyboard button[aria-pressed=true],.cj-menu button.active,.connection-mode-card.active){
+  background:var(--chosen)!important;color:var(--primary)!important;border-color:var(--primary)!important
+ }
+ & .skeleton{background:linear-gradient(110deg,var(--panel) 25%,var(--panel2) 45%,var(--panel) 65%);background-size:230% 100%}
+ & .progress-row .progress-fill{background:var(--primary)}
+ & .toast.good{color:var(--green)!important}
+ & :is(.settings-error,.toast.bad,.licence-warning){background:var(--panel2)!important;color:var(--red)!important;border-color:var(--red)!important}
+ & .db-sidebar-backdrop.visible{background:var(--overlay)}
+ & .dbot-field:focus-within{border-color:var(--primary)!important}
+ @media(hover:hover){
+  & tbody tr:hover td,& .cj-menu button:hover,& .db-settings-menu button:hover{background:var(--hover)!important}
+ }
+}

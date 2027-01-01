@@ -9,7 +9,7 @@ import {Wallet,ShoppingCart,Users,Server,Package,Gift,Layers,CreditCard,Percent,
 import brand from '@/public/d-bot-logo.png';
 import './modern-panel.css';
 
-import {submitForm} from '@/lib/api';
+import {fetchJson,submitForm} from '@/lib/api';
 import {Check} from 'lucide-react';
 import './palette.css';
 import './controls.css';
@@ -21,12 +21,27 @@ export const ModernPanel = createContext(false);
 export const Appearance = createContext('dark');
 const themes: Record<string,{name:string;layout:string}> = catalog;
 
+// Keep a local draft separate from the server preference. A late refresh
+// must never undo a successful save or replace a preview in another tab.
+let revision=0;
+let draft:string|undefined;
+function commitAppearance(id:string){
+  if(!Object.hasOwn(themes,id))return;
+  revision++;
+  document.documentElement.dataset.savedAppearance=id;
+  if(!draft)applyAppearance(id);
+  window.dispatchEvent(new Event('dbot-saved-appearance'));
+}
 function applyAppearance(id:string) {
+  if(!Object.hasOwn(themes,id))id='dark';
   const root=document.documentElement;
   root.dataset.appearance=id;
   root.dataset.dbotTheme=themes[id].layout==='classic'?'classic':'modern';
   if(themes[id].layout==='palette')root.dataset.palette=id;
   else delete root.dataset.palette;
+  const background=getComputedStyle(root).getPropertyValue('--bg').trim();
+  if(background)document.querySelector('meta[name="theme-color"]')?.setAttribute('content',background);
+  document.querySelector('meta[name="color-scheme"]')?.setAttribute('content',id==='light'?'light':'dark');
   window.dispatchEvent(new Event('dbot-appearance'));
 }
 
@@ -37,8 +52,34 @@ export function usePanelTheme() {
     const root=document.documentElement;
     const sync=()=>setId(root.dataset.appearance||'dark');
     window.addEventListener('dbot-appearance',sync);
-    applyAppearance(root.dataset.appearance||root.dataset.palette||'dark');
-    return ()=>window.removeEventListener('dbot-appearance',sync);
+    const initial=root.dataset.appearance||root.dataset.palette||'dark';
+    root.dataset.savedAppearance ||= initial;
+    applyAppearance(initial);
+    let request:AbortController|undefined;
+    async function refresh(){
+      if(document.hidden)return;
+      request?.abort();
+      const controller=request=new AbortController();
+      const before=revision;
+      try{
+        const result=await fetchJson<{theme:string}>('/login/appearance',controller.signal);
+        if(!controller.signal.aborted&&before===revision&&result.theme!==root.dataset.savedAppearance)
+          commitAppearance(result.theme);
+      }catch{/* Keep the last known theme if the server is unreachable. */}
+    }
+    const restored=(event:PageTransitionEvent)=>{if(event.persisted)void refresh()};
+    const channel=typeof BroadcastChannel==='function'?new BroadcastChannel('dbot-theme'):null;
+    if(channel)channel.onmessage=refresh;
+    document.addEventListener('visibilitychange',refresh);
+    window.addEventListener('pageshow',restored);
+    window.addEventListener('focus',refresh);
+    return ()=>{
+      request?.abort();channel?.close();
+      window.removeEventListener('dbot-appearance',sync);
+      document.removeEventListener('visibilitychange',refresh);
+      window.removeEventListener('pageshow',restored);
+      window.removeEventListener('focus',refresh);
+    };
   },[]);
   return {id,modern:themes[id].layout!=='classic'};
 }
@@ -53,12 +94,22 @@ export function ThemePage({onAuth}:{onAuth:(value:boolean)=>void}) {
   const committed=useRef('dark');
   useLayoutEffect(()=>{
     const root=document.documentElement;
-    const initial=root.dataset.appearance||root.dataset.palette||'dark';
-    committed.current=initial;
-    setSaved(initial);choose(initial);
-    return ()=>{applyAppearance(committed.current)};
+    const update=()=>{
+      const id=root.dataset.savedAppearance||root.dataset.appearance||'dark';
+      committed.current=id;
+      setSaved(id);
+      if(!draft)choose(id);
+    };
+    update();
+    window.addEventListener('dbot-saved-appearance',update);
+    return ()=>{
+      window.removeEventListener('dbot-saved-appearance',update);
+      draft=undefined;
+      applyAppearance(committed.current);
+    };
   },[]);
   function preview(id:string){
+    draft=id===committed.current?undefined:id;
     applyAppearance(id);
     choose(id);notify('');
   }
@@ -66,9 +117,13 @@ export function ThemePage({onAuth}:{onAuth:(value:boolean)=>void}) {
     setPending(true);
     try{
       await submitForm('/admin/api/v2/theme',{theme:choice});
-      committed.current=choice;
-      applyAppearance(choice);
-      setSaved(choice);
+      if(draft===choice)draft=undefined;
+      commitAppearance(choice);
+      if(typeof BroadcastChannel==='function'){
+        const channel=new BroadcastChannel('dbot-theme');
+        channel.postMessage('refresh');
+        channel.close();
+      }
       notify(fa?'تم ذخیره شد':'Theme saved');
     }catch(err){
       if((err as Error).message==='AUTH_REQUIRED')onAuth(true);
@@ -95,11 +150,11 @@ export function ThemePage({onAuth}:{onAuth:(value:boolean)=>void}) {
           </button>)}</div>
       </section>
     })}
-    <p role="status">{fa?'تم فعال':'Active theme'} · {themes[saved].name} · {dirty?(fa?'تغییرات ذخیره نشده':'Unsaved changes'):''} {message}</p>
+    <div className="theme-save-bar"><p role="status">{fa?'تم فعال':'Active theme'} · {themes[saved].name} · {dirty?(fa?'تغییرات ذخیره نشده':'Unsaved changes'):''} {message}</p>
     <div className="palette-actions">
       <button className="btn primary" disabled={!dirty||pending} onClick={save}>{fa?'ذخیره تم':'Save Theme'}</button>
       <button className="btn" disabled={!dirty||pending} onClick={()=>preview(saved)}>{fa?'انصراف':'Cancel'}</button>
-    </div>
+    </div></div>
   </section>;
 }
 
