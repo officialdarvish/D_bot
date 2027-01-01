@@ -78,12 +78,23 @@ export function ThemePage({onAuth}:{onAuth:(value:boolean)=>void}) {
   return <section className="appearance" data-no-i18n="true">
     <h2>{fa?'تم':'Theme'}</h2>
     <p>{fa?'ظاهر پنل و صفحه ورود را انتخاب کنید.':'Choose the appearance of the panel and sign-in page.'}</p>
-    <div className="swatches">{Object.entries(themes).map(([id,{name}])=>
-      <button key={id} data-palette={id} disabled={pending} aria-pressed={id===choice}
-        onClick={()=>preview(id)}>
-        <span className="mini" aria-hidden="true"><i/><i/><i/><i/></span>
-        {name} {id===choice&&<Check size={18}/>}
-      </button>)}</div>
+    {[true,false].map(previous=>{
+      const heading=previous?(fa?'تم‌های قبلی':'Previous themes'):(fa?'تم‌های دیگر':'Other themes');
+      const options=Object.entries(themes).filter(([,theme])=>(theme.layout!=='palette')===previous);
+      if(!options.length)return null;
+      return <section key={heading} aria-label={heading}>
+        <h3>{heading}</h3>
+        <div className="swatches">{options.map(([id,{name,layout}])=>
+          <button key={id} type="button" data-palette={id} disabled={pending} aria-pressed={id===choice}
+            onClick={()=>preview(id)}>
+            <span className="mini" aria-hidden="true"><i/><i/><i/><i/></span>
+            <bdi>{name}</bdi>
+            {layout==='classic'&&<span> · {fa?'کلاسیک':'Classic'}</span>}
+            {layout==='modern'&&<span> · {fa?'مدرن':'Modern'}</span>}
+            {id===choice&&<Check size={18}/>}
+          </button>)}</div>
+      </section>
+    })}
     <p role="status">{fa?'تم فعال':'Active theme'} · {themes[saved].name} · {dirty?(fa?'تغییرات ذخیره نشده':'Unsaved changes'):''} {message}</p>
     <div className="palette-actions">
       <button className="btn primary" disabled={!dirty||pending} onClick={save}>{fa?'ذخیره تم':'Save Theme'}</button>

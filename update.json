@@ -1,11 +1,11 @@
 {
   "schema": 1,
   "version": "1.5.1",
-  "build": 3,
+  "build": 4,
   "channel": "main",
   "distribution": "build",
   "notes": {
-    "fa": "دریافت بیلدهای تأییدشده از پنل و دستور dbot update بدون نیاز به تگ یا ریلیز. شامل تم‌های D Bot V1، D Bot Dark و D Bot Modern.",
-    "en": "Install validated builds from the dashboard or dbot update without a GitHub release or tag. Includes D Bot V1, D Bot Dark and D Bot Modern."
+    "fa": "انتخاب کلاسیک و مدرن از بخش تم‌های قبلی، بهبود صفحه ورود، سفارش‌های اخیر، کارت‌های پرداخت و فرم‌های تخفیف.",
+    "en": "Choose Classic and Modern under Previous themes. Refined login, recent orders, payment cards and discount dialogs."
   }
 }

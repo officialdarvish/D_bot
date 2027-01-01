@@ -157,3 +157,5 @@ html[data-dbot-theme=classic] {
   & .sidebar-nav button.nav-link {border:0;color:var(--text)}
   & .sidebar-nav .nav-children .nav-link {white-space:normal}
 }
+.appearance > section h3 {margin:16px 0 10px;font-size:15px;color:var(--text)}
+@media(min-width:601px){.appearance .swatches:has(>button:nth-child(2):last-child){grid-template-columns:repeat(2,minmax(0,1fr))}}
