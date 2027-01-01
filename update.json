@@ -1,11 +1,11 @@
 {
   "schema": 1,
   "version": "1.5.1",
-  "build": 7,
+  "build": 8,
   "channel": "main",
   "distribution": "build",
   "notes": {
-    "fa": "هماهنگی رنگ‌های پنل در هشت تم، بهبود کارت‌های پرداخت، تاریخچه تخفیف، راهنما و پیمایش با صفحه‌کلید.",
-    "en": "Align eight panel themes and improve payment cards, discount history, help and keyboard navigation."
+    "fa": "رفع نمایش لحظه‌ای تم اشتباه هنگام ورود، بارگذاری پنل و باز کردن تنظیمات تم.",
+    "en": "Prevent a flash of the wrong layout on sign-in and panel startup, and show the saved theme on the first settings render."
   }
 }

@@ -123,6 +123,7 @@ export default function AnimatedLogin({
   return (
     <main
       ref={pageRef}
+      data-theme-pending={theme.pending || undefined}
       className={theme.modern?'dbot-login-page db-login':'dbot-login-page'}
       onPointerMove={classic?handlePointerMove:undefined}
       onPointerLeave={classic?handlePointerLeave:undefined}

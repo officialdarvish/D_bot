@@ -246,3 +246,15 @@ html[data-appearance] :is(.shell,.modal-backdrop,.dbot-login-page) input:autofil
  html[data-appearance]{--button-height:44px}
  html[data-appearance] .modal-card .discount-rows article{grid-template-columns:minmax(0,1fr)}
 }
+
+/* FastAPI sets the document palette before CSS loads. The static Next export
+   shares one shell, but Classic and the Modern sign-in have different markup.
+   Keep their document background while React selects the correct layout. */
+html[data-appearance] { background-color: var(--bg); }
+@media (scripting: enabled) {
+  html[data-appearance="classic"] :is(.shell,.dbot-login-page)[data-theme-pending],
+  html[data-appearance="modern"] .dbot-login-page[data-theme-pending] {
+    visibility: hidden;
+    transition: none;
+  }
+}

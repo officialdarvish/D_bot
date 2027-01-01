@@ -46,7 +46,10 @@ function applyAppearance(id:string) {
 }
 
 export function usePanelTheme() {
-  const [id,setId]=useState('dark');
+  // The static export does not know the server preference. Keep its markup
+  // distinguishable until the document theme has been read before paint.
+  const [resolved,setId]=useState<string>();
+  const id=resolved ?? 'dark';
   useLayoutEffect(()=>{
     if(location.pathname.includes('/setup/options/')) {setId('classic');return}
     const root=document.documentElement;
@@ -81,12 +84,12 @@ export function usePanelTheme() {
       window.removeEventListener('focus',refresh);
     };
   },[]);
-  return {id,modern:themes[id].layout!=='classic'};
+  return {id,pending:resolved===undefined,modern:themes[id].layout!=='classic'};
 }
 
 export function ThemePage({onAuth}:{onAuth:(value:boolean)=>void}) {
   const fa=useUiLanguage().language==='fa';
-  const [saved,setSaved]=useState('dark');
+  const [saved,setSaved]=useState<string>();
   const [choice,choose]=useState('dark');
   const [message,notify]=useState('');
   const [pending,setPending]=useState(false);
@@ -130,6 +133,7 @@ export function ThemePage({onAuth}:{onAuth:(value:boolean)=>void}) {
       else notify(fa?'ذخیره انجام نشد':'Could not save theme');
     }finally{setPending(false)}
   }
+  if(!saved)return null;
   return <section className="appearance" data-no-i18n="true">
     <h2>{fa?'تم':'Theme'}</h2>
     <p>{fa?'ظاهر پنل و صفحه ورود را انتخاب کنید.':'Choose the appearance of the panel and sign-in page.'}</p>

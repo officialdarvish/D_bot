@@ -523,7 +523,7 @@ export function AdminDashboard({ initialSection }: { initialSection: SectionKey 
   return (
     <Appearance.Provider value={theme.id}><ModernPanel.Provider value={modern}><ConfirmationHost/>
     <SectionArtwork.Provider value={sectionArt[section]}>
-    <div className={`shell section-${section} ${modern?'db-modern':''} ${modern&&rail?'db-rail':''}`}>
+    <div data-theme-pending={theme.pending || undefined} className={`shell section-${section} ${modern?'db-modern':''} ${modern&&rail?'db-rail':''}`}>
       <div className="admin-ambient" aria-hidden="true">
         <span className="admin-ambient-glow" />
         <span className="admin-ambient-wave one" />
