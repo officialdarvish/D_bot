@@ -20,7 +20,7 @@ html body .db-theme-picker select {
   overflow:hidden;pointer-events:none;filter:drop-shadow(0 6px 6px #0003);
 }
 .db-crystal img {display:block;position:absolute;max-width:none;max-height:none;object-fit:fill;user-select:none}
-html[data-dbot-theme="modern"] {
+html[data-dbot-theme="modern"]:not([data-palette]) {
   --bg:#040f21;--bg2:#07172c;--panel:#0a1c34;--panel2:#0e2543;--line:#244868;
   --text:#f2f7ff;--muted:#a9bfdc;--primary:#197bf2;--primary2:#1764c5;--cyan:#51dcf9;
   --yellow:#ffc878;--green:#57e7b6;--red:#ff8793;color-scheme:dark;
@@ -105,7 +105,7 @@ html[data-dbot-theme="modern"] .db-modern {
   padding:var(--gap) clamp(14px,1.6vw,32px) 36px;max-width:2100px;margin:auto;
 }
 .db-content>* {min-width:0}
-@media(min-width:861px) {
+@media(min-width:1025px) {
   html[data-dbot-theme="modern"] .db-modern.db-rail {--rail:78px}
   .db-rail .db-sidebar {padding-inline:9px}
   .db-rail .db-sidebar :is(.db-brand-copy,.db-nav-title,.db-nav-section-title,.db-nav-link.active::after,.db-sidebar-language-label,.db-sidebar-language-row>svg,.installation-count span,.db-sidebar-github span) {display:none}
@@ -415,7 +415,7 @@ html[data-dbot-theme="modern"] .login-state {background:var(--bg)}
   .db-login .dbot-bot-icon {display:block;width:76px;height:76px;padding:0;border:0;border-radius:50%;background:none;box-shadow:none;margin:0 auto 18px}
   .db-login .dbot-bot-icon img {width:100%;height:100%}
 }
-@media(max-width:860px) {
+@media(max-width:1024px) {
   html[data-dbot-theme="modern"] .db-modern {--rail:0px;--head:60px;--gap:13px}
   .db-modern .db-sidebar {
     position:fixed;width:min(310px,87vw);height:100dvh;padding-top:env(safe-area-inset-top);

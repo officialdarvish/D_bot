@@ -1,6 +1,6 @@
 'use client';
 
-import {BrandImage, ThemePicker, usePanelTheme} from './panel-theme';
+import {BrandImage, usePanelTheme} from './panel-theme';
 import { useMemo, useRef, useState, type FormEvent, type PointerEvent } from 'react';
 import { ArrowLeft, Bot, Eye, EyeOff, LockKeyhole, UserRound } from 'lucide-react';
 import { LanguageSwitch } from '@/lib/ui-language';
@@ -111,7 +111,6 @@ export default function AnimatedLogin({
           <span>{brand}</span>
         </div>
         <div className="dbot-topbar-actions">
-          <ThemePicker {...theme}/>
           <LanguageSwitch compact className="dbot-login-language" />
           <div className="dbot-status">
             <span className="dbot-status-dot" />

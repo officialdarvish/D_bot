@@ -1,10 +1,10 @@
 {
   "schema": 1,
-  "version": "1.5.0",
-  "build": 52,
+  "version": "1.5.1",
+  "build": 1,
   "channel": "main",
   "notes": {
-    "fa": "Long Polling پنجاه‌ثانیه‌ای تلگرام، رعایت دقیق Retry-After، جلوگیری از دریافت‌کننده تکراری و بازیابی امن اتصال؛ زمان‌بندی پنل Build 51 بدون تغییر.",
-    "en": "50-second Telegram long polling, exact Retry-After cooldowns, shared Redis single-receiver ownership and safe connection recovery; preserve Build 51 panel schedules."
+    "fa": "بازطراحی پنل مدیریت با منوی آکاردئونی، شش تم سراسری و مرکز لایسنس شامل نمای کلی، امکانات و DApp.",
+    "en": "Redesigned administration panel with accordion navigation, six server-saved themes and a Licence Center with Overview, Features and DApp."
   }
 }

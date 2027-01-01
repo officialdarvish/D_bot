@@ -2190,6 +2190,26 @@ function togglePassword() {
 """
 
 
+PANEL_THEMES = frozenset({'dark', 'light', 'amoled', 'midnight', 'emerald', 'royal'})
+
+
+async def themed_page(candidate: Path):
+    theme = await db_setting('panel_appearance', 'dark')
+    if theme not in PANEL_THEMES:
+        theme = 'dark'
+    html = candidate.read_text(encoding='utf-8')
+    return HTMLResponse(html.replace('<html ', f'<html data-dbot-theme="modern" data-palette="{theme}" ', 1),
+                        headers={'Cache-Control': 'no-store'})
+
+
+@router.post('/admin/api/v2/theme')
+async def save_panel_theme(theme: str = Form(...), _: str = Depends(_auth_user)):
+    if theme not in PANEL_THEMES:
+        raise HTTPException(400, 'Unknown theme')
+    await set_setting_values({'panel_appearance': theme})
+    return {'ok': True, 'theme': theme}
+
+
 @router.get('/login', response_class=HTMLResponse)
 async def login_page(request: Request, next: str = '/admin'):
     """Serve the React/Next.js login UI while FastAPI keeps authentication."""
@@ -2200,12 +2220,7 @@ async def login_page(request: Request, next: str = '/admin'):
     )
     for candidate in react_candidates:
         if candidate.exists() and candidate.is_file():
-            return FileResponse(
-                candidate,
-                media_type='text/html; charset=utf-8',
-                headers={'Cache-Control': 'no-store'},
-            )
-
+            return await themed_page(candidate)
     # Source-only fallback for running the Python API without building frontend.
     # Production Docker builds always copy the exported React frontend to frontend_out.
     next = _safe_next_url(next)

@@ -141,7 +141,7 @@ async def licence_config(request: Request):
         except (LicenseFailure, ValueError):
             issue = 'domain'
     configured = activation_configured()
-    license_info = await status()
+    license_info = await status(panel_details=True)
     paired = []
     names = {}
     if settings.RECEIPTS_ENABLED and license_info.get('state') == 'active':

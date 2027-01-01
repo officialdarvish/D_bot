@@ -1,85 +1,98 @@
 'use client';
 
-import {createContext, useEffect, useState} from 'react';
-import {ChevronDown, Palette} from 'lucide-react';
+import {createContext, useEffect, useLayoutEffect, useRef, useState} from 'react';
+
 import {useUiLanguage} from '@/lib/ui-language';
-import artwork from './modern-art.webp';
+import {Wallet,ShoppingCart,Users,Server,Package,Gift,Layers,CreditCard,Percent,
+  Timer,Shield,Monitor,Crown,Globe,Router,Cloud,Bot,KeyRound,Settings,Smartphone,
+  Cpu,MemoryStick,HardDrive,ChartLine,Send} from 'lucide-react';
 import brand from '@/public/d-bot-logo.png';
 import './modern-panel.css';
 
-const storageKey = 'dbot.panel.theme';
-type Theme = 'classic' | 'modern';
-export const ModernPanel = createContext(false);
+import {submitForm} from '@/lib/api';
+import {Check} from 'lucide-react';
+import './palette.css';
 
+export const ModernPanel = createContext(false);
 export function usePanelTheme() {
-  const [theme, setTheme] = useState<Theme>('classic');
-  useEffect(() => {
-    // The setup wizard embeds admin pages with its own layout.
-    if (location.pathname.includes('/setup/options/')) return;
-    const apply = (value:string|null) => setTheme(value === 'modern' ? 'modern' : 'classic');
-    try { apply(localStorage.getItem(storageKey)); } catch { /* Storage may be disabled. */ }
-    const sync = (event:StorageEvent) => {
-      if (event.key === storageKey || event.key === null) apply(event.newValue);
-    };
-    window.addEventListener('storage',sync);
-    return () => window.removeEventListener('storage',sync);
-  }, []);
-  // Native admin portals mount outside the shell.
-  useEffect(() => {
-    if (theme !== 'modern') return;
-    document.documentElement.dataset.dbotTheme = theme;
-    return () => { delete document.documentElement.dataset.dbotTheme; };
-  },[theme]);
-  function select(next:Theme) {
-    setTheme(next);
-    try { localStorage.setItem(storageKey,next); } catch { /* Keep this tab usable. */ }
-  }
-  return {theme,select,modern:theme==='modern'};
+  const [modern,setModern]=useState(true);
+  useEffect(()=>{
+    if(location.pathname.includes('/setup/options/')) {setModern(false);return}
+    const root=document.documentElement;
+    root.dataset.dbotTheme='modern';
+    root.dataset.palette ||= 'dark';
+  },[]);
+  return {modern};
 }
 
-export function ThemePicker({theme,select}: ReturnType<typeof usePanelTheme>) {
-  const fa = useUiLanguage().language==='fa';
-  const label = fa?'تم پنل':'Panel theme';
-  return <label className="db-theme-picker" data-no-i18n="true" title={label}>
-    <Palette size={17} aria-hidden="true"/>
-    <select value={theme} aria-label={label} onChange={e=>select(e.target.value==='modern'?'modern':'classic')}>
-      <option value="classic">{fa?'کلاسیک':'Classic'}</option>
-      <option value="modern">{fa?'مدرن':'Modern'}</option>
-    </select>
-    <ChevronDown size={14} aria-hidden="true"/>
-  </label>;
+const palettes = {
+  dark:'D Dark Pro', light:'Light', amoled:'AMOLED Black',
+  midnight:'Midnight Blue', emerald:'Emerald', royal:'Royal Purple'
+};
+export function ThemePage({onAuth}:{onAuth:(value:boolean)=>void}) {
+  const fa=useUiLanguage().language==='fa';
+  const [saved,setSaved]=useState('dark');
+  const [choice,choose]=useState('dark');
+  const [message,notify]=useState('');
+  const [pending,setPending]=useState(false);
+  const dirty=saved!==choice;
+  const committed=useRef('dark');
+  useLayoutEffect(()=>{
+    const root=document.documentElement;
+    const initial=root.dataset.palette||'dark';
+    committed.current=initial;
+    setSaved(initial);choose(initial);
+    return ()=>{root.dataset.palette=committed.current};
+  },[]);
+  function preview(id:string){
+    document.documentElement.dataset.palette=id;
+    choose(id);notify('');
+  }
+  async function save(){
+    setPending(true);
+    try{
+      await submitForm('/admin/api/v2/theme',{theme:choice});
+      committed.current=choice;
+      document.documentElement.dataset.palette=choice;
+      setSaved(choice);
+      notify(fa?'تم ذخیره شد':'Theme saved');
+    }catch(err){
+      if((err as Error).message==='AUTH_REQUIRED')onAuth(true);
+      else notify(fa?'ذخیره انجام نشد':'Could not save theme');
+    }finally{setPending(false)}
+  }
+  return <section className="appearance" data-no-i18n="true">
+    <h2>{fa?'تم':'Theme'}</h2>
+    <p>{fa?'ظاهر پنل و صفحه ورود را انتخاب کنید.':'Choose the appearance of the panel and sign-in page.'}</p>
+    <div className="swatches">{Object.entries(palettes).map(([id,name])=>
+      <button key={id} data-palette={id} disabled={pending} aria-pressed={id===choice}
+        onClick={()=>preview(id)}>
+        <span className="mini" aria-hidden="true"><i/><i/><i/><i/></span>
+        {name} {id===choice&&<Check size={18}/>}
+      </button>)}</div>
+    <p role="status">{fa?'تم فعال':'Active theme'} · {palettes[saved as keyof typeof palettes]} · {dirty?(fa?'تغییرات ذخیره نشده':'Unsaved changes'):''} {message}</p>
+    <div className="palette-actions">
+      <button className="btn primary" disabled={!dirty||pending} onClick={save}>{fa?'ذخیره تم':'Save Theme'}</button>
+      <button className="btn" disabled={!dirty||pending} onClick={()=>preview(saved)}>{fa?'انصراف':'Cancel'}</button>
+    </div>
+  </section>;
 }
 
 export function BrandImage() {
   return <img className="db-brand-image" src={brand.src} alt="D BOT" width={64} height={64} decoding="async"/>;
 }
 
-// Clip illustrations at the transparent gutters of the original 1254 × 1254 sprite.
-const rows = [16,270,515,749,997,1236];
-const columns = [
-  [17,267,508,755,1003,1250], [12,257,504,749,1007,1246],
-  [15,259,498,750,1005,1244], [6,269,506,753,1000,1247],
-  [13,264,506,749,993,1247],
-];
-const symbols = [
-  'wallet','orders','users','servers','package',
-  'gift','layers','payment','discount','trial',
-  'shield','display','crown','globe','router',
-  'cloud','bot','key','settings','phone',
-  'cpu','ram','disk','graph','telegram',
-] as const;
-export type Artwork = typeof symbols[number];
+const symbols = {
+  wallet:Wallet,orders:ShoppingCart,users:Users,servers:Server,package:Package,
+  gift:Gift,layers:Layers,payment:CreditCard,discount:Percent,trial:Timer,
+  shield:Shield,display:Monitor,crown:Crown,globe:Globe,router:Router,
+  cloud:Cloud,bot:Bot,key:KeyRound,settings:Settings,phone:Smartphone,
+  cpu:Cpu,ram:MemoryStick,disk:HardDrive,graph:ChartLine,telegram:Send,
+};
+export type Artwork = keyof typeof symbols;
 export function Crystal({name}: {name:Artwork}) {
-  const index = symbols.indexOf(name);
-  const x = index % 5, y = Math.floor(index / 5);
-  const left = columns[y][x], top = rows[y];
-  const w = columns[y][x+1]-left, h = rows[y+1]-top;
-  return <span className="db-crystal" aria-hidden="true" style={{aspectRatio:`${w} / ${h}`}}>
-    <img alt="" draggable={false} src={artwork.src} decoding="async" style={{
-      width:`${125400/w}%`, height:`${125400/h}%`,
-      left:`${-100*left/w}%`, top:`${-100*top/h}%`,
-    }}/>
-  </span>;
+  const Icon=symbols[name];
+  return <span className="db-crystal" aria-hidden="true"><Icon/></span>;
 }
 
 export function SectionTabs({label,items,selected,onSelect}: {

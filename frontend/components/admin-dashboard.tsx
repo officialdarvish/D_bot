@@ -4,6 +4,7 @@ import {DiscountHistory} from '@/components/discount-history';
 import {RevenueExport} from '@/components/revenue-export';
 import {PaymentMethods} from '@/components/payment-methods';
 import {ModuleSettings} from '@/components/module-settings';
+import {Palette, ChevronDown as GroupArrow, ShoppingBag} from 'lucide-react';
 import {LicenceSection} from '@/components/licence-section';
 import { SessionTimeoutSettings, type WebSessionTimeout } from '@/components/session-timeout-settings';
 import {SystemUpdate} from '@/components/system-update';
@@ -18,7 +19,7 @@ import { BackupProtectionSettings } from '@/components/backup-protection-setting
 import { InstallationCount } from '@/components/installation-count';
 import { BotHomeSettings } from '@/components/bot-home-settings';
 
-import {BrandImage, Crystal, ModernPanel, SectionTabs, ThemePicker, usePanelTheme, type Artwork} from './panel-theme';
+import {BrandImage, Crystal, ModernPanel, SectionTabs, ThemePage, usePanelTheme, type Artwork} from './panel-theme';
 import {ChevronsLeft, ChevronsRight, LineChart} from 'lucide-react';
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AdminDialog } from '@/components/admin-dialog';
@@ -113,6 +114,7 @@ type SectionKey =
   | 'incidents'
   | 'custom'
   | 'miniapp'
+  | 'theme'
   | 'licence'
   | 'settings';
 
@@ -225,7 +227,7 @@ const sectionArt: Record<SectionKey,Artwork> = {
   payments:'payment', discounts:'discount', 'test-account':'trial', 'openvpn-profiles':'shield',
   'pasarguard-panel-sales':'display', users:'users', resellers:'crown', servers:'servers',
   connection:'router', incidents:'cpu', backup:'cloud', custom:'bot', miniapp:'phone',
-  licence:'key', settings:'settings',
+  theme:'settings', licence:'key', settings:'settings',
 };
 const SectionArtwork = createContext<Artwork>('settings');
 function PanelIcon({name,children}:{name:Artwork;children?:React.ReactNode}) {
@@ -249,7 +251,8 @@ const navGroups: { label: string; items: { key: SectionKey; title: string; href:
     ]
   },
   { label: 'Users', items: [{ key: 'users', title: 'Users', href: '/admin/users', icon: Users }, { key: 'resellers', title: 'Resellers', href: '/admin/resellers', icon: UserCog }] },
-  { label: 'System', items: [{ key: 'servers', title: 'Servers', href: '/admin/servers', icon: Server }, { key: 'connection', title: 'Connection', href: '/admin/connection', icon: Wifi }, { key: 'incidents', title: 'Incident Center', href: '/admin/incidents', icon: Activity }, { key: 'backup', title: 'Backup & Restore', href: '/admin/backup', icon: Archive }, { key: 'custom', title: 'Custom', href: '/admin/custom', icon: Bot }, { key: 'licence', title: 'Licence', href: '/admin/licence', icon: KeyRound }, { key: 'settings', title: 'Settings', href: '/admin/settings', icon: Settings }] }
+  { label: 'System', items: [{ key: 'servers', title: 'Servers', href: '/admin/servers', icon: Server }, { key: 'connection', title: 'Connection', href: '/admin/connection', icon: Wifi }, { key: 'incidents', title: 'Incident Center', href: '/admin/incidents', icon: Activity }, { key: 'backup', title: 'Backup & Restore', href: '/admin/backup', icon: Archive }, { key: 'licence', title: 'Licence', href: '/admin/licence', icon: KeyRound }] },
+  { label:'Settings', items:[{ key: 'settings', title: 'Settings', href: '/admin/settings', icon: Settings }, { key: 'custom', title: 'Custom', href: '/admin/custom', icon: Bot }, {key:'theme',title:'Theme',href:'/admin/theme',icon:Palette}] }
 ];
 
 function internalAdminPath(pathname: string): string {
@@ -275,7 +278,8 @@ const sectionTitles: Record<SectionKey, { title: string; subtitle: string }> = {
   backup: { title: 'Backup & Restore', subtitle: 'Configure website and bot backups, test Telegram delivery, and restore local backup files safely.' },
   custom: { title: 'Custom', subtitle: 'Customize Telegram bot messages and Mini App texts, buttons and settings.' },
   miniapp: { title: 'MINI APP', subtitle: '' },
-  licence: { title: 'Licence', subtitle: 'Activate and manage the official receipts app licence.' },
+  theme: {title:'Theme',subtitle:''},
+  licence: { title: 'Licence', subtitle: '' },
   settings: { title: 'Settings', subtitle: 'Website access, installation tools and reset controls.' }
 };
 
@@ -351,6 +355,14 @@ export function AdminDashboard({ initialSection }: { initialSection: SectionKey 
   const [poll,setPoll] = useState('unknown');
   const chrome = (name:string) => modern ? 'db-'+name : name;
   const [section, setSection] = useState<SectionKey>(initialSection);
+  const parent = navGroups.find(group=>group.items.some(item=>item.key===section))?.label;
+  const [expanded,expand]=useState(parent);
+  useEffect(()=>expand(parent),[section,parent]);
+  useEffect(()=>{try{setRail(localStorage.getItem('dbot.rail')==='1')}catch{}},[]);
+  function toggleRail(){
+    try{localStorage.setItem('dbot.rail',rail?'0':'1')}catch{}
+    setRail(!rail);
+  }
   const [sidebarHovered, setSidebarHovered] = useState(false);
   const [sidebarFocused,setSidebarFocused]=useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -392,7 +404,7 @@ export function AdminDashboard({ initialSection }: { initialSection: SectionKey 
       if (event.key === 'Escape') setMobileOpen(false);
     };
     const onResize = () => {
-      if (window.innerWidth > 860) setMobileOpen(false);
+      if (window.innerWidth > 1024) setMobileOpen(false);
     };
 
     document.body.classList.add('sidebar-open');
@@ -541,19 +553,30 @@ export function AdminDashboard({ initialSection }: { initialSection: SectionKey 
           </button>
         </div>
         <nav id="admin-navigation" className={chrome('sidebar-nav')} aria-label="Admin navigation">
-          {navGroups.map((group) => (
-            <div className={chrome('nav-section')} key={group.label}>
-              <div className={chrome('nav-section-title')}>{group.label}</div>
-              {group.items.filter(item=>!(item.key==='openvpn-profiles'&&features?.openvpn===false)&&!(['resellers','pasarguard-panel-sales'].includes(item.key)&&features?.resellers===false)).map((item) => {
-                const Icon = item.icon;
-                return (
-                  <a key={item.key} className={`${chrome('nav-link')} ${section === item.key ? 'active' : ''}`} title={item.title} aria-label={item.title} aria-current={section === item.key ? 'page' : undefined} href={navPrefix + item.href} onClick={(event) => openSection(item, event)}>
-                    <Icon /> <span className={chrome('nav-title')}>{item.title}</span>
-                  </a>
-                );
-              })}
-            </div>
-          ))}
+          {navGroups.map(({label,items})=>{
+            const visible=items.filter(item=>!(item.key==='openvpn-profiles'&&features?.openvpn===false)&&!(['resellers','pasarguard-panel-sales'].includes(item.key)&&features?.resellers===false));
+            if(!visible.length)return null;
+            const direct=label==='Main';
+            const GroupIcon=label==='Sales'?ShoppingBag:label==='Users'?Users:label==='System'?Server:Settings;
+            const open=expanded===label;
+            const name=fa?({Sales:'فروش',Users:'کاربران',System:'سیستم',Settings:'تنظیمات'} as Record<string,string>)[label]:label;
+            return <div className={chrome('nav-section')} key={label}>
+              {!direct&&<button type="button" title={name} aria-label={name} aria-expanded={open}
+                className={chrome('nav-link')+(parent===label?' active':'')} onClick={()=>expand(open?undefined:label)}>
+                <GroupIcon/><span className={chrome('nav-title')}>{name}</span>
+                <GroupArrow className="group-arrow"/>
+              </button>}
+              {(direct||open)&&<div className={direct?'':'nav-children'}>{visible.map(item=>{
+                const Icon=item.icon;
+                const title=item.key==='settings'?(fa?'تنظیمات عمومی':'General Settings'):item.key==='theme'&&fa?'تم':item.title;
+                return <a key={item.key} className={chrome('nav-link')+(section===item.key?' active':'')}
+                  title={title} aria-label={title} aria-current={section===item.key?'page':undefined}
+                  href={navPrefix+item.href} onClick={event=>openSection(item,event)}>
+                  <Icon/><span className={chrome('nav-title')}>{title}</span>
+                </a>;
+              })}</div>}
+            </div>;
+          })}
         </nav>
         <div className={chrome('sidebar-footer')}>
           <div className={chrome('sidebar-language-row')} title="Language">
@@ -589,7 +612,7 @@ export function AdminDashboard({ initialSection }: { initialSection: SectionKey 
             <button className="menu-btn" type="button" aria-label="Open navigation" aria-controls="admin-navigation" aria-expanded={mobileOpen} onClick={() => setMobileOpen((x) => !x)}><Menu /></button>
             {modern && <>
               <button type="button" className="db-rail-toggle" aria-controls="db-sidebar" aria-expanded={!rail}
-                aria-label={fa?'تغییر عرض منو':'Toggle sidebar'} onClick={()=>setRail(v=>!v)}>
+                aria-label={fa?'تغییر عرض منو':'Toggle sidebar'} onClick={toggleRail}>
                 {fa!==rail?<ChevronsRight size={17}/>:<ChevronsLeft size={17}/>}
               </button>
               <h1 ref={heading} tabIndex={-1}><CurrentIcon aria-hidden="true"/>{title.title}</h1>
@@ -604,7 +627,7 @@ export function AdminDashboard({ initialSection }: { initialSection: SectionKey 
             </span>}
             {modern && section!=='dashboard' && <button className="db-refresh" type="button"
               aria-label={fa?'تازه‌سازی':'Refresh'} onClick={()=>setReloadKey(x=>x+1)}><RefreshCw size={17}/></button>}
-            <ThemePicker {...theme}/>
+
             <button className="profile profile-button" onClick={() => setProfileOpen(true)}>
               <div className="avatar">{profileAvatar ? <img src={profileAvatar} alt="Admin" /> : modern ? <BrandImage/> : 'A'}</div>
               <div className="profile-copy"><b>Admin</b><small>Owner</small></div><ChevronDown size={16} />
@@ -691,6 +714,7 @@ function SectionRenderer(props: { onPoll:(value:string)=>void; features?: Record
     case 'resellers': return <ResellersSection {...props} />;
     case 'custom': return <CustomSection emblem={modern?<Crystal name="bot"/>:undefined} reloadKey={props.reloadKey} setAuthRequired={props.setAuthRequired} show={props.show} />;
     case 'miniapp': return <MiniAppCustomization {...props} initialTab="settings" />;
+    case 'theme': return <ThemePage onAuth={props.setAuthRequired}/>;
     case 'licence': return <LicenceSection emblem={modern?<Crystal name="key"/>:undefined} reloadKey={props.reloadKey} setAuthRequired={props.setAuthRequired} />;
     case 'settings': return <SettingsSection {...props} />;
     case 'incidents': return <IncidentCenter emblem={modern?<Crystal name="cpu"/>:undefined} {...props} />;

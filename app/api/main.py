@@ -32,7 +32,7 @@ from app.services.web_access import read_web_path
 from app.services.telegram_connection import get_connection_config, prepare_runtime_connection, build_telegram_session
 from app.api.custom_texts import router as custom_texts_router
 from app.api.admin_web import (
-    router as admin_web_router,
+    router as admin_web_router, themed_page,
     _auth_user,
     _is_service_type_row,
     _ordered_service_types,
@@ -343,13 +343,13 @@ def _public_prefixed(request: Request, path: str) -> str:
 async def frontend_admin_root(request: Request, _: str = Depends(_auth_user)):
     if (await get_setting_value('initial_setup_done', '0')) != '1':
         return RedirectResponse(_public_prefixed(request, '/setup'), status_code=303)
-    return FileResponse(_frontend_file('admin'))
+    return await themed_page(_frontend_file('admin'))
 
 @app.get('/admin/{path:path}', include_in_schema=False)
 async def frontend_admin_path(request: Request, path: str, _: str = Depends(_auth_user)):
     if (await get_setting_value('initial_setup_done', '0')) != '1':
         return RedirectResponse(_public_prefixed(request, '/setup'), status_code=303)
-    return FileResponse(_frontend_file('admin/' + path))
+    return await themed_page(_frontend_file('admin/' + path))
 
 @app.on_event('startup')
 async def startup():

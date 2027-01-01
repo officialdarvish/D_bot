@@ -209,7 +209,7 @@ async def bot_identity(refresh=False):
         return result
 
 
-async def status():
+async def status(*, panel_details=False):
     if not settings.RECEIPTS_ENABLED:
         return {"state": "test" if settings.RECEIPTS_TEST_ENABLED else "disabled"}
     result = {"state": "unavailable"}
@@ -242,7 +242,7 @@ async def status():
             settings.RECEIPTS_LICENSE_PUBLIC_KEY.strip(), result.get("signature", ""),
             "entitlement", identifier, result.get("state"), result.get("expires") or 0, *identity, nonce,
         ):
-            return {"state": "unavailable"}
+            return {"state": "signature_invalid" if panel_details else "unavailable"}
     except LicenseFailure as exc:
         return {"state": exc.state}
     except (OSError, KeyError, TypeError, ValueError, AttributeError):
@@ -252,7 +252,11 @@ async def status():
         return {"state": "unavailable"}
     remaining = expires - int(time.time())
     state = "expired" if result["state"] == "active" and remaining <= 0 else result["state"]
-    return {"id": identifier, "state": state, "expires": expires,
+    details = {}
+    if panel_details:
+        details = {"verification": {"domain": domain, "ip": binding["ip"],
+                                    "bot": username, "checked_at": int(time.time())}}
+    return {**details, "id": identifier, "state": state, "expires": expires,
             "days_left": max(0, (remaining + 86_399) // 86_400)}
 
 

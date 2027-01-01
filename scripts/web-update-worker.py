@@ -96,7 +96,7 @@ def healthy(expected=None):
             if expected is None:return True
             payload=json.loads(result.stdout)
             if payload.get('version')==expected['version'] and payload.get('build')==expected['build']:
-                if payload['version']=='1.5.0' and payload['build']>=37:
+                if tuple(map(int, payload['version'].split('.'))) + (payload['build'],) >= (1, 5, 0, 37):
                     run(['docker','compose','exec','-T','api','curl','-fsS','--max-time','10','http://localhost:8000/ready'],capture_output=True,text=True,timeout=15)
                 return True
         except (subprocess.SubprocessError,ValueError,TypeError):pass
