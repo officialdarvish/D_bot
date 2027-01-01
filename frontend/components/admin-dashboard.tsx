@@ -19,7 +19,7 @@ import { BackupProtectionSettings } from '@/components/backup-protection-setting
 import { InstallationCount } from '@/components/installation-count';
 import { BotHomeSettings } from '@/components/bot-home-settings';
 
-import {BrandImage, Crystal, ModernPanel, SectionTabs, ThemePage, usePanelTheme, type Artwork} from './panel-theme';
+import {Appearance, BrandImage, Crystal, ModernPanel, SectionTabs, ThemePage, usePanelTheme, type Artwork} from './panel-theme';
 import {ChevronsLeft, ChevronsRight, LineChart} from 'lucide-react';
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AdminDialog } from '@/components/admin-dialog';
@@ -526,7 +526,7 @@ export function AdminDashboard({ initialSection }: { initialSection: SectionKey 
   }
 
   return (
-    <ModernPanel.Provider value={modern}>
+    <Appearance.Provider value={theme.id}><ModernPanel.Provider value={modern}>
     <SectionArtwork.Provider value={sectionArt[section]}>
     <div className={`shell section-${section} ${modern?'db-modern':''} ${modern&&rail?'db-rail':''}`}>
       <div className="admin-ambient" aria-hidden="true">
@@ -651,7 +651,7 @@ export function AdminDashboard({ initialSection }: { initialSection: SectionKey 
       {toast && <div role="status" aria-live="polite" className={`toast ${toast.good ? 'good' : 'bad'}`}>{toast.text}</div>}
     </div>
     </SectionArtwork.Provider>
-    </ModernPanel.Provider>
+    </ModernPanel.Provider></Appearance.Provider>
   );
 }
 

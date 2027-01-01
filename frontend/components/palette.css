@@ -129,3 +129,31 @@ html[data-palette] .db-modern .badge.red {background:color-mix(in srgb,var(--red
 html[data-palette] .db-crystal {display:inline-grid;place-items:center;width:min(48px,var(--art,40px));aspect-ratio:1;color:var(--primary);background:var(--chosen);border-radius:12px;filter:none}
 html[data-palette] .db-crystal>svg {width:55%;height:55%;color:inherit}
 html[data-palette] .db-login .db-brand-image {filter:none;box-shadow:none}
+
+/* Legacy layouts retain their own global CSS and only share the new controls. */
+.swatches [data-palette=classic] {
+  --bg:#030814;--chrome:#071124;--panel:#0c1427;--primary:#a78bfa;
+  background:linear-gradient(135deg,#151e3a,#080e20);
+}
+.swatches [data-palette=modern] {
+  --bg:#040f21;--chrome:#030f22;--panel:#0a1c34;--primary:#51dcf9;
+  background:linear-gradient(125deg,#102744,#08182e);
+}
+html[data-appearance]:not([data-palette]) {
+  & :is(.centre,.appearance) {--chosen:var(--panel2)}
+  & .centre-tabs button[aria-pressed=true] {color:var(--cyan);border-color:var(--cyan);box-shadow:none}
+  & :is(.sidebar-nav,.db-sidebar-nav) button:is(.nav-link,.db-nav-link) {
+    width:100%;cursor:pointer;text-align:start;font-family:inherit;
+  }
+  & :is(.sidebar-nav,.db-sidebar-nav) button:not(.active):not(:hover) {background:transparent}
+  & .nav-children {padding-inline-start:3px;margin-inline-start:10px}
+  & .db-rail .nav-children {margin:0;padding:0;border:0}
+  & .days {color:var(--green)}
+}
+html[data-dbot-theme=classic] {
+  & .sidebar.collapsed .group-arrow {display:none}
+  & .sidebar.collapsed .nav-children {margin:0;padding:0;border:0}
+  & .sidebar-nav .nav-link {min-height:44px}
+  & .sidebar-nav button.nav-link {border:0;color:var(--text)}
+  & .sidebar-nav .nav-children .nav-link {white-space:normal}
+}

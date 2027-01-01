@@ -25,12 +25,17 @@ def test_theme_access_save_and_initial_render(client, monkeypatch):
         assert browser.post(endpoint, data={'theme': 'light'}).status_code == 401
         assert browser.post(endpoint, headers={'Cookie': headers['Cookie']},
                             data={'theme': 'light'}).status_code == 403
+        assert web.PANEL_THEMES['classic']['name'] == 'D Bot V1'
+        assert web.PANEL_THEMES['dark']['name'] == 'D Bot Dark'
         for value in sorted(web.PANEL_THEMES):
             result = browser.post(endpoint, headers=headers, data={'theme': value})
             assert result.json() == {'ok': True, 'theme': value}
             response = browser.get('/login')
-            assert f'data-palette="{value}"' in response.text
+            assert f'data-appearance="{value}"' in response.text
+            layout = web.PANEL_THEMES[value]['layout']
+            assert ('data-palette=' in response.text) == (layout == 'palette')
+            assert ('data-dbot-theme="classic"' in response.text) == (layout == 'classic')
             assert response.headers['cache-control'] == 'no-store'
         assert browser.post(endpoint, headers=headers, data={'theme': 'invalid'}).status_code == 400
     with TestClient(app) as other:
-        assert f'data-palette="{value}"' in other.get('/login').text
+        assert f'data-appearance="{value}"' in other.get('/login').text

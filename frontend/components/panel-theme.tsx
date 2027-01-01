@@ -1,6 +1,6 @@
 'use client';
 
-import {createContext, useEffect, useLayoutEffect, useRef, useState} from 'react';
+import {createContext, useContext, useLayoutEffect, useRef, useState} from 'react';
 
 import {useUiLanguage} from '@/lib/ui-language';
 import {Wallet,ShoppingCart,Users,Server,Package,Gift,Layers,CreditCard,Percent,
@@ -13,22 +13,35 @@ import {submitForm} from '@/lib/api';
 import {Check} from 'lucide-react';
 import './palette.css';
 
+import catalog from '@/lib/panel-themes.json';
+import artwork from './modern-art.webp';
+
 export const ModernPanel = createContext(false);
-export function usePanelTheme() {
-  const [modern,setModern]=useState(true);
-  useEffect(()=>{
-    if(location.pathname.includes('/setup/options/')) {setModern(false);return}
-    const root=document.documentElement;
-    root.dataset.dbotTheme='modern';
-    root.dataset.palette ||= 'dark';
-  },[]);
-  return {modern};
+export const Appearance = createContext('dark');
+const themes: Record<string,{name:string;layout:string}> = catalog;
+
+function applyAppearance(id:string) {
+  const root=document.documentElement;
+  root.dataset.appearance=id;
+  root.dataset.dbotTheme=themes[id].layout==='classic'?'classic':'modern';
+  if(themes[id].layout==='palette')root.dataset.palette=id;
+  else delete root.dataset.palette;
+  window.dispatchEvent(new Event('dbot-appearance'));
 }
 
-const palettes = {
-  dark:'D Dark Pro', light:'Light', amoled:'AMOLED Black',
-  midnight:'Midnight Blue', emerald:'Emerald', royal:'Royal Purple'
-};
+export function usePanelTheme() {
+  const [id,setId]=useState('dark');
+  useLayoutEffect(()=>{
+    if(location.pathname.includes('/setup/options/')) {setId('classic');return}
+    const root=document.documentElement;
+    const sync=()=>setId(root.dataset.appearance||'dark');
+    window.addEventListener('dbot-appearance',sync);
+    applyAppearance(root.dataset.appearance||root.dataset.palette||'dark');
+    return ()=>window.removeEventListener('dbot-appearance',sync);
+  },[]);
+  return {id,modern:themes[id].layout!=='classic'};
+}
+
 export function ThemePage({onAuth}:{onAuth:(value:boolean)=>void}) {
   const fa=useUiLanguage().language==='fa';
   const [saved,setSaved]=useState('dark');
@@ -39,13 +52,13 @@ export function ThemePage({onAuth}:{onAuth:(value:boolean)=>void}) {
   const committed=useRef('dark');
   useLayoutEffect(()=>{
     const root=document.documentElement;
-    const initial=root.dataset.palette||'dark';
+    const initial=root.dataset.appearance||root.dataset.palette||'dark';
     committed.current=initial;
     setSaved(initial);choose(initial);
-    return ()=>{root.dataset.palette=committed.current};
+    return ()=>{applyAppearance(committed.current)};
   },[]);
   function preview(id:string){
-    document.documentElement.dataset.palette=id;
+    applyAppearance(id);
     choose(id);notify('');
   }
   async function save(){
@@ -53,7 +66,7 @@ export function ThemePage({onAuth}:{onAuth:(value:boolean)=>void}) {
     try{
       await submitForm('/admin/api/v2/theme',{theme:choice});
       committed.current=choice;
-      document.documentElement.dataset.palette=choice;
+      applyAppearance(choice);
       setSaved(choice);
       notify(fa?'تم ذخیره شد':'Theme saved');
     }catch(err){
@@ -64,13 +77,13 @@ export function ThemePage({onAuth}:{onAuth:(value:boolean)=>void}) {
   return <section className="appearance" data-no-i18n="true">
     <h2>{fa?'تم':'Theme'}</h2>
     <p>{fa?'ظاهر پنل و صفحه ورود را انتخاب کنید.':'Choose the appearance of the panel and sign-in page.'}</p>
-    <div className="swatches">{Object.entries(palettes).map(([id,name])=>
+    <div className="swatches">{Object.entries(themes).map(([id,{name}])=>
       <button key={id} data-palette={id} disabled={pending} aria-pressed={id===choice}
         onClick={()=>preview(id)}>
         <span className="mini" aria-hidden="true"><i/><i/><i/><i/></span>
         {name} {id===choice&&<Check size={18}/>}
       </button>)}</div>
-    <p role="status">{fa?'تم فعال':'Active theme'} · {palettes[saved as keyof typeof palettes]} · {dirty?(fa?'تغییرات ذخیره نشده':'Unsaved changes'):''} {message}</p>
+    <p role="status">{fa?'تم فعال':'Active theme'} · {themes[saved].name} · {dirty?(fa?'تغییرات ذخیره نشده':'Unsaved changes'):''} {message}</p>
     <div className="palette-actions">
       <button className="btn primary" disabled={!dirty||pending} onClick={save}>{fa?'ذخیره تم':'Save Theme'}</button>
       <button className="btn" disabled={!dirty||pending} onClick={()=>preview(saved)}>{fa?'انصراف':'Cancel'}</button>
@@ -82,6 +95,13 @@ export function BrandImage() {
   return <img className="db-brand-image" src={brand.src} alt="D BOT" width={64} height={64} decoding="async"/>;
 }
 
+// Clip illustrations at the transparent gutters of the original 1254 × 1254 sprite.
+const rows = [16,270,515,749,997,1236];
+const columns = [
+  [17,267,508,755,1003,1250], [12,257,504,749,1007,1246],
+  [15,259,498,750,1005,1244], [6,269,506,753,1000,1247],
+  [13,264,506,749,993,1247],
+];
 const symbols = {
   wallet:Wallet,orders:ShoppingCart,users:Users,servers:Server,package:Package,
   gift:Gift,layers:Layers,payment:CreditCard,discount:Percent,trial:Timer,
@@ -91,8 +111,22 @@ const symbols = {
 };
 export type Artwork = keyof typeof symbols;
 export function Crystal({name}: {name:Artwork}) {
+  if(useContext(Appearance)==='modern')return <OriginalArtwork name={name}/>;
   const Icon=symbols[name];
   return <span className="db-crystal" aria-hidden="true"><Icon/></span>;
+}
+
+function OriginalArtwork({name}: {name:Artwork}) {
+  const index = Object.keys(symbols).indexOf(name);
+  const x = index % 5, y = Math.floor(index / 5);
+  const left = columns[y][x], top = rows[y];
+  const w = columns[y][x+1]-left, h = rows[y+1]-top;
+  return <span className="db-crystal" aria-hidden="true" style={{aspectRatio:`${w} / ${h}`}}>
+    <img alt="" draggable={false} src={artwork.src} decoding="async" style={{
+      width:`${125400/w}%`, height:`${125400/h}%`,
+      left:`${-100*left/w}%`, top:`${-100*top/h}%`,
+    }}/>
+  </span>;
 }
 
 export function SectionTabs({label,items,selected,onSelect}: {

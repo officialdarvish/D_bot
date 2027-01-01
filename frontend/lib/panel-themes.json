@@ -1,0 +1,10 @@
+{
+  "classic": {"name": "D Bot V1", "layout": "classic"},
+  "dark": {"name": "D Bot Dark", "layout": "palette"},
+  "modern": {"name": "D Bot Modern", "layout": "modern"},
+  "light": {"name": "Light", "layout": "palette"},
+  "amoled": {"name": "AMOLED Black", "layout": "palette"},
+  "midnight": {"name": "Midnight Blue", "layout": "palette"},
+  "emerald": {"name": "Emerald", "layout": "palette"},
+  "royal": {"name": "Royal Purple", "layout": "palette"}
+}

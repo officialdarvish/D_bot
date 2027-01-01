@@ -2190,7 +2190,9 @@ function togglePassword() {
 """
 
 
-PANEL_THEMES = frozenset({'dark', 'light', 'amoled', 'midnight', 'emerald', 'royal'})
+PANEL_THEMES = json.loads(
+    (Path(__file__).resolve().parents[2] / 'frontend/lib/panel-themes.json').read_text(encoding='utf-8')
+)
 
 
 async def themed_page(candidate: Path):
@@ -2198,7 +2200,12 @@ async def themed_page(candidate: Path):
     if theme not in PANEL_THEMES:
         theme = 'dark'
     html = candidate.read_text(encoding='utf-8')
-    return HTMLResponse(html.replace('<html ', f'<html data-dbot-theme="modern" data-palette="{theme}" ', 1),
+    layout = PANEL_THEMES[theme]['layout']
+    shell = 'classic' if layout == 'classic' else 'modern'
+    attrs = f'data-dbot-theme="{shell}" data-appearance="{theme}"'
+    if layout == 'palette':
+        attrs += f' data-palette="{theme}"'
+    return HTMLResponse(html.replace('<html ', f'<html {attrs} ', 1),
                         headers={'Cache-Control': 'no-store'})
 
 
